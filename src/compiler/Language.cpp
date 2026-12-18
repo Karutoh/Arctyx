@@ -277,7 +277,7 @@ void Language::SetCompileIntoMachineCodeCb(const CompileIntoMachineCodeCb cb)
 
 ehs::Vector<ehs::Byte> Language::CompileIntoMachineCode(Compiler *compiler, const ehs::Vector<Token>& tokens) const
 {
-	if (compileIntoTokensCb)
+	if (compileIntoMachineCodeCb)
 	{
 		EHS_LOG_SUCCESS();
 

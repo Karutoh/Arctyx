@@ -4,10 +4,19 @@
 #include <ehs/Serializer.h>
 
 #include "Architecture.h"
+#include "DebugInfo.h"
 #include "Language.h"
 #include "Section.h"
 #include "Stack.h"
 #include "Symbol.h"
+#include "Target.h"
+#include "arctyx/linker/ArctyxLib.h"
+
+enum class CompileMode : ehs::UInt_8
+{
+	Executable = 0,
+	Library = 1
+};
 
 class Compiler
 {
@@ -16,8 +25,19 @@ private:
 	const Language *language;
 	ehs::UInt_64 entryPointId;
 	ehs::Str_8 entryPointName;
+	ehs::Str_8 sourcePath;
+	ehs::Str_8 heapPath;
+	TargetOS targetOs;
+	CompileMode mode;
+	bool debugEnabled;
+	DebugInfo debugInfo;
 	ehs::Array<Symbol> globalSymbols;
 	ehs::Array<Section> sections;
+	ehs::Array<ehs::UInt_64> includedIds;
+	ehs::Array<ArctyxLib> libraries;
+	ehs::Array<Relocation> relocs;
+	ehs::UInt_64 libraryTextSize;
+	ehs::UInt_64 libraryDataSize;
 
 public:
 	Compiler();
@@ -36,6 +56,44 @@ public:
 
 	const Language *GetLanguage() const;
 
+	ehs::Str_8 GetEntryPointName() const;
+
+	const ehs::Array<Section> *GetSections() const;
+
+	void SetSourcePath(ehs::Str_8 path);
+
+	ehs::Str_8 GetSourcePath() const;
+
+	/// Override default heap unit. Empty = use std/<os>/Heap for the target.
+	void SetHeapPath(ehs::Str_8 path);
+
+	ehs::Str_8 GetHeapPath() const;
+
+	void SetTargetOS(TargetOS os);
+
+	TargetOS GetTargetOS() const;
+
+	void SetMode(CompileMode newMode);
+
+	CompileMode GetMode() const;
+
+	void SetDebugEnabled(bool enabled);
+
+	bool IsDebugEnabled() const;
+
+	DebugInfo &GetDebugInfo();
+
+	const DebugInfo &GetDebugInfo() const;
+
+	bool HasIncluded(const ehs::UInt_64 &id) const;
+
+	bool HasIncluded(const ehs::Str_8 &path) const;
+
+	/// Registers a source file as included. Returns false if it was already included.
+	bool AddIncluded(const ehs::UInt_64 &id);
+
+	bool AddIncluded(const ehs::Str_8 &path);
+
 	bool HasSymbol(const SymbolType &type, const ehs::UInt_64 &id) const;
 
 	bool HasSymbol(const SymbolType &type, const ehs::Str_8 &name) const;
@@ -47,6 +105,21 @@ public:
 	Symbol *GetSymbol(const SymbolType &type, const ehs::Str_8 &name) const;
 
 	const ehs::Array<Symbol> *GetSymbols() const;
+
+	bool AddLibrary(ArctyxLib lib);
+
+	const ehs::Array<ArctyxLib> *GetLibraries() const;
+
+	ehs::UInt_64 GetLibraryTextSize() const;
+
+	ehs::UInt_64 GetLibraryDataSize() const;
+
+	/// Absolute VA used for this unit's .data (libraries occupy [0x402000, base)).
+	ehs::UInt_64 GetDataBaseVA() const;
+
+	void AddReloc(Relocation reloc);
+
+	const ehs::Array<Relocation> *GetRelocs() const;
 
 	bool HasSection(const ehs::UInt_64 &id) const;
 

@@ -15,6 +15,15 @@ private:
 	ehs::Array<Register> registers;
 	ehs::Array<Instruction> instructions;
 
+	/// ELF e_machine (e.g. EM_X86_64=0x3E, EM_AARCH64=0xB7).
+	ehs::UInt_16 elfMachine;
+	/// PE/COFF Machine (e.g. IMAGE_FILE_MACHINE_AMD64=0x8664, ARM64=0xAA64).
+	ehs::UInt_16 peMachine;
+	/// Mach-O cpu_type_t (e.g. CPU_TYPE_X86_64, CPU_TYPE_ARM64).
+	ehs::UInt_32 machCpuType;
+	/// Mach-O cpu_subtype_t.
+	ehs::UInt_32 machCpuSubtype;
+
 	static ehs::Array<const Architecture *> architectures;
 
 public:
@@ -33,6 +42,22 @@ public:
 	ehs::UInt_64 GetId() const;
 
 	ehs::Str_8 GetName() const;
+
+	ehs::UInt_16 GetElfMachine() const;
+
+	ehs::UInt_16 GetPeMachine() const;
+
+	ehs::UInt_32 GetMachCpuType() const;
+
+	ehs::UInt_32 GetMachCpuSubtype() const;
+
+	void SetElfMachine(ehs::UInt_16 machine);
+
+	void SetPeMachine(ehs::UInt_16 machine);
+
+	void SetMachCpu(ehs::UInt_32 cpuType, ehs::UInt_32 cpuSubtype);
+
+	bool IsAArch64() const;
 
 	bool HasRegister(const ehs::UInt_64 &id) const;
 
@@ -63,4 +88,7 @@ public:
 	static const Architecture *Get(const ehs::Str_8 &name);
 
 	static bool Add(Architecture arc);
+
+	/// Names of all loaded architecture plugins (for CLI/IDE).
+	static ehs::Array<ehs::Str_8> Names();
 };

@@ -14,8 +14,8 @@ ehs::Version GetPluginVersion();
 
 bool InitializePlugin()
 {
-    const Architecture *x64 = Architecture::Get("x64");
-    if (!x64)
+    // Language plugin requires at least one architecture plugin to be loaded first.
+    if (!Architecture::Names().Size())
         return false;
 
     Language arctyx("Arctyx", GetPluginVersion());
@@ -36,6 +36,8 @@ bool InitializePlugin()
     arctyx.AddPrimitive({"SInt_16", 2, Signedness::SIGNED});
     arctyx.AddPrimitive({"SInt_32", 4, Signedness::SIGNED});
     arctyx.AddPrimitive({"SInt_64", 8, Signedness::SIGNED});
+    arctyx.AddPrimitive({"Float_32", 4, Signedness::SIGNED});
+    arctyx.AddPrimitive({"Float_64", 8, Signedness::SIGNED});
     arctyx.AddPrimitive({"Void", 0, Signedness::UNSIGNED});
 
     arctyx.AddOperator({"=", "Assign"});
@@ -50,6 +52,15 @@ bool InitializePlugin()
     arctyx.AddOperator({">", "Greater Than"});
     arctyx.AddOperator({"<=", "Less Than or Equal"});
     arctyx.AddOperator({">=", "Greater Than or Equal"});
+    arctyx.AddOperator({"==", "Equal"});
+    arctyx.AddOperator({"!=", "Not Equal"});
+    arctyx.AddOperator({"&&", "Logical And"});
+    arctyx.AddOperator({"||", "Logical Or"});
+    arctyx.AddOperator({"&", "Bitwise And"});
+    arctyx.AddOperator({"|", "Bitwise Or"});
+    arctyx.AddOperator({"^", "Bitwise Xor"});
+    arctyx.AddOperator({"<<", "Shift Left"});
+    arctyx.AddOperator({">>", "Shift Right"});
 
     arctyx.AddKeyword("If");
     arctyx.AddKeyword("Elif");
@@ -71,6 +82,12 @@ bool InitializePlugin()
     arctyx.AddKeyword("DelArr");
     arctyx.AddKeyword("Enum");
 	arctyx.AddKeyword("Namespace");
+	arctyx.AddKeyword("Syscall");
+	arctyx.AddKeyword("Extern");
+	arctyx.AddKeyword("IsA");
+	arctyx.AddKeyword("TypeOf");
+	arctyx.AddKeyword("FnAddr");
+	arctyx.AddKeyword("DataAddr");
 
     arctyx.SetCompileIntoTokensCb(CompileIntoTokens);
 

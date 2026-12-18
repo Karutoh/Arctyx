@@ -11,6 +11,18 @@
 #include "arctyx/compiler/Language.h"
 #include "arctyx/compiler/Token.h"
 
+#if defined(EHS_OS_LINUX)
+#include <unistd.h>
+#elif defined(EHS_OS_WINDOWS)
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#elif defined(EHS_OS_MACOS)
+#include <mach-o/dyld.h>
+#include <limits.h>
+#endif
+
 ehs::Array<ehs::Open> Arctyx::plugins;
 
 typedef bool (*InitializePlugin)();
@@ -18,24 +30,85 @@ typedef ehs::Str_8 (*GetPluginName)();
 typedef ehs::Version (*GetPluginVersion)();
 typedef bool (*ShutdownPlugin)();
 
-void Arctyx::LoadArchitecturePlugins()
+/* plugins/ must be found next to ArctyxTools, not via cwd — Studio chdirs into the project. */
+static ehs::Str_8 ExecutableDir()
 {
-	#if defined(EHS_OS_LINUX)
+#if defined(EHS_OS_LINUX)
+	char buf[4096];
+	ssize_t n = readlink("/proc/self/exe", buf, sizeof(buf) - 1);
+	if (n <= 0)
+		return ehs::Str_8();
+	buf[n] = 0;
+	while (n > 0 && buf[n - 1] != '/')
+		--n;
+	if (n <= 0)
+		return ehs::Str_8();
+	buf[n] = 0;
+	return ehs::Str_8(buf);
+#elif defined(EHS_OS_WINDOWS)
+	char buf[MAX_PATH];
+	DWORD n = GetModuleFileNameA(nullptr, buf, MAX_PATH);
+	if (!n || n >= MAX_PATH)
+		return ehs::Str_8();
+	while (n > 0 && buf[n - 1] != '\\' && buf[n - 1] != '/')
+		--n;
+	if (n <= 0)
+		return ehs::Str_8();
+	buf[n] = 0;
+	return ehs::Str_8(buf);
+#elif defined(EHS_OS_MACOS)
+	char buf[PATH_MAX];
+	uint32_t size = sizeof(buf);
+	if (_NSGetExecutablePath(buf, &size) != 0)
+		return ehs::Str_8();
+	ehs::UInt_64 n = 0;
+	while (buf[n])
+		++n;
+	while (n > 0 && buf[n - 1] != '/')
+		--n;
+	if (n <= 0)
+		return ehs::Str_8();
+	buf[n] = 0;
+	return ehs::Str_8(buf);
+#else
+	return ehs::Str_8();
+#endif
+}
+
+static ehs::Str_8 PluginsRoot()
+{
+	ehs::Str_8 dir = ExecutableDir();
+	if (!dir.Size())
+		return ehs::Str_8("plugins");
+	return dir + "plugins";
+}
+
+static void LoadPluginsFromDir(ehs::Array<ehs::Open> &out, const ehs::Str_8 &dir, const ehs::Str_8 &kindLabel)
+{
+	#if defined(EHS_OS_LINUX) || defined(EHS_OS_MACOS)
 		const ehs::Str_8 delimeter = ".so";
 	#elif defined(EHS_OS_WINDOWS)
 		const ehs::Str_8 delimeter = ".dll";
+	#else
+		const ehs::Str_8 delimeter = ".so";
 	#endif
 
-	ehs::Array<ehs::Str_8> files = ehs::Directory::GetAllFiles("plugins/architectures");
+	ehs::Array<ehs::Str_8> files = ehs::Directory::GetAllFiles(dir);
 	for (ehs::UInt_64 i = 0; i < files.Size(); ++i)
 	{
 		if (!files[i].Find(delimeter, nullptr, ehs::SearchPattern::RIGHT_LEFT))
 			continue;
 
-		ehs::Open plugin("plugins/architectures/" + files[i]);
+		ehs::Open plugin(dir + "/" + files[i]);
 		InitializePlugin initFunc = (InitializePlugin)plugin.Retrieve("_Z16InitializePluginv");
 		GetPluginName nameFunc = (GetPluginName)plugin.Retrieve("_Z13GetPluginNamev");
 		GetPluginVersion verFunc = (GetPluginVersion)plugin.Retrieve("_Z16GetPluginVersionv");
+
+		if (!initFunc || !nameFunc || !verFunc)
+		{
+			ehs::Console::Write_8("Failed to bind " + kindLabel + " plugin symbols in " + files[i]);
+			continue;
+		}
 
 		ehs::Str_8 pluginName = nameFunc();
 		ehs::Version pluginVersion = verFunc();
@@ -51,45 +124,18 @@ void Arctyx::LoadArchitecturePlugins()
 		ehs::Console::Write_8("Successfully initialized plugin " + pluginName + " v" + pluginVersion.major + "." +
 			pluginVersion.minor + "." + pluginVersion.patch);
 
-		plugins.Push((ehs::Open &&)plugin);
+		out.Push((ehs::Open &&)plugin);
 	}
+}
+
+void Arctyx::LoadArchitecturePlugins()
+{
+	LoadPluginsFromDir(plugins, PluginsRoot() + "/architectures", "architecture");
 }
 
 void Arctyx::LoadLanguagePlugins()
 {
-	#if defined(EHS_OS_LINUX)
-		const ehs::Str_8 delimeter = ".so";
-	#elif defined(EHS_OS_WINDOWS)
-		const ehs::Str_8 delimeter = ".dll";
-	#endif
-
-	ehs::Array<ehs::Str_8> files = ehs::Directory::GetAllFiles("plugins/languages");
-	for (ehs::UInt_64 i = 0; i < files.Size(); ++i)
-	{
-		if (!files[i].Find(delimeter, nullptr, ehs::SearchPattern::RIGHT_LEFT))
-			continue;
-
-		ehs::Open plugin("plugins/languages/" + files[i]);
-		InitializePlugin initFunc = (InitializePlugin)plugin.Retrieve("_Z16InitializePluginv");
-		GetPluginName nameFunc = (GetPluginName)plugin.Retrieve("_Z13GetPluginNamev");
-		GetPluginVersion verFunc = (GetPluginVersion)plugin.Retrieve("_Z16GetPluginVersionv");
-
-		ehs::Str_8 pluginName = nameFunc();
-		ehs::Version pluginVersion = verFunc();
-
-		if (!initFunc())
-		{
-			ehs::Console::Write_8("Failed to load plugin " + pluginName + " v" + pluginVersion.major + "." +
-				pluginVersion.minor + "." + pluginVersion.patch);
-
-			continue;
-		}
-
-		ehs::Console::Write_8("Successfully loaded plugin " + pluginName + " v" + pluginVersion.major + "." +
-			pluginVersion.minor + "." + pluginVersion.patch);
-
-		plugins.Push((ehs::Open &&)plugin);
-	}
+	LoadPluginsFromDir(plugins, PluginsRoot() + "/languages", "language");
 }
 
 void Arctyx::Initialize()

@@ -1,7 +1,5 @@
 #include "arctyx/compiler/StackParam.h"
 
-#include <stack>
-
 StackParam::StackParam()
 	: reg(nullptr), stackOffset(0), pointer(false)
 {

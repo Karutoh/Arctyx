@@ -33,6 +33,8 @@ add_library(Arctyx SHARED
         src/linker/formats/ELF_Program.cpp include/arctyx/linker/formats/ELF_Program.h
         src/linker/formats/ELF.cpp include/arctyx/linker/formats/ELF.h
         src/linker/Linker.cpp include/arctyx/linker/Linker.h
+        src/linker/UnixDynamic.cpp
+        src/linker/ArctyxLib.cpp include/arctyx/linker/ArctyxLib.h
         src/compiler/Compiler.cpp include/arctyx/compiler/Compiler.h
         src/compiler/Architecture.cpp include/arctyx/compiler/Architecture.h
         src/compiler/Instruction.cpp include/arctyx/compiler/Instruction.h
@@ -45,7 +47,10 @@ add_library(Arctyx SHARED
         include/arctyx/compiler/Keyword.h
         include/arctyx/compiler/Symbol.h
         src/compiler/Symbol.cpp
-        src/x64Arch.cpp
+        include/arctyx/compiler/Target.h
+        src/compiler/Target.cpp
+        include/arctyx/compiler/DebugInfo.h
+        src/compiler/DebugInfo.cpp
         include/arctyx/compiler/Primitive.h
         src/compiler/Primitive.cpp
         include/arctyx/compiler/Register.h
@@ -72,8 +77,17 @@ set_target_properties(x64Arch PROPERTIES
         LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/plugins/architectures"
 )
 
+add_library(aarch64Arch SHARED
+        src/aarch64Arch.cpp
+)
+
+set_target_properties(aarch64Arch PROPERTIES
+        LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/plugins/architectures"
+)
+
 add_library(ArctyxLang SHARED
         include/arctyxLang/ArctyxCompiler.h src/ArctyxCompiler.cpp
+        include/arctyxLang/EmitArch.h src/EmitArch.cpp
         src/ArctyxLang.cpp
 )
 
@@ -107,5 +121,6 @@ elseif (IS_OS_WINDOWS)
 endif()
 
 target_link_libraries(x64Arch PRIVATE Arctyx)
+target_link_libraries(aarch64Arch PRIVATE Arctyx)
 target_link_libraries(ArctyxLang PRIVATE Arctyx)
 target_link_libraries(ArctyxTools PRIVATE Arctyx)

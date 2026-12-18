@@ -1,7 +1,7 @@
 #pragma once
 
-#include <cstdint>
 #include <ehs/Str.h>
+#include <ehs/Types.h>
 
 enum class Signedness : ehs::UInt_8
 {

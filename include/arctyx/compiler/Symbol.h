@@ -1,18 +1,30 @@
 #pragma once
 
+#include <ehs/Array.h>
 #include <ehs/Str.h>
 #include <ehs/Types.h>
 
-enum class SymbolType
+enum class SymbolType : ehs::UInt_8
 {
-	UNKNOWN,
-	VARIABLE,
-	FUNCTION,
-	CLASS,
-	MEMBER,
-	METHOD,
-	CONSTRUCTOR,
-	STRUCTURE
+	UNKNOWN = 0,
+	VARIABLE = 1,
+	FUNCTION = 2,
+	CLASS = 3,
+	MEMBER = 4,
+	METHOD = 5,
+	CONSTRUCTOR = 6,
+	STRUCTURE = 7
+};
+
+struct SymbolParam
+{
+	ehs::Str_8 typeName;
+	ehs::Str_8 name;
+	bool pointer;
+
+	SymbolParam();
+
+	SymbolParam(ehs::Str_8 typeName, ehs::Str_8 name, bool pointer);
 };
 
 class Symbol
@@ -24,6 +36,10 @@ private:
 	ehs::UInt_64 line;
 	ehs::UInt_64 address;
 	ehs::UInt_64 size;
+	ehs::Str_8 valueType;
+	ehs::Str_8 parentName;
+	ehs::Array<SymbolParam> params;
+	bool external;
 
 public:
 	Symbol();
@@ -53,4 +69,20 @@ public:
 	void SetSize(const ehs::UInt_64 &newSize);
 
 	ehs::UInt_64 GetSize() const;
+
+	void SetValueType(ehs::Str_8 typeName);
+
+	ehs::Str_8 GetValueType() const;
+
+	void SetParentName(ehs::Str_8 name);
+
+	ehs::Str_8 GetParentName() const;
+
+	void AddParam(SymbolParam param);
+
+	const ehs::Array<SymbolParam> &GetParams() const;
+
+	void SetExternal(bool value);
+
+	bool IsExternal() const;
 };

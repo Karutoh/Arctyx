@@ -11,6 +11,7 @@
 #define SECH_TYPE_STRTAB 0x0003
 
 /// Section flags.
+#define SECH_FLAG_WRITE 0x01
 #define SECH_FLAG_ALLOC 0x02
 #define SECH_FLAG_EXEC 0x04
 #define SECH_FLAG_STRINGS 0x20

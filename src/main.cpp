@@ -1,13 +1,13 @@
-#include "arctyx/linker/formats/ELF.h"
-#include "arctyx/linker/formats/ELF_Sym.h"
-
 #include <ehs/EHS.h>
 #include <ehs/io/Console.h>
 #include <ehs/io/File.h>
 #include <ehs/system/AVX2.h>
 
 #include "arctyx/Arctyx.h"
+#include "arctyx/compiler/Architecture.h"
 #include "arctyx/compiler/Compiler.h"
+#include "arctyx/compiler/Target.h"
+#include "arctyx/linker/Linker.h"
 
 int main()
 {
@@ -18,74 +18,171 @@ int main()
 
 	Arctyx::Initialize();
 
-	ehs::File file("../Main.arc", ehs::Mode::READ, ehs::Disposition::OPEN);
+	ehs::Str_8 inputPath = "../Main.arc";
+	ehs::Str_8 outputPath = "Main";
+	ehs::Str_8 heapPath;
+	ehs::Str_8 archName = "x64";
+	TargetOS targetOs = Target::Host();
+	bool libraryMode = false;
+	bool targetSet = false;
+	bool archSet = false;
+	bool debugEnabled = false;
+
+	ehs::Vector<ehs::Str_8> args = ehs::Console::GetArgs_8();
+	ehs::UInt_64 argi = 1;
+	while (argi < args.Size())
+	{
+		if (args[argi] == "-g" || args[argi] == "--debug")
+		{
+			debugEnabled = true;
+			++argi;
+			continue;
+		}
+
+		if (args[argi] == "--library")
+		{
+			libraryMode = true;
+			++argi;
+			continue;
+		}
+
+		if (args[argi] == "--arch")
+		{
+			++argi;
+			if (argi >= args.Size())
+			{
+				ehs::Console::Write_8("Missing name after --arch (e.g. x64, aarch64).");
+				Arctyx::Uninitialize();
+				ehs::Uninitialize();
+				return 1;
+			}
+
+			archName = args[argi++].RemoveAll("\"");
+			archSet = true;
+			continue;
+		}
+
+		if (args[argi] == "--target")
+		{
+			++argi;
+			if (argi >= args.Size())
+			{
+				ehs::Console::Write_8("Missing OS after --target (linux|windows|macos).");
+				Arctyx::Uninitialize();
+				ehs::Uninitialize();
+				return 1;
+			}
+
+			targetOs = Target::Parse(args[argi++].RemoveAll("\""));
+			if (targetOs == TargetOS::Unknown)
+			{
+				ehs::Console::Write_8("Unknown --target; use linux, windows, or macos.");
+				Arctyx::Uninitialize();
+				ehs::Uninitialize();
+				return 1;
+			}
+			targetSet = true;
+			continue;
+		}
+
+		if (args[argi] == "--heap")
+		{
+			++argi;
+			if (argi >= args.Size())
+			{
+				ehs::Console::Write_8("Missing path after --heap.");
+				Arctyx::Uninitialize();
+				ehs::Uninitialize();
+				return 1;
+			}
+
+			heapPath = args[argi++].RemoveAll("\"");
+			continue;
+		}
+
+		break;
+	}
+
+	if (!targetSet)
+		targetOs = Target::Host();
+
+	if (args.Size() > argi)
+		inputPath = args[argi++].RemoveAll("\"");
+	if (args.Size() > argi)
+		outputPath = args[argi].RemoveAll("\"");
+	else if (libraryMode)
+		outputPath = "out.arclib";
+
+	ehs::File file(inputPath, ehs::Mode::READ, ehs::Disposition::OPEN);
 	ehs::Str_8 code = file.ReadStr_8(file.Size());
 	file.Release();
 
-	Compiler arctyxCompiler("x64", "Arctyx", "test");
-	arctyxCompiler.Compile(code);
-
-	/*
-	ehs::Vector<ehs::Str_8> args = ehs::Console::GetArgs_8();
-	if (args.Size() <= 1)
+	if (!Architecture::Has(archName))
 	{
-		ehs::Console::Write_8(ehs::GetAppName_8() + " " + ehs::GetAppVersionId_8() + " v" + ehs::Str_8::FromNum(ehs::GetAppVersion().major) + "." +
-			ehs::Str_8::FromNum(ehs::GetAppVersion().minor) + "." + ehs::Str_8::FromNum(ehs::GetAppVersion().patch));
-
+		ehs::Console::Write_8("Unknown --arch \"" + archName + "\". Loaded architectures:");
+		ehs::Array<ehs::Str_8> names = Architecture::Names();
+		for (ehs::UInt_64 i = 0; i < names.Size(); ++i)
+			ehs::Console::Write_8("  " + names[i]);
+		if (!names.Size())
+			ehs::Console::Write_8("  (none — check <ArctyxTools-dir>/plugins/architectures)");
+		Arctyx::Uninitialize();
 		ehs::Uninitialize();
+		return 1;
+	}
+	(void)archSet;
 
-		return 0;
+	Compiler arctyxCompiler(archName, "Arctyx", "Main");
+	if (!arctyxCompiler.GetArchitecture())
+	{
+		ehs::Console::Write_8("Failed to initialize architecture \"" + archName + "\".");
+		Arctyx::Uninitialize();
+		ehs::Uninitialize();
+		return 1;
+	}
+	arctyxCompiler.SetSourcePath(inputPath);
+	arctyxCompiler.SetTargetOS(targetOs);
+	arctyxCompiler.SetDebugEnabled(debugEnabled);
+	if (libraryMode)
+		arctyxCompiler.SetMode(CompileMode::Library);
+	if (heapPath.Size())
+		arctyxCompiler.SetHeapPath((ehs::Str_8 &&)heapPath);
+
+	ehs::Vector<ehs::Byte> machineCode = arctyxCompiler.Compile(code);
+
+	if (!machineCode.Size())
+	{
+		ehs::Console::Write_8("Compile failed: no machine code produced.");
+		Arctyx::Uninitialize();
+		ehs::Uninitialize();
+		return 1;
 	}
 
-	Arctyx::Initialize();
+	if (libraryMode)
+	{
+		if (!Linker::WriteArclib(arctyxCompiler, outputPath))
+		{
+			ehs::Console::Write_8("Library write failed.");
+			Arctyx::Uninitialize();
+			ehs::Uninitialize();
+			return 1;
+		}
 
-	ehs::File codeFile(args[1].RemoveAll("\""), ehs::Mode::READ, ehs::Disposition::OPEN);
-	ehs::Serializer<ehs::UInt_64> code = codeFile.ReadSerializer_64(ehs::Endianness::LE, codeFile.Size());
-	codeFile.Release();
+		ehs::Console::Write_8("Wrote library: " + outputPath + " (target " + Target::Name(targetOs) + ")");
+	}
+	else
+	{
+		if (!Linker::LinkExecutable(arctyxCompiler, outputPath))
+		{
+			ehs::Console::Write_8("Link failed.");
+			Arctyx::Uninitialize();
+			ehs::Uninitialize();
+			return 1;
+		}
 
-	ELF executable(ELF_BIT_DEPTH_64, ELF_END_LE, ELFH_ABI_SYSTEMV, ELFH_TYPE_EXEC, ELF_ARCH_X86_64);
-
-	ehs::UInt_64 lSgmtOffset = executable.GetLastSegmentOffset();
-
-	ELF_Section text(".text", 0x1000, SECH_TYPE_PROGBITS, SECH_FLAG_ALLOC | SECH_FLAG_EXEC, 0x401000, 16);
-	text.SetData(code);
-	executable.AddSection(text);
-
-	ELF_Section strTab(".strtab", 0, SECH_TYPE_STRTAB, 0, 0, 1);
-	ehs::Serializer<ehs::UInt_64>& strTabData = strTab.GetData();
-
-	constexpr ehs::Char_8 symName[] = "\0_start\0";
-	strTabData.Resize(sizeof(symName));
-	ehs::Util::Copy(&strTabData[0], symName, sizeof(symName));
-	strTabData.SetOffset(sizeof(symName));
-
-	executable.AddSection((ELF_Section&&)strTab);
-
-	ELF_Section symTab(".symtab", 0, SECH_TYPE_SYMTAB, 0, 0, 8);
-	symTab.SetLink(3);
-	symTab.SetInfo(2);
-	symTab.SetEntries(SYMH_SIZE);
-	ehs::Serializer<ehs::UInt_64>& symTabData = symTab.GetData();
-
-	ELF_Sym nullSym;
-	nullSym.Serialize(symTabData);
-
-	ELF_Sym _start(1, SYM_INFO(SYM_BIND_GLOBAL, SYM_TYPE_NOTYPE), SYM_VIS_DEFAULT, 2, 0x401000, 0);
-	_start.Serialize(symTabData);
-
-	executable.AddSection((ELF_Section&&)symTab);
-
-	executable.AddProgram({PRGH_TYPE_LOAD, PRGH_FLAG_READ, 0, 0x400000, lSgmtOffset, 0, 0x1000});
-	executable.AddProgram({PRGH_TYPE_LOAD, PRGH_FLAG_EXEC | PRGH_FLAG_READ, 0x1000, 0x401000, code.Size(), 0, 0x1000});
-
-	executable.SetEntryPoint(1);
-
-	ehs::File file(args[2].RemoveAll("\""), ehs::Mode::WRITE, ehs::Disposition::CREATE_PERSISTENT);
-	file.WriteSerializer_64(executable.Serialize());
-	*/
+		ehs::Console::Write_8("Wrote executable: " + outputPath + " (arch " + archName + ", target " + Target::Name(targetOs) + ")");
+	}
 
 	Arctyx::Uninitialize();
-
 	ehs::Uninitialize();
 
 	return 0;

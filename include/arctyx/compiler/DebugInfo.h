@@ -1,0 +1,90 @@
+#pragma once
+
+#include <ehs/Array.h>
+#include <ehs/Str.h>
+#include <ehs/Types.h>
+#include <ehs/Vector.h>
+
+/// One PC → source mapping (addresses are .text-relative until link).
+struct DebugLineEntry
+{
+	ehs::UInt_64 address;
+	ehs::UInt_32 fileIndex;
+	ehs::UInt_32 line;
+};
+
+/// Concatenated preprocessing line → original file/line (1-based).
+struct DebugSourceMapEntry
+{
+	ehs::UInt_32 fileIndex;
+	ehs::UInt_32 origLine;
+};
+
+struct DebugLocal
+{
+	ehs::Str_8 name;
+	ehs::Str_8 typeName;
+	ehs::SInt_32 rbpOffset;
+	ehs::UInt_32 size;
+	bool isParam;
+};
+
+struct DebugFunction
+{
+	ehs::Str_8 name;
+	ehs::UInt_64 lowPc;
+	ehs::UInt_64 highPc;
+	ehs::UInt_32 declFile;
+	ehs::UInt_32 declLine;
+	ehs::Array<DebugLocal> locals;
+};
+
+/// Emitted DWARF section payloads (absolute VAs already applied).
+struct DwarfSections
+{
+	ehs::Vector<ehs::Byte> abbrev;
+	ehs::Vector<ehs::Byte> info;
+	ehs::Vector<ehs::Byte> line;
+	ehs::Vector<ehs::Byte> str;
+};
+
+class DebugInfo
+{
+private:
+	ehs::Str_8 compileUnitPath;
+	ehs::Array<ehs::Str_8> files;
+	ehs::Array<DebugLineEntry> lines;
+	ehs::Array<DebugFunction> functions;
+	ehs::Array<DebugSourceMapEntry> sourceMap;
+
+public:
+	DebugInfo();
+
+	void Clear();
+
+	void SetCompileUnitPath(ehs::Str_8 path);
+
+	ehs::Str_8 GetCompileUnitPath() const;
+
+	/// Registers a source file; returns 1-based DWARF file index.
+	ehs::UInt_32 AddFile(ehs::Str_8 path);
+
+	/// Record one concatenated source line (call once per emitted `\n` line).
+	void MapConcatLine(ehs::UInt_32 fileIndex, ehs::UInt_32 origLine);
+
+	/// Map 1-based concatenated line → file index + original 1-based line.
+	bool ResolveConcatLine(ehs::UInt_32 concatLine, ehs::UInt_32 &fileIndex, ehs::UInt_32 &origLine) const;
+
+	void AddLine(ehs::UInt_64 textOffset, ehs::UInt_32 fileIndex, ehs::UInt_32 line);
+
+	void AddFunction(DebugFunction fn);
+
+	const ehs::Array<DebugLineEntry> &GetLines() const;
+
+	const ehs::Array<DebugFunction> &GetFunctions() const;
+
+	bool Empty() const;
+
+	/// Build DWARF 4 sections. textVA is the linked VA of .text byte 0.
+	DwarfSections EmitDwarf4(ehs::UInt_64 textVA) const;
+};

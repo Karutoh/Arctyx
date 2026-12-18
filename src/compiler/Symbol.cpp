@@ -1,27 +1,41 @@
 #include "arctyx/compiler/Symbol.h"
 
+SymbolParam::SymbolParam()
+	: pointer(false)
+{
+}
+
+SymbolParam::SymbolParam(ehs::Str_8 typeName, ehs::Str_8 name, bool pointer)
+	: typeName((ehs::Str_8 &&)typeName), name((ehs::Str_8 &&)name), pointer(pointer)
+{
+}
+
 Symbol::Symbol()
-	: type(SymbolType::UNKNOWN), id(0), address(0), size(0)
+	: type(SymbolType::UNKNOWN), id(0), line(0), address(0), size(0), external(false)
 {
 }
 
-Symbol::Symbol(const SymbolType& type, ehs::Str_8 name, const ehs::UInt_64 &line)
-	: type(type), id(name.Hash_64()), name((ehs::Str_8 &&)name), line(line), address(0), size(0)
+Symbol::Symbol(const SymbolType &type, ehs::Str_8 name, const ehs::UInt_64 &line)
+	: type(type), id(name.Hash_64()), name((ehs::Str_8 &&)name), line(line), address(0), size(0), external(false)
 {
 }
 
-Symbol::Symbol(Symbol&& other) noexcept
-	: type(other.type), id(other.id), name((ehs::Str_8 &&)other.name), line(other.line), address(other.address), size(other.size)
+Symbol::Symbol(Symbol &&other) noexcept
+	: type(other.type), id(other.id), name((ehs::Str_8 &&)other.name), line(other.line), address(other.address),
+	size(other.size), valueType((ehs::Str_8 &&)other.valueType), parentName((ehs::Str_8 &&)other.parentName),
+	params((ehs::Array<SymbolParam> &&)other.params), external(other.external)
 {
 	other.type = SymbolType::UNKNOWN;
 	other.id = 0;
 	other.line = 0;
 	other.address = 0;
 	other.size = 0;
+	other.external = false;
 }
 
 Symbol::Symbol(const Symbol &other)
-	: type(other.type), id(other.id), name(other.name), line(other.line), address(other.address), size(other.size)
+	: type(other.type), id(other.id), name(other.name), line(other.line), address(other.address), size(other.size),
+	valueType(other.valueType), parentName(other.parentName), params(other.params), external(other.external)
 {
 }
 
@@ -36,17 +50,22 @@ Symbol &Symbol::operator=(Symbol &&other) noexcept
 	line = other.line;
 	address = other.address;
 	size = other.size;
+	valueType = (ehs::Str_8 &&)other.valueType;
+	parentName = (ehs::Str_8 &&)other.parentName;
+	params = (ehs::Array<SymbolParam> &&)other.params;
+	external = other.external;
 
 	other.type = SymbolType::UNKNOWN;
 	other.id = 0;
 	other.line = 0;
 	other.address = 0;
 	other.size = 0;
+	other.external = false;
 
 	return *this;
 }
 
-Symbol &Symbol::operator=(const Symbol& other)
+Symbol &Symbol::operator=(const Symbol &other)
 {
 	if (this == &other)
 		return *this;
@@ -57,6 +76,10 @@ Symbol &Symbol::operator=(const Symbol& other)
 	line = other.line;
 	address = other.address;
 	size = other.size;
+	valueType = other.valueType;
+	parentName = other.parentName;
+	params = other.params;
+	external = other.external;
 
 	return *this;
 }
@@ -91,7 +114,7 @@ ehs::UInt_64 Symbol::GetAddress() const
 	return address;
 }
 
-void Symbol::SetSize(const ehs::UInt_64& newSize)
+void Symbol::SetSize(const ehs::UInt_64 &newSize)
 {
 	size = newSize;
 }
@@ -99,4 +122,44 @@ void Symbol::SetSize(const ehs::UInt_64& newSize)
 ehs::UInt_64 Symbol::GetSize() const
 {
 	return size;
+}
+
+void Symbol::SetValueType(ehs::Str_8 typeName)
+{
+	valueType = (ehs::Str_8 &&)typeName;
+}
+
+ehs::Str_8 Symbol::GetValueType() const
+{
+	return valueType;
+}
+
+void Symbol::SetParentName(ehs::Str_8 name)
+{
+	parentName = (ehs::Str_8 &&)name;
+}
+
+ehs::Str_8 Symbol::GetParentName() const
+{
+	return parentName;
+}
+
+void Symbol::AddParam(SymbolParam param)
+{
+	params.Push((SymbolParam &&)param);
+}
+
+const ehs::Array<SymbolParam> &Symbol::GetParams() const
+{
+	return params;
+}
+
+void Symbol::SetExternal(bool value)
+{
+	external = value;
+}
+
+bool Symbol::IsExternal() const
+{
+	return external;
 }

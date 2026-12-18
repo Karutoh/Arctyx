@@ -160,30 +160,30 @@ void ELF_Section::Serialize(const ehs::UInt_8 &bitDepth, ehs::Serializer<ehs::UI
 		Serialize_32(inData);
 }
 
-void ELF_Section::Serialize_64(ehs::Serializer<ehs::UInt_64> &data) const
+void ELF_Section::Serialize_64(ehs::Serializer<ehs::UInt_64> &out) const
 {
-	data.Write(nameOffset);
-	data.Write(type);
-	data.Write(flags);
-	data.Write(vAddr);
-	data.Write(segmentOffset);
-	data.Write(data.Size());
-	data.Write(link);
-	data.Write(info);
-	data.Write(align);
-	data.Write(entries);
+	out.Write(nameOffset);
+	out.Write(type);
+	out.Write(flags);
+	out.Write(vAddr);
+	out.Write(segmentOffset);
+	out.Write(this->data.Size());
+	out.Write(link);
+	out.Write(info);
+	out.Write(align);
+	out.Write(entries);
 }
 
-void ELF_Section::Serialize_32(ehs::Serializer<ehs::UInt_64> &data) const
+void ELF_Section::Serialize_32(ehs::Serializer<ehs::UInt_64> &out) const
 {
-	data.Write(nameOffset);
-	data.Write(type);
-	data.Write<ehs::UInt_32>(flags);
-	data.Write<ehs::UInt_32>(vAddr);
-	data.Write<ehs::UInt_32>(segmentOffset);
-	data.Write<ehs::UInt_32>(data.Size());
-	data.Write(link);
-	data.Write(info);
-	data.Write<ehs::UInt_32>(align);
-	data.Write<ehs::UInt_32>(entries);
+	out.Write(nameOffset);
+	out.Write(type);
+	out.Write<ehs::UInt_32>(flags);
+	out.Write<ehs::UInt_32>(vAddr);
+	out.Write<ehs::UInt_32>(segmentOffset);
+	out.Write<ehs::UInt_32>(this->data.Size());
+	out.Write(link);
+	out.Write(info);
+	out.Write<ehs::UInt_32>(align);
+	out.Write<ehs::UInt_32>(entries);
 }

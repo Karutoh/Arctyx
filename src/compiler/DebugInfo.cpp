@@ -1,0 +1,519 @@
+#include "arctyx/compiler/DebugInfo.h"
+
+static void AppendByte(ehs::Vector<ehs::Byte> &out, ehs::UInt_8 v)
+{
+	out.Push(v);
+}
+
+static void AppendBytes(ehs::Vector<ehs::Byte> &out, const ehs::Byte *data, ehs::UInt_64 size)
+{
+	if (size && data)
+		out.Push(data, size);
+}
+
+static void AppendU16(ehs::Vector<ehs::Byte> &out, ehs::UInt_16 v)
+{
+	out.Push((ehs::Byte)(v & 0xFF));
+	out.Push((ehs::Byte)((v >> 8) & 0xFF));
+}
+
+static void AppendU32(ehs::Vector<ehs::Byte> &out, ehs::UInt_32 v)
+{
+	out.Push((ehs::Byte *)&v, sizeof(v));
+}
+
+static void AppendU64(ehs::Vector<ehs::Byte> &out, ehs::UInt_64 v)
+{
+	out.Push((ehs::Byte *)&v, sizeof(v));
+}
+
+static void AppendUleb(ehs::Vector<ehs::Byte> &out, ehs::UInt_64 value)
+{
+	do
+	{
+		ehs::UInt_8 byte = (ehs::UInt_8)(value & 0x7F);
+		value >>= 7;
+		if (value)
+			byte |= 0x80;
+		out.Push(byte);
+	} while (value);
+}
+
+static void AppendSleb(ehs::Vector<ehs::Byte> &out, ehs::SInt_64 value)
+{
+	bool more = true;
+	while (more)
+	{
+		ehs::UInt_8 byte = (ehs::UInt_8)(value & 0x7F);
+		value >>= 7;
+		const bool sign = (byte & 0x40) != 0;
+		if ((value == 0 && !sign) || (value == -1 && sign))
+			more = false;
+		else
+			byte |= 0x80;
+		out.Push(byte);
+	}
+}
+
+static void AppendCString(ehs::Vector<ehs::Byte> &out, const ehs::Str_8 &str)
+{
+	if (str.Size())
+		out.Push((const ehs::Byte *)&str[0], str.Size());
+	out.Push((ehs::Byte)0);
+}
+
+static ehs::UInt_32 AddString(ehs::Vector<ehs::Byte> &strTab, const ehs::Str_8 &s)
+{
+	ehs::UInt_32 off = (ehs::UInt_32)strTab.Size();
+	AppendCString(strTab, s);
+	return off;
+}
+
+static ehs::Str_8 FileNameOnly(const ehs::Str_8 &path)
+{
+	ehs::UInt_64 cut = 0;
+	for (ehs::UInt_64 i = 0; i < path.Size(); ++i)
+		if (path[i] == '/' || path[i] == '\\')
+			cut = i + 1;
+	if (cut >= path.Size())
+		return path;
+	return ehs::Str_8(&path[cut], path.Size() - cut);
+}
+
+static ehs::Str_8 DirNameOnly(const ehs::Str_8 &path)
+{
+	ehs::UInt_64 cut = 0;
+	bool found = false;
+	for (ehs::UInt_64 i = 0; i < path.Size(); ++i)
+	{
+		if (path[i] == '/' || path[i] == '\\')
+		{
+			cut = i;
+			found = true;
+		}
+	}
+	if (!found)
+		return ".";
+	if (cut == 0)
+		return "/";
+	return ehs::Str_8(&path[0], cut);
+}
+
+static ehs::UInt_8 BaseTypeEncoding(const ehs::Str_8 &typeName)
+{
+	ehs::Str_8 lower = typeName.GetLower();
+	if (lower == "bool")
+		return 0x02; // DW_ATE_boolean
+	if (lower.Size() && (lower[0] == 'i' || lower[0] == 's'))
+		return 0x05; // DW_ATE_signed
+	if (lower.Contains("char"))
+		return 0x08; // DW_ATE_unsigned_char
+	return 0x07; // DW_ATE_unsigned
+}
+
+static ehs::UInt_8 BaseTypeSize(const ehs::Str_8 &typeName, ehs::UInt_32 fallback)
+{
+	ehs::Str_8 lower = typeName.GetLower();
+	if (lower == "*" || lower.Contains("64"))
+		return 8;
+	if (lower.Contains("32"))
+		return 4;
+	if (lower.Contains("16"))
+		return 2;
+	if (lower.Contains("8") || lower == "bool" || lower.Contains("char"))
+		return 1;
+	if (fallback && fallback <= 8)
+		return (ehs::UInt_8)fallback;
+	return 8;
+}
+
+DebugInfo::DebugInfo()
+{
+}
+
+void DebugInfo::Clear()
+{
+	compileUnitPath = ehs::Str_8();
+	files.Clear();
+	lines.Clear();
+	functions.Clear();
+	sourceMap.Clear();
+}
+
+void DebugInfo::SetCompileUnitPath(ehs::Str_8 path)
+{
+	compileUnitPath = (ehs::Str_8 &&)path;
+	if (compileUnitPath.Size())
+		AddFile(compileUnitPath);
+}
+
+ehs::Str_8 DebugInfo::GetCompileUnitPath() const
+{
+	return compileUnitPath;
+}
+
+ehs::UInt_32 DebugInfo::AddFile(ehs::Str_8 path)
+{
+	for (ehs::UInt_64 i = 0; i < files.Size(); ++i)
+		if (files[i] == path)
+			return (ehs::UInt_32)(i + 1);
+
+	files.Push((ehs::Str_8 &&)path);
+	return (ehs::UInt_32)files.Size();
+}
+
+void DebugInfo::MapConcatLine(ehs::UInt_32 fileIndex, ehs::UInt_32 origLine)
+{
+	if (!fileIndex)
+		fileIndex = 1;
+	if (!origLine)
+		origLine = 1;
+	sourceMap.Push({fileIndex, origLine});
+}
+
+bool DebugInfo::ResolveConcatLine(ehs::UInt_32 concatLine, ehs::UInt_32 &fileIndex, ehs::UInt_32 &origLine) const
+{
+	if (!concatLine || concatLine > sourceMap.Size())
+		return false;
+	const DebugSourceMapEntry &e = sourceMap[concatLine - 1];
+	fileIndex = e.fileIndex;
+	origLine = e.origLine;
+	return true;
+}
+
+void DebugInfo::AddLine(ehs::UInt_64 textOffset, ehs::UInt_32 fileIndex, ehs::UInt_32 line)
+{
+	if (!fileIndex)
+		fileIndex = 1;
+	if (!line)
+		line = 1;
+	lines.Push({textOffset, fileIndex, line});
+}
+
+void DebugInfo::AddFunction(DebugFunction fn)
+{
+	functions.Push((DebugFunction &&)fn);
+}
+
+const ehs::Array<DebugLineEntry> &DebugInfo::GetLines() const
+{
+	return lines;
+}
+
+const ehs::Array<DebugFunction> &DebugInfo::GetFunctions() const
+{
+	return functions;
+}
+
+bool DebugInfo::Empty() const
+{
+	return !functions.Size() && !lines.Size();
+}
+
+DwarfSections DebugInfo::EmitDwarf4(ehs::UInt_64 textVA) const
+{
+	DwarfSections out;
+	AppendByte(out.str, 0);
+
+	ehs::UInt_32 producerOff = AddString(out.str, "Arctyx");
+	ehs::Str_8 cuName = compileUnitPath.Size() ? FileNameOnly(compileUnitPath) : ehs::Str_8("unknown.arc");
+	ehs::Str_8 cuDir = compileUnitPath.Size() ? DirNameOnly(compileUnitPath) : ehs::Str_8(".");
+	ehs::UInt_32 nameOff = AddString(out.str, cuName);
+	ehs::UInt_32 compDirOff = AddString(out.str, cuDir);
+
+	ehs::Array<ehs::UInt_32> fnNameOffs;
+	for (ehs::UInt_64 i = 0; i < functions.Size(); ++i)
+		fnNameOffs.Push(AddString(out.str, functions[i].name));
+
+	ehs::Array<ehs::Array<ehs::UInt_32>> localNameOffs;
+	for (ehs::UInt_64 fi = 0; fi < functions.Size(); ++fi)
+	{
+		ehs::Array<ehs::UInt_32> offs;
+		for (ehs::UInt_64 li = 0; li < functions[fi].locals.Size(); ++li)
+			offs.Push(AddString(out.str, functions[fi].locals[li].name));
+		localNameOffs.Push((ehs::Array<ehs::UInt_32> &&)offs);
+	}
+
+	ehs::Array<ehs::Str_8> typeNames;
+	ehs::Array<ehs::UInt_8> typeSizes;
+	ehs::Array<ehs::UInt_8> typeEnc;
+	ehs::Array<ehs::UInt_32> typeNameStrOff;
+
+	auto findOrAddType = [&](const ehs::Str_8 &tn, ehs::UInt_32 sz) -> ehs::UInt_32
+	{
+		ehs::Str_8 key = tn.Size() ? tn : ehs::Str_8("UInt_64");
+		for (ehs::UInt_64 i = 0; i < typeNames.Size(); ++i)
+			if (typeNames[i] == key)
+				return (ehs::UInt_32)(i + 1);
+		typeNames.Push(key);
+		typeSizes.Push(BaseTypeSize(key, sz));
+		typeEnc.Push(BaseTypeEncoding(key));
+		typeNameStrOff.Push(AddString(out.str, key));
+		return (ehs::UInt_32)typeNames.Size();
+	};
+
+	for (ehs::UInt_64 fi = 0; fi < functions.Size(); ++fi)
+		for (ehs::UInt_64 li = 0; li < functions[fi].locals.Size(); ++li)
+			findOrAddType(functions[fi].locals[li].typeName, functions[fi].locals[li].size);
+	if (!typeNames.Size())
+		findOrAddType("UInt_64", 8);
+
+	// .debug_abbrev
+	AppendUleb(out.abbrev, 1);
+	AppendUleb(out.abbrev, 0x11);
+	AppendByte(out.abbrev, 1);
+	AppendUleb(out.abbrev, 0x03); AppendUleb(out.abbrev, 0x0e);
+	AppendUleb(out.abbrev, 0x25); AppendUleb(out.abbrev, 0x0e);
+	AppendUleb(out.abbrev, 0x13); AppendUleb(out.abbrev, 0x05); // language data2
+	AppendUleb(out.abbrev, 0x1b); AppendUleb(out.abbrev, 0x0e);
+	AppendUleb(out.abbrev, 0x11); AppendUleb(out.abbrev, 0x01);
+	AppendUleb(out.abbrev, 0x12); AppendUleb(out.abbrev, 0x07);
+	AppendUleb(out.abbrev, 0x10); AppendUleb(out.abbrev, 0x17);
+	AppendUleb(out.abbrev, 0); AppendUleb(out.abbrev, 0);
+
+	// Abbrev 2: subprogram with children (locals/params)
+	AppendUleb(out.abbrev, 2);
+	AppendUleb(out.abbrev, 0x2e);
+	AppendByte(out.abbrev, 1);
+	AppendUleb(out.abbrev, 0x03); AppendUleb(out.abbrev, 0x0e);
+	AppendUleb(out.abbrev, 0x3a); AppendUleb(out.abbrev, 0x0b);
+	AppendUleb(out.abbrev, 0x3b); AppendUleb(out.abbrev, 0x0b);
+	AppendUleb(out.abbrev, 0x11); AppendUleb(out.abbrev, 0x01);
+	AppendUleb(out.abbrev, 0x12); AppendUleb(out.abbrev, 0x07);
+	AppendUleb(out.abbrev, 0x40); AppendUleb(out.abbrev, 0x18);
+	AppendUleb(out.abbrev, 0x3f); AppendUleb(out.abbrev, 0x19);
+	AppendUleb(out.abbrev, 0); AppendUleb(out.abbrev, 0);
+
+	// Abbrev 6: subprogram without children
+	AppendUleb(out.abbrev, 6);
+	AppendUleb(out.abbrev, 0x2e);
+	AppendByte(out.abbrev, 0);
+	AppendUleb(out.abbrev, 0x03); AppendUleb(out.abbrev, 0x0e);
+	AppendUleb(out.abbrev, 0x3a); AppendUleb(out.abbrev, 0x0b);
+	AppendUleb(out.abbrev, 0x3b); AppendUleb(out.abbrev, 0x0b);
+	AppendUleb(out.abbrev, 0x11); AppendUleb(out.abbrev, 0x01);
+	AppendUleb(out.abbrev, 0x12); AppendUleb(out.abbrev, 0x07);
+	AppendUleb(out.abbrev, 0x40); AppendUleb(out.abbrev, 0x18);
+	AppendUleb(out.abbrev, 0x3f); AppendUleb(out.abbrev, 0x19);
+	AppendUleb(out.abbrev, 0); AppendUleb(out.abbrev, 0);
+
+	AppendUleb(out.abbrev, 3);
+	AppendUleb(out.abbrev, 0x34);
+	AppendByte(out.abbrev, 0);
+	AppendUleb(out.abbrev, 0x03); AppendUleb(out.abbrev, 0x0e);
+	AppendUleb(out.abbrev, 0x49); AppendUleb(out.abbrev, 0x13);
+	AppendUleb(out.abbrev, 0x02); AppendUleb(out.abbrev, 0x18);
+	AppendUleb(out.abbrev, 0); AppendUleb(out.abbrev, 0);
+
+	AppendUleb(out.abbrev, 4);
+	AppendUleb(out.abbrev, 0x05);
+	AppendByte(out.abbrev, 0);
+	AppendUleb(out.abbrev, 0x03); AppendUleb(out.abbrev, 0x0e);
+	AppendUleb(out.abbrev, 0x49); AppendUleb(out.abbrev, 0x13);
+	AppendUleb(out.abbrev, 0x02); AppendUleb(out.abbrev, 0x18);
+	AppendUleb(out.abbrev, 0); AppendUleb(out.abbrev, 0);
+
+	AppendUleb(out.abbrev, 5);
+	AppendUleb(out.abbrev, 0x24);
+	AppendByte(out.abbrev, 0);
+	AppendUleb(out.abbrev, 0x03); AppendUleb(out.abbrev, 0x0e);
+	AppendUleb(out.abbrev, 0x0b); AppendUleb(out.abbrev, 0x0b);
+	AppendUleb(out.abbrev, 0x3e); AppendUleb(out.abbrev, 0x0b);
+	AppendUleb(out.abbrev, 0); AppendUleb(out.abbrev, 0);
+
+	// abbrev 6 defined above (leaf subprogram)
+
+	AppendUleb(out.abbrev, 0);
+
+	// .debug_line (DWARF 4)
+	{
+		ehs::Vector<ehs::Byte> headerBody;
+		AppendByte(headerBody, 1); // minimum_instruction_length
+		AppendByte(headerBody, 1); // maximum_operations_per_instruction (DWARF 4+)
+		AppendByte(headerBody, 1); // default_is_stmt
+		AppendByte(headerBody, (ehs::UInt_8)(ehs::SInt_8)(-5)); // line_base
+		AppendByte(headerBody, 14); // line_range
+		AppendByte(headerBody, 13); // opcode_base
+		static const ehs::UInt_8 stdLens[] = {0, 1, 1, 1, 1, 0, 0, 0, 1, 0, 0, 1};
+		AppendBytes(headerBody, stdLens, sizeof(stdLens));
+
+		/* include_directories — one entry per unique parent dir of registered files. */
+		ehs::Array<ehs::Str_8> dirs;
+		ehs::Array<ehs::UInt_32> fileDirIndex;
+		auto addDir = [&](const ehs::Str_8 &dir) -> ehs::UInt_32
+		{
+			ehs::Str_8 d = dir.Size() ? dir : ehs::Str_8(".");
+			for (ehs::UInt_64 di = 0; di < dirs.Size(); ++di)
+				if (dirs[di] == d)
+					return (ehs::UInt_32)(di + 1);
+			dirs.Push((ehs::Str_8 &&)d);
+			return (ehs::UInt_32)dirs.Size();
+		};
+		if (!files.Size())
+		{
+			addDir(cuDir);
+			fileDirIndex.Push(1);
+		}
+		else
+		{
+			for (ehs::UInt_64 i = 0; i < files.Size(); ++i)
+				fileDirIndex.Push(addDir(DirNameOnly(files[i])));
+		}
+		for (ehs::UInt_64 di = 0; di < dirs.Size(); ++di)
+			AppendCString(headerBody, dirs[di]);
+		AppendByte(headerBody, 0);
+
+		if (!files.Size())
+		{
+			AppendCString(headerBody, cuName);
+			AppendUleb(headerBody, 1);
+			AppendUleb(headerBody, 0);
+			AppendUleb(headerBody, 0);
+		}
+		else
+		{
+			for (ehs::UInt_64 i = 0; i < files.Size(); ++i)
+			{
+				AppendCString(headerBody, FileNameOnly(files[i]));
+				AppendUleb(headerBody, fileDirIndex[i]);
+				AppendUleb(headerBody, 0);
+				AppendUleb(headerBody, 0);
+			}
+		}
+		AppendByte(headerBody, 0);
+
+		ehs::Vector<ehs::Byte> ops;
+		ehs::UInt_32 curLine = 1;
+		ehs::UInt_32 curFile = 1;
+
+		for (ehs::UInt_64 i = 0; i < lines.Size(); ++i)
+		{
+			const DebugLineEntry &e = lines[i];
+			AppendByte(ops, 0);
+			AppendUleb(ops, 9);
+			AppendByte(ops, 2);
+			AppendU64(ops, textVA + e.address);
+
+			if (e.fileIndex != curFile)
+			{
+				AppendByte(ops, 4);
+				AppendUleb(ops, e.fileIndex);
+				curFile = e.fileIndex;
+			}
+
+			ehs::SInt_64 lineDelta = (ehs::SInt_64)e.line - (ehs::SInt_64)curLine;
+			if (lineDelta)
+			{
+				AppendByte(ops, 3);
+				AppendSleb(ops, lineDelta);
+				curLine = e.line;
+			}
+
+			AppendByte(ops, 1);
+		}
+
+		ehs::UInt_64 endAddr = textVA;
+		for (ehs::UInt_64 i = 0; i < functions.Size(); ++i)
+			if (textVA + functions[i].highPc > endAddr)
+				endAddr = textVA + functions[i].highPc;
+		if (lines.Size() && textVA + lines[lines.Size() - 1].address + 1 > endAddr)
+			endAddr = textVA + lines[lines.Size() - 1].address + 1;
+
+		AppendByte(ops, 0);
+		AppendUleb(ops, 9);
+		AppendByte(ops, 2);
+		AppendU64(ops, endAddr);
+		AppendByte(ops, 0);
+		AppendUleb(ops, 1);
+		AppendByte(ops, 1);
+
+		ehs::UInt_32 headerLength = (ehs::UInt_32)headerBody.Size();
+		ehs::UInt_32 unitLength = 2 + 4 + headerLength + (ehs::UInt_32)ops.Size();
+		AppendU32(out.line, unitLength);
+		AppendU16(out.line, 4);
+		AppendU32(out.line, headerLength);
+		AppendBytes(out.line, headerBody.Size() ? &headerBody[0] : nullptr, headerBody.Size());
+		AppendBytes(out.line, ops.Size() ? &ops[0] : nullptr, ops.Size());
+	}
+
+	// .debug_info
+	ehs::Vector<ehs::Byte> infoBody;
+	ehs::UInt_64 cuHighLen = 0;
+	for (ehs::UInt_64 i = 0; i < functions.Size(); ++i)
+		if (functions[i].highPc > cuHighLen)
+			cuHighLen = functions[i].highPc;
+	if (!cuHighLen && lines.Size())
+		cuHighLen = lines[lines.Size() - 1].address + 1;
+
+	const ehs::UInt_32 infoHeaderSize = 11;
+
+	AppendUleb(infoBody, 1);
+	AppendU32(infoBody, nameOff);
+	AppendU32(infoBody, producerOff);
+	AppendU16(infoBody, 0x8001); // DW_LANG_lo_user + 1 (Arctyx)
+	AppendU32(infoBody, compDirOff);
+	AppendU64(infoBody, textVA);
+	AppendU64(infoBody, cuHighLen);
+	AppendU32(infoBody, 0);
+
+	ehs::Array<ehs::UInt_32> typeDieOff;
+	for (ehs::UInt_64 i = 0; i < typeNames.Size(); ++i)
+	{
+		typeDieOff.Push(infoHeaderSize + (ehs::UInt_32)infoBody.Size());
+		AppendUleb(infoBody, 5);
+		AppendU32(infoBody, typeNameStrOff[i]);
+		AppendByte(infoBody, typeSizes[i]);
+		AppendByte(infoBody, typeEnc[i]);
+	}
+
+	auto typeRefFor = [&](const ehs::Str_8 &tn) -> ehs::UInt_32
+	{
+		ehs::Str_8 key = tn.Size() ? tn : ehs::Str_8("UInt_64");
+		for (ehs::UInt_64 i = 0; i < typeNames.Size(); ++i)
+			if (typeNames[i] == key)
+				return typeDieOff[i];
+		return typeDieOff[0];
+	};
+
+	for (ehs::UInt_64 fi = 0; fi < functions.Size(); ++fi)
+	{
+		const DebugFunction &fn = functions[fi];
+		AppendUleb(infoBody, fn.locals.Size() ? 2 : 6);
+		AppendU32(infoBody, fnNameOffs[fi]);
+		AppendByte(infoBody, (ehs::UInt_8)(fn.declFile ? fn.declFile : 1));
+		AppendByte(infoBody, (ehs::UInt_8)(fn.declLine > 255 ? 255 : (fn.declLine ? fn.declLine : 1)));
+		AppendU64(infoBody, textVA + fn.lowPc);
+		AppendU64(infoBody, fn.highPc > fn.lowPc ? fn.highPc - fn.lowPc : 0);
+
+		AppendUleb(infoBody, 1);
+		AppendByte(infoBody, 0x56); // DW_OP_reg6 rbp
+
+		for (ehs::UInt_64 li = 0; li < fn.locals.Size(); ++li)
+		{
+			const DebugLocal &loc = fn.locals[li];
+			AppendUleb(infoBody, loc.isParam ? 4 : 3);
+			AppendU32(infoBody, localNameOffs[fi][li]);
+			AppendU32(infoBody, typeRefFor(loc.typeName));
+
+			ehs::Vector<ehs::Byte> expr;
+			AppendByte(expr, 0x91);
+			AppendSleb(expr, loc.rbpOffset);
+			AppendUleb(infoBody, expr.Size());
+			AppendBytes(infoBody, &expr[0], expr.Size());
+		}
+
+		if (fn.locals.Size())
+			AppendUleb(infoBody, 0);
+	}
+
+	AppendUleb(infoBody, 0);
+
+	ehs::UInt_32 infoUnitLen = 2 + 4 + 1 + (ehs::UInt_32)infoBody.Size();
+	AppendU32(out.info, infoUnitLen);
+	AppendU16(out.info, 4);
+	AppendU32(out.info, 0);
+	AppendByte(out.info, 8);
+	AppendBytes(out.info, infoBody.Size() ? &infoBody[0] : nullptr, infoBody.Size());
+
+	return out;
+}

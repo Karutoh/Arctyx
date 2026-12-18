@@ -3,31 +3,35 @@
 ehs::Array<const Architecture *> Architecture::architectures;
 
 Architecture::Architecture()
-	: id(0)
+	: id(0), elfMachine(0), peMachine(0), machCpuType(0), machCpuSubtype(0)
 {
 }
 
 Architecture::Architecture(ehs::Str_8 name)
-	: id(name.Hash_64()), name((ehs::Str_8 &&)name)
+	: id(name.Hash_64()), name((ehs::Str_8 &&)name), elfMachine(0), peMachine(0), machCpuType(0),
+	machCpuSubtype(0)
 {
 }
 
 Architecture::Architecture(Architecture &&arch) noexcept
 	: id(arch.id), name((ehs::Str_8 &&)arch.name), registers((ehs::Array<Register> &&)arch.registers),
-	instructions((ehs::Array<Instruction> &&)arch.instructions)
+	instructions((ehs::Array<Instruction> &&)arch.instructions), elfMachine(arch.elfMachine),
+	peMachine(arch.peMachine), machCpuType(arch.machCpuType), machCpuSubtype(arch.machCpuSubtype)
 {
 	for (ehs::Size i = 0; i < instructions.Size(); ++i)
 		instructions[i].arch = this;
 }
 
 Architecture::Architecture(const Architecture &arc)
-	: id(arc.id), name(arc.name), registers(arc.registers), instructions(arc.instructions)
+	: id(arc.id), name(arc.name), registers(arc.registers), instructions(arc.instructions),
+	elfMachine(arc.elfMachine), peMachine(arc.peMachine), machCpuType(arc.machCpuType),
+	machCpuSubtype(arc.machCpuSubtype)
 {
 	for (ehs::Size i = 0; i < instructions.Size(); ++i)
 		instructions[i].arch = this;
 }
 
-Architecture & Architecture::operator=(Architecture &&arc) noexcept
+Architecture &Architecture::operator=(Architecture &&arc) noexcept
 {
 	if (this == &arc)
 		return *this;
@@ -36,6 +40,10 @@ Architecture & Architecture::operator=(Architecture &&arc) noexcept
 	name = (ehs::Str_8 &&)arc.name;
 	registers = (ehs::Array<Register> &&)arc.registers;
 	instructions = (ehs::Array<Instruction> &&)arc.instructions;
+	elfMachine = arc.elfMachine;
+	peMachine = arc.peMachine;
+	machCpuType = arc.machCpuType;
+	machCpuSubtype = arc.machCpuSubtype;
 
 	for (ehs::Size i = 0; i < instructions.Size(); ++i)
 		instructions[i].arch = this;
@@ -45,7 +53,7 @@ Architecture & Architecture::operator=(Architecture &&arc) noexcept
 	return *this;
 }
 
-Architecture & Architecture::operator=(const Architecture &arc)
+Architecture &Architecture::operator=(const Architecture &arc)
 {
 	if (this == &arc)
 		return *this;
@@ -54,6 +62,10 @@ Architecture & Architecture::operator=(const Architecture &arc)
 	name = arc.name;
 	registers = arc.registers;
 	instructions = arc.instructions;
+	elfMachine = arc.elfMachine;
+	peMachine = arc.peMachine;
+	machCpuType = arc.machCpuType;
+	machCpuSubtype = arc.machCpuSubtype;
 
 	for (ehs::Size i = 0; i < instructions.Size(); ++i)
 		instructions[i].arch = this;
@@ -71,7 +83,48 @@ ehs::Str_8 Architecture::GetName() const
 	return name;
 }
 
-bool Architecture::HasRegister(const ehs::UInt_64& id) const
+ehs::UInt_16 Architecture::GetElfMachine() const
+{
+	return elfMachine;
+}
+
+ehs::UInt_16 Architecture::GetPeMachine() const
+{
+	return peMachine;
+}
+
+ehs::UInt_32 Architecture::GetMachCpuType() const
+{
+	return machCpuType;
+}
+
+ehs::UInt_32 Architecture::GetMachCpuSubtype() const
+{
+	return machCpuSubtype;
+}
+
+void Architecture::SetElfMachine(ehs::UInt_16 machine)
+{
+	elfMachine = machine;
+}
+
+void Architecture::SetPeMachine(ehs::UInt_16 machine)
+{
+	peMachine = machine;
+}
+
+void Architecture::SetMachCpu(ehs::UInt_32 cpuType, ehs::UInt_32 cpuSubtype)
+{
+	machCpuType = cpuType;
+	machCpuSubtype = cpuSubtype;
+}
+
+bool Architecture::IsAArch64() const
+{
+	return name == "aarch64" || elfMachine == 0x00B7;
+}
+
+bool Architecture::HasRegister(const ehs::UInt_64 &id) const
 {
 	for (ehs::UInt_64 i = 0; i < registers.Size(); ++i)
 		if (registers[i].GetId() == id)
@@ -80,12 +133,12 @@ bool Architecture::HasRegister(const ehs::UInt_64& id) const
 	return false;
 }
 
-bool Architecture::HasRegister(const ehs::Str_8& name) const
+bool Architecture::HasRegister(const ehs::Str_8 &name) const
 {
 	return HasRegister(name.Hash_64());
 }
 
-const Register* Architecture::GetRegister(const ehs::UInt_64& id) const
+const Register *Architecture::GetRegister(const ehs::UInt_64 &id) const
 {
 	for (ehs::UInt_64 i = 0; i < registers.Size(); ++i)
 		if (registers[i].GetId() == id)
@@ -94,7 +147,7 @@ const Register* Architecture::GetRegister(const ehs::UInt_64& id) const
 	return nullptr;
 }
 
-const Register* Architecture::GetRegister(const ehs::Str_8& name) const
+const Register *Architecture::GetRegister(const ehs::Str_8 &name) const
 {
 	return GetRegister(name.Hash_64());
 }
@@ -185,4 +238,12 @@ bool Architecture::Add(Architecture arc)
 	architectures.Push(new Architecture((Architecture &&)arc));
 
 	return true;
+}
+
+ehs::Array<ehs::Str_8> Architecture::Names()
+{
+	ehs::Array<ehs::Str_8> names;
+	for (ehs::UInt_64 i = 0; i < architectures.Size(); ++i)
+		names.Push(architectures[i]->GetName());
+	return names;
 }

@@ -178,6 +178,11 @@ bool InitializePlugin()
 
     Instruction assign("Assign");
     assign.SetTranslation(Assign);
+    x64.AddInstruction((Instruction &&)assign);
+
+    x64.SetElfMachine(0x003E); // EM_X86_64
+    x64.SetPeMachine(0x8664);  // IMAGE_FILE_MACHINE_AMD64
+    x64.SetMachCpu(0x01000007, 0x80000003); // CPU_TYPE_X86_64 | ALL|LIB64
 
     Architecture::Add((Architecture &&)x64);
 
