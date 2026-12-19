@@ -49,7 +49,7 @@ ArctyxTools [options] <input> [output]
 | --- | --- |
 | `--arch x64\|aarch64` | Target architecture. Default is `x64`. |
 | `--target linux\|windows\|macos` | Target OS. Default is the host OS. |
-| `--heap <path>` | Heap unit used by `New`, `Del`, and `DelArr`. Default is `std/Heap`. |
+| `--heap <path>` | Heap unit used by `New`, `Del`, and `DelArr`. |
 | `--library` | Write a static `.arclib` library. Default output is `out.arclib`. |
 | `--shared` | Write a shared library. Default output is `out.so`, `out.dll`, or `out.dylib`. |
 | `-g`, `--debug` | Emit debug information. |
@@ -61,26 +61,26 @@ With no arguments, the tool compiles `../Main.arc` to `Main`.
 Linux x64 executable:
 
 ```bash
-./build/ArctyxTools --heap "$PWD/std/Heap" tests/dialect_limits.arc dialect_limits
+./build/ArctyxTools --heap /path/to/Heap tests/dialect_limits.arc dialect_limits
 ```
 
 Windows x64 executable:
 
 ```bash
-./build/ArctyxTools --arch x64 --target windows --heap "$PWD/std/Heap" tests/dialect_limits.arc dialect_limits.exe
+./build/ArctyxTools --arch x64 --target windows --heap /path/to/Heap tests/dialect_limits.arc dialect_limits.exe
 ```
 
 Static library, then a program that consumes it:
 
 ```bash
-./build/ArctyxTools --library --heap "$PWD/std/Heap" tests/templates_lib.arc templates_slot.arclib
-./build/ArctyxTools --heap "$PWD/std/Heap" tests/templates_use.arc templates_use
+./build/ArctyxTools --library --heap /path/to/Heap tests/templates_lib.arc templates_slot.arclib
+./build/ArctyxTools --heap /path/to/Heap tests/templates_use.arc templates_use
 ```
 
 Shared library:
 
 ```bash
-./build/ArctyxTools --shared --heap "$PWD/std/Heap" tests/shared_lib.arc shared_lib.so
+./build/ArctyxTools --shared --heap /path/to/Heap tests/shared_lib.arc shared_lib.so
 ```
 
 An executable must have a `Main` function. `New` needs a heap unit, so pass `--heap` with a path the compiler can open.
@@ -96,23 +96,11 @@ Request an untagged `.arc` file. ArctyxTools picks the first existing match for 
 
 A tagged file is compiled first. Any symbol that tagged file does not declare is taken from the untagged base file. A request that already includes a tag is loaded as written and must match `--arch` and `--target`.
 
-The same rule applies to `#include` paths and to the heap unit. Compile the tagged std files through the untagged name:
+The same rule applies to `#include` paths and to the heap unit. Pass an untagged heap name such as `--heap /path/to/Heap` and let the compiler select the tagged file.
 
-```text
-#include "../std/Console.arc"
-```
+## Wiki
 
-```bash
---heap /path/to/std/Heap
-```
-
-`std/` currently provides:
-
-- `Console` — host console I/O
-- `Heap` — `OperatorNew`, `OperatorDelete`, and `OperatorDeleteArray`
-- `Debug` — debugger helpers for Studio
-
-Windows AArch64 std units still need to be added.
+Compiler usage and the language reference are in [wiki/Home.md](wiki/Home.md). The standard support library is under development and is omitted from the wiki.
 
 ## Directives
 
@@ -222,6 +210,8 @@ UInt_64 x, y = Pair(10, 20)
 ./build/ArctyxTools --heap "$PWD/std/Heap" tests/vis_static_const.arc vis_static_const
 ./vis_static_const
 ```
+
+The tests currently include repository units under `std/`. The wiki omits that library while it is under development.
 
 `tests/alias_bad_prim.arc` and `tests/move_copy_error.arc` check that invalid programs are rejected at compile time.
 
