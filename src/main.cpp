@@ -11,13 +11,36 @@
 #if !defined(_WIN32)
 #include <sys/stat.h>
 #endif
+#if defined(__APPLE__)
+#include <cstdlib>
+#endif
 
-static void MakeRunnable(const ehs::Str_8 &path)
+static ehs::Str_8 HostArchName()
+{
+#if defined(__aarch64__) || defined(_M_ARM64)
+	return "aarch64";
+#else
+	return "x64";
+#endif
+}
+
+static void MakeRunnable(const ehs::Str_8 &path, bool macho)
 {
 #if !defined(_WIN32)
 	chmod(path, 0755);
 #else
 	(void)path;
+#endif
+#if defined(__APPLE__)
+	if (macho)
+	{
+		ehs::Str_8 cmd = "codesign --force --sign - \"";
+		cmd += path;
+		cmd += "\"";
+		std::system(cmd);
+	}
+#else
+	(void)macho;
 #endif
 }
 
@@ -31,7 +54,7 @@ int main()
 	ehs::Str_8 inputPath = "../Main.arc";
 	ehs::Str_8 outputPath = "Main";
 	ehs::Str_8 heapPath;
-	ehs::Str_8 archName = "x64";
+	ehs::Str_8 archName = HostArchName();
 	TargetOS targetOs = Target::Host();
 	bool libraryMode = false;
 	bool sharedMode = false;
@@ -231,7 +254,7 @@ int main()
 			return 1;
 		}
 
-		MakeRunnable(outputPath);
+		MakeRunnable(outputPath, targetOs == TargetOS::MacOS);
 		ehs::Console::Write_8("Wrote shared library: " + outputPath + " (target " + Target::Name(targetOs) + ")");
 	}
 	else
@@ -245,7 +268,7 @@ int main()
 			return 1;
 		}
 
-		MakeRunnable(outputPath);
+		MakeRunnable(outputPath, targetOs == TargetOS::MacOS);
 		ehs::Console::Write_8("Wrote executable: " + outputPath + " (arch " + archName + ", target " + Target::Name(targetOs) + ")");
 	}
 

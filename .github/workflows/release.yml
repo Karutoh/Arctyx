@@ -82,9 +82,14 @@ jobs:
         run: |
           set -euo pipefail
           cd build
-          ./ArctyxTools --heap "$GITHUB_WORKSPACE/std/Heap" ../tests/dialect_limits.arc dialect_limits > smoke-build.txt
+          ./ArctyxTools --heap ../std/Heap ../tests/dialect_limits.arc dialect_limits > smoke-build.txt 2>&1
+          cat smoke-build.txt
           chmod +x dialect_limits
-          ./dialect_limits > smoke-run.txt
+          if [[ "$(uname -s)" == "Darwin" ]]; then
+            codesign --force --sign - dialect_limits
+            file dialect_limits
+          fi
+          ./dialect_limits > smoke-run.txt 2>&1
           cat smoke-run.txt
           grep -qx "{ ok }" smoke-run.txt
           grep -qx "dialect ok" smoke-run.txt
@@ -95,9 +100,10 @@ jobs:
         run: |
           set -euo pipefail
           cd build
-          heap=$(cygpath -w "$GITHUB_WORKSPACE/std/Heap")
-          ./ArctyxTools.exe --heap "$heap" ../tests/dialect_limits.arc dialect_limits.exe > smoke-build.txt
-          ./dialect_limits.exe > smoke-run.txt
+          ls -la
+          ./ArctyxTools.exe --heap ../std/Heap ../tests/dialect_limits.arc dialect_limits.exe > smoke-build.txt 2>&1
+          cat smoke-build.txt
+          ./dialect_limits.exe > smoke-run.txt 2>&1
           tr -d '\r' < smoke-run.txt | tee smoke-run.normalized.txt
           grep -qx "{ ok }" smoke-run.normalized.txt
           grep -qx "dialect ok" smoke-run.normalized.txt
