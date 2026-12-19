@@ -108,13 +108,33 @@ static ehs::UInt_8 BaseTypeEncoding(const ehs::Str_8 &typeName)
 		return 0x05; // DW_ATE_signed
 	if (lower.Contains("char"))
 		return 0x08; // DW_ATE_unsigned_char
+	if (lower.Contains("float"))
+		return 0x04; // DW_ATE_float
 	return 0x07; // DW_ATE_unsigned
 }
 
-static ehs::UInt_8 BaseTypeSize(const ehs::Str_8 &typeName, ehs::UInt_32 fallback)
+static bool TypeNameIsArray(const ehs::Str_8 &typeName)
+{
+	for (ehs::UInt_64 i = 0; i < typeName.Size(); ++i)
+		if (typeName[i] == '[')
+			return true;
+	return false;
+}
+
+static ehs::UInt_16 BaseTypeSize(const ehs::Str_8 &typeName, ehs::UInt_32 fallback)
 {
 	ehs::Str_8 lower = typeName.GetLower();
-	if (lower == "*" || lower.Contains("64"))
+	/* Arrays keep the local's byte size (UInt_8[10] is 10, not 1). */
+	if (TypeNameIsArray(typeName) || lower == "[]")
+	{
+		if (fallback)
+			return (ehs::UInt_16)(fallback > 65535u ? 65535u : fallback);
+		return 1;
+	}
+	/* Pointers are 8-byte addresses (UInt_8* must not shrink to 1). */
+	if (lower == "*" || lower.Contains("*"))
+		return 8;
+	if (lower.Contains("64"))
 		return 8;
 	if (lower.Contains("32"))
 		return 4;
@@ -123,7 +143,7 @@ static ehs::UInt_8 BaseTypeSize(const ehs::Str_8 &typeName, ehs::UInt_32 fallbac
 	if (lower.Contains("8") || lower == "bool" || lower.Contains("char"))
 		return 1;
 	if (fallback && fallback <= 8)
-		return (ehs::UInt_8)fallback;
+		return (ehs::UInt_16)fallback;
 	return 8;
 }
 
@@ -235,18 +255,19 @@ DwarfSections DebugInfo::EmitDwarf4(ehs::UInt_64 textVA) const
 	}
 
 	ehs::Array<ehs::Str_8> typeNames;
-	ehs::Array<ehs::UInt_8> typeSizes;
+	ehs::Array<ehs::UInt_16> typeSizes;
 	ehs::Array<ehs::UInt_8> typeEnc;
 	ehs::Array<ehs::UInt_32> typeNameStrOff;
 
 	auto findOrAddType = [&](const ehs::Str_8 &tn, ehs::UInt_32 sz) -> ehs::UInt_32
 	{
 		ehs::Str_8 key = tn.Size() ? tn : ehs::Str_8("UInt_64");
+		ehs::UInt_16 want = BaseTypeSize(key, sz);
 		for (ehs::UInt_64 i = 0; i < typeNames.Size(); ++i)
-			if (typeNames[i] == key)
+			if (typeNames[i] == key && typeSizes[i] == want)
 				return (ehs::UInt_32)(i + 1);
 		typeNames.Push(key);
-		typeSizes.Push(BaseTypeSize(key, sz));
+		typeSizes.Push(want);
 		typeEnc.Push(BaseTypeEncoding(key));
 		typeNameStrOff.Push(AddString(out.str, key));
 		return (ehs::UInt_32)typeNames.Size();
@@ -317,7 +338,7 @@ DwarfSections DebugInfo::EmitDwarf4(ehs::UInt_64 textVA) const
 	AppendUleb(out.abbrev, 0x24);
 	AppendByte(out.abbrev, 0);
 	AppendUleb(out.abbrev, 0x03); AppendUleb(out.abbrev, 0x0e);
-	AppendUleb(out.abbrev, 0x0b); AppendUleb(out.abbrev, 0x0b);
+	AppendUleb(out.abbrev, 0x0b); AppendUleb(out.abbrev, 0x05); // byte_size data2 (arrays can exceed 255)
 	AppendUleb(out.abbrev, 0x3e); AppendUleb(out.abbrev, 0x0b);
 	AppendUleb(out.abbrev, 0); AppendUleb(out.abbrev, 0);
 
@@ -462,15 +483,16 @@ DwarfSections DebugInfo::EmitDwarf4(ehs::UInt_64 textVA) const
 		typeDieOff.Push(infoHeaderSize + (ehs::UInt_32)infoBody.Size());
 		AppendUleb(infoBody, 5);
 		AppendU32(infoBody, typeNameStrOff[i]);
-		AppendByte(infoBody, typeSizes[i]);
+		AppendU16(infoBody, typeSizes[i]);
 		AppendByte(infoBody, typeEnc[i]);
 	}
 
-	auto typeRefFor = [&](const ehs::Str_8 &tn) -> ehs::UInt_32
+	auto typeRefFor = [&](const ehs::Str_8 &tn, ehs::UInt_32 sz) -> ehs::UInt_32
 	{
 		ehs::Str_8 key = tn.Size() ? tn : ehs::Str_8("UInt_64");
+		ehs::UInt_16 want = BaseTypeSize(key, sz);
 		for (ehs::UInt_64 i = 0; i < typeNames.Size(); ++i)
-			if (typeNames[i] == key)
+			if (typeNames[i] == key && typeSizes[i] == want)
 				return typeDieOff[i];
 		return typeDieOff[0];
 	};
@@ -493,7 +515,7 @@ DwarfSections DebugInfo::EmitDwarf4(ehs::UInt_64 textVA) const
 			const DebugLocal &loc = fn.locals[li];
 			AppendUleb(infoBody, loc.isParam ? 4 : 3);
 			AppendU32(infoBody, localNameOffs[fi][li]);
-			AppendU32(infoBody, typeRefFor(loc.typeName));
+			AppendU32(infoBody, typeRefFor(loc.typeName, loc.size));
 
 			ehs::Vector<ehs::Byte> expr;
 			AppendByte(expr, 0x91);

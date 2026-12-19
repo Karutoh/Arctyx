@@ -1,29 +1,35 @@
 #include "arctyx/compiler/Symbol.h"
 
 SymbolParam::SymbolParam()
-	: pointer(false)
+	: pointer(false), move(false)
 {
 }
 
 SymbolParam::SymbolParam(ehs::Str_8 typeName, ehs::Str_8 name, bool pointer)
-	: typeName((ehs::Str_8 &&)typeName), name((ehs::Str_8 &&)name), pointer(pointer)
+	: typeName((ehs::Str_8 &&)typeName), name((ehs::Str_8 &&)name), pointer(pointer), move(false)
+{
+}
+
+SymbolParam::SymbolParam(ehs::Str_8 typeName, ehs::Str_8 name, bool pointer, bool move)
+	: typeName((ehs::Str_8 &&)typeName), name((ehs::Str_8 &&)name), pointer(pointer), move(move)
 {
 }
 
 Symbol::Symbol()
-	: type(SymbolType::UNKNOWN), id(0), line(0), address(0), size(0), external(false)
+	: type(SymbolType::UNKNOWN), id(0), line(0), address(0), size(0), external(false), flags(0)
 {
 }
 
 Symbol::Symbol(const SymbolType &type, ehs::Str_8 name, const ehs::UInt_64 &line)
-	: type(type), id(name.Hash_64()), name((ehs::Str_8 &&)name), line(line), address(0), size(0), external(false)
+	: type(type), id(name.Hash_64()), name((ehs::Str_8 &&)name), line(line), address(0), size(0), external(false),
+	flags(0)
 {
 }
 
 Symbol::Symbol(Symbol &&other) noexcept
 	: type(other.type), id(other.id), name((ehs::Str_8 &&)other.name), line(other.line), address(other.address),
 	size(other.size), valueType((ehs::Str_8 &&)other.valueType), parentName((ehs::Str_8 &&)other.parentName),
-	params((ehs::Array<SymbolParam> &&)other.params), external(other.external)
+	params((ehs::Array<SymbolParam> &&)other.params), external(other.external), flags(other.flags)
 {
 	other.type = SymbolType::UNKNOWN;
 	other.id = 0;
@@ -31,11 +37,13 @@ Symbol::Symbol(Symbol &&other) noexcept
 	other.address = 0;
 	other.size = 0;
 	other.external = false;
+	other.flags = 0;
 }
 
 Symbol::Symbol(const Symbol &other)
 	: type(other.type), id(other.id), name(other.name), line(other.line), address(other.address), size(other.size),
-	valueType(other.valueType), parentName(other.parentName), params(other.params), external(other.external)
+	valueType(other.valueType), parentName(other.parentName), params(other.params), external(other.external),
+	flags(other.flags)
 {
 }
 
@@ -54,6 +62,7 @@ Symbol &Symbol::operator=(Symbol &&other) noexcept
 	parentName = (ehs::Str_8 &&)other.parentName;
 	params = (ehs::Array<SymbolParam> &&)other.params;
 	external = other.external;
+	flags = other.flags;
 
 	other.type = SymbolType::UNKNOWN;
 	other.id = 0;
@@ -61,6 +70,7 @@ Symbol &Symbol::operator=(Symbol &&other) noexcept
 	other.address = 0;
 	other.size = 0;
 	other.external = false;
+	other.flags = 0;
 
 	return *this;
 }
@@ -80,6 +90,7 @@ Symbol &Symbol::operator=(const Symbol &other)
 	parentName = other.parentName;
 	params = other.params;
 	external = other.external;
+	flags = other.flags;
 
 	return *this;
 }
@@ -162,4 +173,66 @@ void Symbol::SetExternal(bool value)
 bool Symbol::IsExternal() const
 {
 	return external;
+}
+
+void Symbol::SetFlags(ehs::UInt_8 value)
+{
+	flags = value;
+}
+
+ehs::UInt_8 Symbol::GetFlags() const
+{
+	return flags;
+}
+
+void Symbol::SetPrivate(bool value)
+{
+	if (value)
+		flags = (ehs::UInt_8)(flags | SYMBOL_PRIVATE);
+	else
+		flags = (ehs::UInt_8)(flags & ~SYMBOL_PRIVATE);
+}
+
+bool Symbol::IsPrivate() const
+{
+	return (flags & SYMBOL_PRIVATE) != 0;
+}
+
+void Symbol::SetProtected(bool value)
+{
+	if (value)
+		flags = (ehs::UInt_8)(flags | SYMBOL_PROTECTED);
+	else
+		flags = (ehs::UInt_8)(flags & ~SYMBOL_PROTECTED);
+}
+
+bool Symbol::IsProtected() const
+{
+	return (flags & SYMBOL_PROTECTED) != 0;
+}
+
+void Symbol::SetStatic(bool value)
+{
+	if (value)
+		flags = (ehs::UInt_8)(flags | SYMBOL_STATIC);
+	else
+		flags = (ehs::UInt_8)(flags & ~SYMBOL_STATIC);
+}
+
+bool Symbol::IsStatic() const
+{
+	return (flags & SYMBOL_STATIC) != 0;
+}
+
+void Symbol::SetConst(bool value)
+{
+	if (value)
+		flags = (ehs::UInt_8)(flags | SYMBOL_CONST);
+	else
+		flags = (ehs::UInt_8)(flags & ~SYMBOL_CONST);
+}
+
+bool Symbol::IsConst() const
+{
+	return (flags & SYMBOL_CONST) != 0;
 }

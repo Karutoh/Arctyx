@@ -201,15 +201,17 @@ static void ApplyRelocs(ehs::Vector<ehs::Byte> &text, ehs::UInt_64 unitTextBase,
 
 bool Linker::WriteArclib(const Compiler &compiler, const ehs::Str_8 &path)
 {
+	ehs::Console::Write_8("  Packing arclib " + path + "...");
 	const Section *textSect = compiler.GetSection(".text");
 	const Section *dataSect = compiler.GetSection(".data");
-	if (!textSect || !textSect->Size())
+	if (!textSect || (!textSect->Size() && !compiler.GetTemplateSource().Size()))
 	{
 		ehs::Console::Write_8("Linker Error: .text section is empty.");
 		return false;
 	}
 
 	ArctyxLib lib;
+	lib.SetTemplates(compiler.GetTemplateSource());
 	ehs::Vector<ehs::Byte> text;
 	AppendSection(text, textSect);
 	lib.SetText((ehs::Vector<ehs::Byte> &&)text);
@@ -258,14 +260,42 @@ bool Linker::LinkExecutable(const Compiler &compiler, const ehs::Str_8 &path)
 				if (ls[i].IsExternal() && ls[i].GetParentName().Size())
 					hasExtern = true;
 		}
+		ehs::Console::Write_8(hasExtern
+			? "  Emitting ELF64 dynamic " + path + "..."
+			: "  Emitting ELF64 " + path + "...");
 		return hasExtern ? LinkElf64Dynamic(compiler, path) : LinkElf64(compiler, path);
 	}
 
 	if (os == TargetOS::Windows)
+	{
+		ehs::Console::Write_8("  Emitting PE64 " + path + "...");
 		return LinkPe64(compiler, path);
+	}
 
 	if (os == TargetOS::MacOS)
+	{
+		ehs::Console::Write_8("  Emitting Mach-O64 " + path + "...");
 		return LinkMachO64(compiler, path);
+	}
+
+	ehs::Console::Write_8("Unknown --target; use linux, windows, or macos.");
+	return false;
+}
+
+bool Linker::LinkShared(const Compiler &compiler, const ehs::Str_8 &path)
+{
+	if (compiler.GetTargetOS() == TargetOS::Linux)
+		return LinkElf64Shared(compiler, path);
+	if (compiler.GetTargetOS() == TargetOS::Windows)
+	{
+		ehs::Console::Write_8("  Emitting PE64 DLL " + path + "...");
+		return LinkPe64(compiler, path);
+	}
+	if (compiler.GetTargetOS() == TargetOS::MacOS)
+	{
+		ehs::Console::Write_8("  Emitting Mach-O64 dylib " + path + "...");
+		return LinkMachO64Shared(compiler, path);
+	}
 
 	ehs::Console::Write_8("Unknown --target; use linux, windows, or macos.");
 	return false;
@@ -365,7 +395,7 @@ bool Linker::LinkElf64(const Compiler &compiler, const ehs::Str_8 &path)
 	for (ehs::UInt_64 li = 0; li < libraries->Size(); ++li)
 		ApplyRelocs(text, libTextBases[li], (*libraries)[li].GetRelocs(), linkedSymbols, textVA, dataVA, aarch64);
 
-	if (dataVA != bakedDataVA && userDataSize)
+	if (!aarch64 && dataVA != bakedDataVA && userDataSize)
 	{
 		const ehs::UInt_64 oldEnd = bakedDataVA + userDataSize;
 		const ehs::UInt_64 textEnd = textVA + text.Size();
@@ -531,6 +561,127 @@ static ehs::UInt_32 AlignUp32(ehs::UInt_32 value, ehs::UInt_32 align)
 	return (value + align - 1) & ~(align - 1);
 }
 
+static ehs::Str_8 PeBaseName(const ehs::Str_8 &path)
+{
+	ehs::UInt_64 cut = 0;
+	for (ehs::UInt_64 i = 0; i < path.Size(); ++i)
+		if (path[i] == '/' || path[i] == '\\')
+			cut = i + 1;
+	if (cut >= path.Size())
+		return path;
+	return ehs::Str_8(&path[cut], path.Size() - cut);
+}
+
+static bool PeHasAbs64Reloc(const ehs::Array<Relocation> &relocs)
+{
+	for (ehs::UInt_64 i = 0; i < relocs.Size(); ++i)
+		if (relocs[i].type == RelocType::ABS64)
+			return true;
+	return false;
+}
+
+static void PeCollectAbs64Rvas(ehs::Vector<ehs::UInt_32> &out, ehs::UInt_32 textRva,
+	ehs::UInt_64 unitTextBase, const ehs::Array<Relocation> &relocs)
+{
+	for (ehs::UInt_64 i = 0; i < relocs.Size(); ++i)
+	{
+		if (relocs[i].type != RelocType::ABS64)
+			continue;
+		out.Push((ehs::UInt_32)(textRva + unitTextBase + relocs[i].offset));
+	}
+}
+
+static void PeSortRvas(ehs::Vector<ehs::UInt_32> &rvas)
+{
+	for (ehs::UInt_64 i = 1; i < rvas.Size(); ++i)
+	{
+		ehs::UInt_32 key = rvas[i];
+		ehs::UInt_64 j = i;
+		while (j > 0 && rvas[j - 1] > key)
+		{
+			rvas[j] = rvas[j - 1];
+			--j;
+		}
+		rvas[j] = key;
+	}
+}
+
+static void PeAppendU16(ehs::Vector<ehs::Byte> &out, ehs::UInt_16 v)
+{
+	out.Push((ehs::Byte)(v & 0xFF));
+	out.Push((ehs::Byte)((v >> 8) & 0xFF));
+}
+
+static void PeAppendU32(ehs::Vector<ehs::Byte> &out, ehs::UInt_32 v)
+{
+	for (ehs::UInt_32 b = 0; b < 4; ++b)
+		out.Push((ehs::Byte)((v >> (8 * b)) & 0xFF));
+}
+
+/* PE base relocation blocks: page RVA, block size, then DIR64 entries. */
+static ehs::Vector<ehs::Byte> PeBuildBaseRelocs(ehs::Vector<ehs::UInt_32> rvas)
+{
+	ehs::Vector<ehs::Byte> out;
+	if (!rvas.Size())
+		return out;
+	PeSortRvas(rvas);
+
+	ehs::UInt_64 i = 0;
+	while (i < rvas.Size())
+	{
+		ehs::UInt_32 page = rvas[i] & ~0xFFFu;
+		ehs::UInt_64 start = i;
+		while (i < rvas.Size() && (rvas[i] & ~0xFFFu) == page)
+			++i;
+		ehs::UInt_32 count = (ehs::UInt_32)(i - start);
+		ehs::UInt_32 blockSize = 8 + count * 2;
+		if (blockSize & 3)
+			blockSize += 2;
+		PeAppendU32(out, page);
+		PeAppendU32(out, blockSize);
+		for (ehs::UInt_64 e = start; e < i; ++e)
+			PeAppendU16(out, (ehs::UInt_16)(0xA000 | (rvas[e] & 0xFFF)));
+		if ((8 + count * 2) & 3)
+			PeAppendU16(out, 0);
+	}
+	return out;
+}
+
+static bool PeLiteralName(const ehs::Str_8 &name)
+{
+	return name.Size() >= 5 && name[0] == '$' && name[1] == 'l' && name[2] == 'i' && name[3] == 't' &&
+		name[4] == '.';
+}
+
+static bool HideSharedExport(const Symbol &sym)
+{
+	if (sym.IsPrivate())
+		return true;
+	ehs::Str_8 name = sym.GetName();
+	if (name.Size() >= 8 && name[0] == '$' && name[1] == 's' && name[2] == 't' && name[3] == 'a' &&
+		name[4] == 't' && name[5] == 'i' && name[6] == 'c' && name[7] == '.')
+		return true;
+	if (!sym.IsStatic())
+		return false;
+	for (ehs::UInt_64 i = 0; i < name.Size(); ++i)
+		if (name[i] == '.')
+			return false;
+	return true;
+}
+
+static int PeNameCmp(const ehs::Str_8 &a, const ehs::Str_8 &b)
+{
+	ehs::UInt_64 n = a.Size() < b.Size() ? a.Size() : b.Size();
+	for (ehs::UInt_64 i = 0; i < n; ++i)
+	{
+		if (a[i] != b[i])
+			return a[i] < b[i] ? -1 : 1;
+	}
+	if (a.Size() == b.Size())
+		return 0;
+	return a.Size() < b.Size() ? -1 : 1;
+}
+
 bool Linker::LinkPe64(const Compiler &compiler, const ehs::Str_8 &path)
 {
 	const Section *textSect = compiler.GetSection(".text");
@@ -621,7 +772,8 @@ bool Linker::LinkPe64(const Compiler &compiler, const ehs::Str_8 &path)
 		linkedSymbols.Push((Symbol &&)sym);
 	}
 
-	if (!importSyms.Size())
+	const bool shared = compiler.GetMode() == CompileMode::Shared;
+	if (!importSyms.Size() && !shared)
 	{
 		ehs::Console::Write_8("Linker Error: Windows PE requires at least ExitProcess / kernel32 imports.");
 		return false;
@@ -661,6 +813,8 @@ bool Linker::LinkPe64(const Compiler &compiler, const ehs::Str_8 &path)
 	ehs::Vector<ehs::Byte> rdata;
 	const ehs::UInt_32 importDescBytes = (ehs::UInt_32)(dllNames.Size() + 1) * 20;
 	rdata.Resize(importDescBytes); // placeholders
+	for (ehs::UInt_32 z = 0; z < importDescBytes; ++z)
+		rdata[z] = 0;
 
 	ehs::Vector<ehs::UInt_32> iltRvaSlot;
 	ehs::Vector<ehs::UInt_32> iatRvaSlot;
@@ -705,6 +859,68 @@ bool Linker::LinkPe64(const Compiler &compiler, const ehs::Str_8 &path)
 		rdata.Push(0);
 	}
 
+	ehs::UInt_32 exportDirOff = 0;
+	ehs::UInt_32 exportDirSize = 0;
+	ehs::UInt_32 exportFuncsOff = 0;
+	ehs::UInt_32 exportNamesOff = 0;
+	ehs::UInt_32 exportOrdsOff = 0;
+	ehs::UInt_32 exportDllNameOff = 0;
+	ehs::Array<ehs::UInt_64> exportIdx;
+	ehs::Vector<ehs::UInt_32> exportNameStrOff;
+	if (shared)
+	{
+		for (ehs::UInt_64 i = 0; i < linkedSymbols.Size(); ++i)
+		{
+			const Symbol &sym = linkedSymbols[i];
+			if (sym.GetType() != SymbolType::FUNCTION && sym.GetType() != SymbolType::CONSTRUCTOR &&
+				sym.GetType() != SymbolType::METHOD)
+				continue;
+			if (PeLiteralName(sym.GetName()) || HideSharedExport(sym))
+				continue;
+			exportIdx.Push(i);
+		}
+		for (ehs::UInt_64 i = 0; i < exportIdx.Size(); ++i)
+		{
+			for (ehs::UInt_64 j = i + 1; j < exportIdx.Size(); ++j)
+			{
+				if (PeNameCmp(linkedSymbols[exportIdx[j]].GetName(), linkedSymbols[exportIdx[i]].GetName()) < 0)
+				{
+					ehs::UInt_64 tmp = exportIdx[i];
+					exportIdx[i] = exportIdx[j];
+					exportIdx[j] = tmp;
+				}
+			}
+		}
+
+		exportDirOff = (ehs::UInt_32)rdata.Size();
+		for (ehs::UInt_32 z = 0; z < 40; ++z)
+			rdata.Push(0);
+		exportFuncsOff = (ehs::UInt_32)rdata.Size();
+		for (ehs::UInt_64 i = 0; i < exportIdx.Size(); ++i)
+			AppendU32(rdata, 0x1000 + (ehs::UInt_32)linkedSymbols[exportIdx[i]].GetAddress());
+		exportNamesOff = (ehs::UInt_32)rdata.Size();
+		for (ehs::UInt_64 i = 0; i < exportIdx.Size(); ++i)
+			AppendU32(rdata, 0);
+		exportOrdsOff = (ehs::UInt_32)rdata.Size();
+		for (ehs::UInt_64 i = 0; i < exportIdx.Size(); ++i)
+			AppendU16(rdata, (ehs::UInt_16)i);
+		exportDllNameOff = (ehs::UInt_32)rdata.Size();
+		ehs::Str_8 dllName = PeBaseName(path);
+		if (dllName.Size())
+			rdata.Push((ehs::Byte *)&dllName[0], dllName.Size());
+		rdata.Push(0);
+		exportNameStrOff.Resize(exportIdx.Size());
+		for (ehs::UInt_64 i = 0; i < exportIdx.Size(); ++i)
+		{
+			exportNameStrOff[i] = (ehs::UInt_32)rdata.Size();
+			ehs::Str_8 nm = linkedSymbols[exportIdx[i]].GetName();
+			if (nm.Size())
+				rdata.Push((ehs::Byte *)&nm[0], nm.Size());
+			rdata.Push(0);
+		}
+		exportDirSize = (ehs::UInt_32)rdata.Size() - exportDirOff;
+	}
+
 	const bool aarch64 = compiler.GetArchitecture() && compiler.GetArchitecture()->IsAArch64();
 
 	// Import thunks: x64 jmp [rip+rel32]; aarch64 ldr x16, literal; br x16
@@ -738,12 +954,45 @@ bool Linker::LinkPe64(const Compiler &compiler, const ehs::Str_8 &path)
 		linkedSymbols.Push((Symbol &&)thunkSym);
 	}
 
-	const ehs::UInt_32 sizeOfHeaders = AlignUp32(0x200, fileAlign);
+	ehs::Serializer<ehs::UInt_64> metaBytes;
+	if (shared)
+	{
+		ArctyxLib meta;
+		const ehs::Array<Symbol> *syms = compiler.GetSymbols();
+		for (ehs::UInt_64 i = 0; syms && i < syms->Size(); ++i)
+		{
+			const Symbol &sym = (*syms)[i];
+			if (sym.IsExternal() || PeLiteralName(sym.GetName()))
+				continue;
+			if (sym.GetType() != SymbolType::FUNCTION && sym.GetType() != SymbolType::VARIABLE &&
+				sym.GetType() != SymbolType::CONSTRUCTOR && sym.GetType() != SymbolType::CLASS &&
+				sym.GetType() != SymbolType::STRUCTURE && sym.GetType() != SymbolType::MEMBER &&
+				sym.GetType() != SymbolType::METHOD)
+				continue;
+			meta.AddSymbol(sym);
+		}
+		meta.SetTemplates(compiler.GetTemplateSource());
+		metaBytes = meta.Serialize();
+	}
+
 	const ehs::UInt_32 textRva = sectAlign;
-	const ehs::UInt_32 textFile = sizeOfHeaders;
 	const ehs::UInt_32 textSize = (ehs::UInt_32)text.Size();
 	const ehs::UInt_32 textVirt = AlignUp32(textSize, sectAlign);
 	const ehs::UInt_32 textRaw = AlignUp32(textSize, fileAlign);
+
+	const bool aarch64Pe = compiler.GetArchitecture() && compiler.GetArchitecture()->IsAArch64();
+	bool needReloc = !aarch64Pe && PeHasAbs64Reloc(*compiler.GetRelocs());
+	for (ehs::UInt_64 li = 0; !needReloc && li < libraries->Size(); ++li)
+		needReloc = !aarch64Pe && PeHasAbs64Reloc((*libraries)[li].GetRelocs());
+
+	const ehs::UInt_32 dataSizePreview = (ehs::UInt_32)data.Size();
+	ehs::UInt_16 sectionsPreview = dataSizePreview ? 3 : 2;
+	if (shared)
+		++sectionsPreview;
+	if (needReloc)
+		++sectionsPreview;
+	const ehs::UInt_32 sizeOfHeaders = AlignUp32(0x80 + 4 + 20 + 0xF0 + (ehs::UInt_32)sectionsPreview * 40, fileAlign);
+	const ehs::UInt_32 textFile = sizeOfHeaders;
 
 	const ehs::UInt_32 rdataRva = textRva + textVirt;
 	const ehs::UInt_32 rdataFile = textFile + textRaw;
@@ -763,8 +1012,19 @@ bool Linker::LinkPe64(const Compiler &compiler, const ehs::Str_8 &path)
 	const ehs::UInt_32 dataVirt = dataSize ? AlignUp32(dataSize, sectAlign) : sectAlign;
 	const ehs::UInt_32 dataRaw = dataSize ? AlignUp32(dataSize, fileAlign) : fileAlign;
 
-	const ehs::UInt_16 sections = dataSize ? 3 : 2;
-	const ehs::UInt_32 sizeOfImage = dataSize ? (dataRva + dataVirt) : (rdataRva + rdataVirt);
+	ehs::UInt_16 sections = dataSize ? 3 : 2;
+	if (shared)
+		++sections;
+	if (needReloc)
+		++sections;
+	const ehs::UInt_32 metaSize = shared ? (ehs::UInt_32)metaBytes.Size() : 0;
+	const ehs::UInt_32 metaVirt = shared ? AlignUp32(metaSize ? metaSize : 1, sectAlign) : 0;
+	const ehs::UInt_32 metaRaw = shared ? AlignUp32(metaSize ? metaSize : 1, fileAlign) : 0;
+	const ehs::UInt_32 metaRva = dataSize ? (dataRva + dataVirt) : (rdataRva + rdataVirt);
+	const ehs::UInt_32 metaFile = dataFile + (dataSize ? dataRaw : 0);
+	ehs::UInt_32 sizeOfImage = dataSize ? (dataRva + dataVirt) : (rdataRva + rdataVirt);
+	if (shared)
+		sizeOfImage = metaRva + metaVirt;
 
 	// Patch import descriptors + ILT/IAT entries now that rdataRva is known.
 	auto writeU32At = [&](ehs::UInt_32 at, ehs::UInt_32 v)
@@ -816,18 +1076,52 @@ bool Linker::LinkPe64(const Compiler &compiler, const ehs::Str_8 &path)
 		}
 	}
 
+	if (shared)
+	{
+		writeU32At(exportDirOff + 12, rdataRva + exportDllNameOff);
+		writeU32At(exportDirOff + 16, 1);
+		writeU32At(exportDirOff + 20, (ehs::UInt_32)exportIdx.Size());
+		writeU32At(exportDirOff + 24, (ehs::UInt_32)exportIdx.Size());
+		writeU32At(exportDirOff + 28, rdataRva + exportFuncsOff);
+		writeU32At(exportDirOff + 32, rdataRva + exportNamesOff);
+		writeU32At(exportDirOff + 36, rdataRva + exportOrdsOff);
+		for (ehs::UInt_64 i = 0; i < exportIdx.Size(); ++i)
+			writeU32At(exportNamesOff + (ehs::UInt_32)i * 4, rdataRva + exportNameStrOff[i]);
+	}
+
 	const ehs::UInt_64 textVA = imageBase + textRva;
 	const ehs::UInt_64 dataVA = imageBase + dataRva;
 	ApplyRelocs(text, mainTextBase, *compiler.GetRelocs(), linkedSymbols, textVA, dataVA, aarch64);
 	for (ehs::UInt_64 li = 0; li < libraries->Size(); ++li)
 		ApplyRelocs(text, libTextBases[li], (*libraries)[li].GetRelocs(), linkedSymbols, textVA, dataVA, aarch64);
 
+	ehs::Vector<ehs::Byte> relocBytes;
+	ehs::UInt_32 relocRva = 0;
+	ehs::UInt_32 relocSize = 0;
+	ehs::UInt_32 relocVirt = 0;
+	ehs::UInt_32 relocRaw = 0;
+	ehs::UInt_32 relocFile = 0;
+	if (needReloc)
+	{
+		ehs::Vector<ehs::UInt_32> relocRvas;
+		PeCollectAbs64Rvas(relocRvas, textRva, mainTextBase, *compiler.GetRelocs());
+		for (ehs::UInt_64 li = 0; li < libraries->Size(); ++li)
+			PeCollectAbs64Rvas(relocRvas, textRva, libTextBases[li], (*libraries)[li].GetRelocs());
+		relocBytes = PeBuildBaseRelocs((ehs::Vector<ehs::UInt_32> &&)relocRvas);
+		relocSize = (ehs::UInt_32)relocBytes.Size();
+		relocVirt = AlignUp32(relocSize ? relocSize : 1, sectAlign);
+		relocRaw = AlignUp32(relocSize ? relocSize : 1, fileAlign);
+		relocRva = sizeOfImage;
+		relocFile = metaFile + (shared ? metaRaw : 0);
+		sizeOfImage = relocRva + relocVirt;
+	}
+
 	// Absolute data addresses in Windows libs were baked for Linux 0x402000 — Windows Console
 	// uses lea of locals / GetStdHandle; string literals use GetDataBaseVA. Ensure compiler
 	// data base for Windows matches PE data VA when compiling. (Handled below if needed.)
 
 	ehs::Vector<ehs::Byte> file;
-	file.Resize(sizeOfHeaders + textRaw + rdataRaw + dataRaw);
+	file.Resize(sizeOfHeaders + textRaw + rdataRaw + (dataSize ? dataRaw : 0) + metaRaw + relocRaw);
 	for (ehs::UInt_64 i = 0; i < file.Size(); ++i)
 		file[i] = 0;
 
@@ -864,15 +1158,15 @@ bool Linker::LinkPe64(const Compiler &compiler, const ehs::Str_8 &path)
 	pokeU32(coff + 8, 0);
 	pokeU32(coff + 12, 0);
 	pokeU16(coff + 16, 0xF0); // size of optional header
-	pokeU16(coff + 18, 0x22); // EXECUTABLE_IMAGE | LARGE_ADDRESS_AWARE
+	pokeU16(coff + 18, shared ? 0x2022 : 0x22); // EXECUTABLE_IMAGE | LARGE_ADDRESS_AWARE [| DLL]
 
 	ehs::UInt_32 opt = coff + 20;
 	pokeU16(opt + 0, 0x20B);
 	file[opt + 2] = 1; file[opt + 3] = 0;
 	pokeU32(opt + 4, textRaw);
-	pokeU32(opt + 8, rdataRaw + dataRaw);
+	pokeU32(opt + 8, rdataRaw + dataRaw + relocRaw);
 	pokeU32(opt + 12, 0);
-	pokeU32(opt + 16, textRva); // AddressOfEntryPoint
+	pokeU32(opt + 16, shared ? 0 : textRva); // AddressOfEntryPoint
 	pokeU32(opt + 20, textRva); // BaseOfCode
 	pokeU64(opt + 24, imageBase);
 	pokeU32(opt + 32, sectAlign);
@@ -888,7 +1182,9 @@ bool Linker::LinkPe64(const Compiler &compiler, const ehs::Str_8 &path)
 	pokeU32(opt + 60, sizeOfHeaders);
 	pokeU32(opt + 64, 0); // checksum
 	pokeU16(opt + 68, 3); // IMAGE_SUBSYSTEM_WINDOWS_CUI
-	pokeU16(opt + 70, 0x160); // NXCOMPAT | DYNAMIC_BASE | HIGH_ENTROPY_VA
+	/* AArch64 PE keeps absolute MOVZ/MOVK addresses, so it loads at ImageBase.
+	   x64 PE records DIR64 base relocations and can use ASLR. */
+	pokeU16(opt + 70, aarch64Pe ? 0x100 : 0x160);
 	pokeU64(opt + 72, 0x100000); // stack reserve
 	pokeU64(opt + 80, 0x1000);
 	pokeU64(opt + 88, 0x100000);
@@ -896,12 +1192,25 @@ bool Linker::LinkPe64(const Compiler &compiler, const ehs::Str_8 &path)
 	pokeU32(opt + 104, 0);
 	pokeU32(opt + 108, 16); // number of RVA/Sizes
 
-	// Data directories: import at index 1
+	// Data directories: export at 0, import at 1
 	ehs::UInt_32 dd = opt + 112;
-	pokeU32(dd + 8, rdataRva); // Import Table RVA
-	pokeU32(dd + 12, importDescBytes);
-	pokeU32(dd + 96, rdataRva + iatRvaSlot[0]); // IAT approx first DLL
-	pokeU32(dd + 100, (ehs::UInt_32)(dllImportIndices[0].Size() + 1) * 8);
+	if (shared)
+	{
+		pokeU32(dd + 0, rdataRva + exportDirOff);
+		pokeU32(dd + 4, exportDirSize);
+	}
+	if (dllNames.Size())
+	{
+		pokeU32(dd + 8, rdataRva); // Import Table RVA
+		pokeU32(dd + 12, importDescBytes);
+		pokeU32(dd + 96, rdataRva + iatRvaSlot[0]); // IAT approx first DLL
+		pokeU32(dd + 100, (ehs::UInt_32)(dllImportIndices[0].Size() + 1) * 8);
+	}
+	if (needReloc && relocSize)
+	{
+		pokeU32(dd + 40, relocRva); // Base Relocation Table
+		pokeU32(dd + 44, relocSize);
+	}
 
 	ehs::UInt_32 sec = opt + 112 + 16 * 8; // after data dirs
 	auto writeSection = [&](ehs::UInt_32 at, const char *name, ehs::UInt_32 vSize, ehs::UInt_32 vAddr,
@@ -918,8 +1227,19 @@ bool Linker::LinkPe64(const Compiler &compiler, const ehs::Str_8 &path)
 
 	writeSection(sec + 0, ".text", textSize, textRva, textRaw, textFile, 0x60000020);
 	writeSection(sec + 40, ".rdata", rdataSize, rdataRva, rdataRaw, rdataFile, 0x40000040);
+	ehs::UInt_32 nextSec = 80;
 	if (dataSize)
-		writeSection(sec + 80, ".data", dataSize, dataRva, dataRaw, dataFile, 0xC0000040);
+	{
+		writeSection(sec + nextSec, ".data", dataSize, dataRva, dataRaw, dataFile, 0xC0000040);
+		nextSec += 40;
+	}
+	if (shared)
+	{
+		writeSection(sec + nextSec, ".arctyx", metaSize, metaRva, metaRaw, metaFile, 0x40000040);
+		nextSec += 40;
+	}
+	if (needReloc && relocSize)
+		writeSection(sec + nextSec, ".reloc", relocSize, relocRva, relocRaw, relocFile, 0x42000040);
 
 	for (ehs::UInt_32 i = 0; i < textSize; ++i)
 		file[textFile + i] = text[i];
@@ -927,6 +1247,10 @@ bool Linker::LinkPe64(const Compiler &compiler, const ehs::Str_8 &path)
 		file[rdataFile + i] = rdata[i];
 	for (ehs::UInt_32 i = 0; i < dataSize; ++i)
 		file[dataFile + i] = data[i];
+	for (ehs::UInt_32 i = 0; i < metaSize; ++i)
+		file[metaFile + i] = metaBytes[i];
+	for (ehs::UInt_32 i = 0; i < relocSize; ++i)
+		file[relocFile + i] = relocBytes[i];
 
 	ehs::File out(path, ehs::Mode::WRITE, ehs::Disposition::CREATE_PERSISTENT);
 	out.Write(file.Size() ? &file[0] : nullptr, file.Size());

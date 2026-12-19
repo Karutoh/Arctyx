@@ -21,10 +21,13 @@ struct SymbolParam
 	ehs::Str_8 typeName;
 	ehs::Str_8 name;
 	bool pointer;
+	bool move;
 
 	SymbolParam();
 
 	SymbolParam(ehs::Str_8 typeName, ehs::Str_8 name, bool pointer);
+
+	SymbolParam(ehs::Str_8 typeName, ehs::Str_8 name, bool pointer, bool move);
 };
 
 class Symbol
@@ -40,6 +43,7 @@ private:
 	ehs::Str_8 parentName;
 	ehs::Array<SymbolParam> params;
 	bool external;
+	ehs::UInt_8 flags;
 
 public:
 	Symbol();
@@ -85,4 +89,32 @@ public:
 	void SetExternal(bool value);
 
 	bool IsExternal() const;
+
+	void SetFlags(ehs::UInt_8 value);
+
+	ehs::UInt_8 GetFlags() const;
+
+	void SetPrivate(bool value);
+
+	bool IsPrivate() const;
+
+	void SetProtected(bool value);
+
+	bool IsProtected() const;
+
+	void SetStatic(bool value);
+
+	bool IsStatic() const;
+
+	void SetConst(bool value);
+
+	bool IsConst() const;
+};
+
+enum SymbolFlag : ehs::UInt_8
+{
+	SYMBOL_PRIVATE = 1,
+	SYMBOL_PROTECTED = 2,
+	SYMBOL_STATIC = 4,
+	SYMBOL_CONST = 8
 };

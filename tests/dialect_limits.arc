@@ -1,4 +1,4 @@
-#include "../std/linux/Console.arc"
+#include "../std/Console.arc"
 
 Enum Color
 {
@@ -74,7 +74,7 @@ UInt_8 Main(const Char_8 *args)
 	Float_64 y = 2.5
 	Float_64 z = x + y
 
-	/* Const / Pub prefixes accepted */
+	/* Const locals are immutable after initialization. */
 	Const UInt_64 k = 7
 	sum = sum + k
 

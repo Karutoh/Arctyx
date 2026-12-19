@@ -36,6 +36,7 @@ void A64_EmitMovX0X0(Section *sect); // nop-ish: identity
 void A64_EmitMovXnXm(Section *sect, ehs::UInt_8 xd, ehs::UInt_8 xm);
 void A64_EmitXorX0(Section *sect);
 void A64_EmitSyscall(Section *sect);
+void A64_EmitDarwinSyscall(Section *sect);
 void A64_EmitCallRel26(Section *sect, ehs::SInt_32 relInstr);
 void A64_EmitBRel26(Section *sect, ehs::SInt_32 relInstr);
 void A64_EmitBCond(Section *sect, ehs::UInt_8 cond, ehs::SInt_32 relInstr);
@@ -64,3 +65,16 @@ void A64_EmitLoadTypeIdFromX0(Section *sect);
 void A64_EmitStoreTypeIdAtX0(Section *sect, ehs::UInt_64 typeId);
 void A64_EmitStoreByteViaX0(Section *sect, ehs::UInt_8 disp, ehs::UInt_8 srcReg);
 void A64_EmitLoadByteViaX0(Section *sect, ehs::UInt_8 disp, ehs::UInt_8 dstReg);
+
+/// AArch64 floating-point helpers. Values travel in x0/w0 as IEEE bits (internal ABI).
+void A64_EmitBitsToFp(Section *sect, ehs::UInt_8 width, ehs::UInt_8 fpReg);
+void A64_EmitFpToBits(Section *sect, ehs::UInt_8 width, ehs::UInt_8 fpReg);
+void A64_EmitFloatArith(Section *sect, ehs::UInt_8 width, const char *op);
+void A64_EmitFloatCmp(Section *sect, ehs::UInt_8 width);
+void A64_EmitCsetW0(Section *sect, ehs::UInt_8 cond);
+void A64_EmitIntToFloat(Section *sect, ehs::UInt_8 width, bool uns, bool int64);
+void A64_EmitFloatToInt(Section *sect, ehs::UInt_8 width, bool uns, bool int64);
+void A64_EmitFloatCvt(Section *sect, ehs::UInt_8 fromW, ehs::UInt_8 toW);
+void A64_EmitIntBinOp(Section *sect, bool wide, const char *op);
+void A64_EmitNegX0(Section *sect, bool wide);
+void A64_EmitAndX0ImmSignClear(Section *sect, ehs::UInt_8 floatW);

@@ -39,8 +39,10 @@ static void WriteSymbol(ehs::Serializer<ehs::UInt_64> &out, const Symbol &sym)
 		WriteSizedStr(out, sym.GetParams()[i].typeName);
 		WriteSizedStr(out, sym.GetParams()[i].name);
 		out.Write<ehs::UInt_8>(sym.GetParams()[i].pointer ? 1 : 0);
+		out.Write<ehs::UInt_8>(sym.GetParams()[i].move ? 1 : 0);
 	}
 	out.Write<ehs::UInt_8>(sym.IsExternal() ? 1 : 0);
+	out.Write<ehs::UInt_8>(sym.GetFlags());
 }
 
 static Symbol ReadSymbol(ehs::Serializer<ehs::UInt_64> &in, ehs::UInt_32 version)
@@ -60,13 +62,19 @@ static Symbol ReadSymbol(ehs::Serializer<ehs::UInt_64> &in, ehs::UInt_32 version
 		ehs::Str_8 typeName = ReadSizedStr(in);
 		ehs::Str_8 paramName = ReadSizedStr(in);
 		bool pointer = in.Read<ehs::UInt_8>() != 0;
-		sym.AddParam({(ehs::Str_8 &&)typeName, (ehs::Str_8 &&)paramName, pointer});
+		bool move = false;
+		if (version >= 3)
+			move = in.Read<ehs::UInt_8>() != 0;
+		sym.AddParam({(ehs::Str_8 &&)typeName, (ehs::Str_8 &&)paramName, pointer, move});
 	}
 
 	if (version >= 2)
 		sym.SetExternal(in.Read<ehs::UInt_8>() != 0);
 	else if (sym.GetParentName().Contains(".dll") || sym.GetParentName().Contains(".DLL"))
 		sym.SetExternal(true);
+
+	if (version >= 5)
+		sym.SetFlags(in.Read<ehs::UInt_8>());
 
 	return sym;
 }
@@ -145,12 +153,22 @@ void ArctyxLib::AddReloc(Relocation reloc)
 	relocs.Push((Relocation &&)reloc);
 }
 
+void ArctyxLib::SetTemplates(ehs::Str_8 source)
+{
+	templates = (ehs::Str_8 &&)source;
+}
+
+const ehs::Str_8 &ArctyxLib::GetTemplates() const
+{
+	return templates;
+}
+
 ehs::Serializer<ehs::UInt_64> ArctyxLib::Serialize() const
 {
 	ehs::Serializer<ehs::UInt_64> out(ehs::Endianness::LE);
 
 	out.Write<ehs::UInt_32>(0x4C435241); // "ARCL" LE
-	out.Write<ehs::UInt_32>(2);
+	out.Write<ehs::UInt_32>(5);
 	out.Write<ehs::UInt_64>(symbols.Size());
 	out.Write<ehs::UInt_64>(relocs.Size());
 
@@ -174,6 +192,8 @@ ehs::Serializer<ehs::UInt_64> ArctyxLib::Serialize() const
 		out.Write<ehs::UInt_8>((ehs::UInt_8)relocs[i].type);
 	}
 
+	WriteSizedStr(out, templates);
+
 	return out;
 }
 
@@ -183,6 +203,7 @@ bool ArctyxLib::Deserialize(ehs::Serializer<ehs::UInt_64> &in)
 	data.Clear();
 	symbols.Clear();
 	relocs.Clear();
+	templates = {};
 
 	ehs::UInt_32 magic = in.Read<ehs::UInt_32>();
 	if (magic != 0x4C435241)
@@ -192,7 +213,7 @@ bool ArctyxLib::Deserialize(ehs::Serializer<ehs::UInt_64> &in)
 	}
 
 	ehs::UInt_32 version = in.Read<ehs::UInt_32>();
-	if (version != 1 && version != 2)
+	if (version != 1 && version != 2 && version != 3 && version != 4 && version != 5)
 	{
 		ehs::Console::Write_8("ArctyxLib: unsupported version.");
 		return false;
@@ -221,6 +242,9 @@ bool ArctyxLib::Deserialize(ehs::Serializer<ehs::UInt_64> &in)
 		RelocType type = (RelocType)in.Read<ehs::UInt_8>();
 		relocs.Push({offset, (ehs::Str_8 &&)name, type});
 	}
+
+	if (version >= 4)
+		templates = ReadSizedStr(in);
 
 	return true;
 }

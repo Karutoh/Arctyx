@@ -35,6 +35,7 @@ private:
 	ehs::Vector<ehs::Byte> data;
 	ehs::Array<Symbol> symbols;
 	ehs::Array<Relocation> relocs;
+	ehs::Str_8 templates;
 
 public:
 	ArctyxLib();
@@ -62,6 +63,10 @@ public:
 	void AddSymbol(Symbol symbol);
 
 	void AddReloc(Relocation reloc);
+
+	void SetTemplates(ehs::Str_8 source);
+
+	const ehs::Str_8 &GetTemplates() const;
 
 	bool WriteFile(const ehs::Str_8 &path) const;
 

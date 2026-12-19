@@ -8,6 +8,10 @@
 *.ninja
 *.cmake
 *.log
+*.arclib
+Logs.txt
+TSC_Frequencies.json
 /.idea/
+/build/
 /cmake-build-release/
 /cmake-build-debug/

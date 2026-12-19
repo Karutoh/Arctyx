@@ -75,7 +75,6 @@ bool InitializePlugin()
 	arctyx.AddKeyword("Struct");
     arctyx.AddKeyword("Prot");
     arctyx.AddKeyword("Priv");
-    arctyx.AddKeyword("Pub");
     arctyx.AddKeyword("Static");
     arctyx.AddKeyword("New");
     arctyx.AddKeyword("Del");
@@ -88,6 +87,8 @@ bool InitializePlugin()
 	arctyx.AddKeyword("TypeOf");
 	arctyx.AddKeyword("FnAddr");
 	arctyx.AddKeyword("DataAddr");
+	arctyx.AddKeyword("Move");
+	arctyx.AddKeyword("Alias");
 
     arctyx.SetCompileIntoTokensCb(CompileIntoTokens);
 

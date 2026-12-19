@@ -172,6 +172,11 @@ void A64_EmitSyscall(Section *sect)
 	A64_EmitInsn(sect, 0xD4000001); // svc #0
 }
 
+void A64_EmitDarwinSyscall(Section *sect)
+{
+	A64_EmitInsn(sect, 0xD4001001); // svc #0x80
+}
+
 void A64_EmitCallRel26(Section *sect, ehs::SInt_32 relInstr)
 {
 	A64_EmitInsn(sect, 0x94000000u | ((ehs::UInt_32)relInstr & 0x03FFFFFFu));
@@ -311,21 +316,18 @@ void A64_EmitCmpX0Imm64(Section *sect, ehs::UInt_64 value)
 
 static ehs::UInt_8 ArgReg(bool sysv, ehs::UInt_8 argIndex)
 {
-	if (sysv)
-	{
-		static const ehs::UInt_8 regs[] = {0, 1, 2, 3, 4, 5};
-		return argIndex < 6 ? regs[argIndex] : 0;
-	}
-	// Windows ARM64: x0-x7
-	static const ehs::UInt_8 wregs[] = {0, 1, 2, 3};
-	return argIndex < 4 ? wregs[argIndex] : 0;
+	/* AAPCS64 / Windows ARM64: x0–x7 for the first eight integer args. */
+	(void)sysv;
+	return argIndex < 8 ? argIndex : 0xFF;
 }
 
 void A64_EmitMovX0ToArg(Section *sect, bool sysv, ehs::UInt_8 argIndex)
 {
 	ehs::UInt_8 rd = ArgReg(sysv, argIndex);
-	if (rd == 0)
+	if (rd == 0xFF)
 		return;
+	if (rd == 0)
+		return; /* value already in x0 */
 	A64_EmitMovXnXm(sect, rd, 0);
 }
 
@@ -336,23 +338,38 @@ void A64_EmitMovW0ToArg(Section *sect, bool sysv, ehs::UInt_8 argIndex)
 
 void A64_EmitMovImm64ToArg(Section *sect, bool sysv, ehs::UInt_8 argIndex, ehs::UInt_64 imm)
 {
-	A64_EmitMovXImm64(sect, ArgReg(sysv, argIndex), imm);
+	ehs::UInt_8 rd = ArgReg(sysv, argIndex);
+	if (rd == 0xFF)
+	{
+		/* Stack arg: materialize in x0; caller stores via EmitStoreRaxToRspDisp. */
+		A64_EmitMovXImm64(sect, 0, imm);
+		return;
+	}
+	A64_EmitMovXImm64(sect, rd, imm);
 }
 
 void A64_EmitLeaArgLocal(Section *sect, bool sysv, ehs::UInt_8 argIndex, ehs::UInt_32 offset)
 {
-	A64_EmitLeaLocal(sect, ArgReg(sysv, argIndex), offset);
+	ehs::UInt_8 rd = ArgReg(sysv, argIndex);
+	if (rd == 0xFF)
+		rd = 0;
+	A64_EmitLeaLocal(sect, rd, offset);
 }
 
 void A64_EmitLoadArgLocal64(Section *sect, bool sysv, ehs::UInt_8 argIndex, ehs::UInt_32 offset)
 {
+	ehs::UInt_8 rd = ArgReg(sysv, argIndex);
+	if (rd == 0xFF)
+		rd = 0;
 	EmitAddrOfLocal(sect, 9, offset);
-	A64_EmitInsn(sect, 0xF9400120u | ArgReg(sysv, argIndex)); // ldr xd, [x9]
+	A64_EmitInsn(sect, 0xF9400120u | rd); // ldr xd, [x9]
 }
 
 void A64_EmitStoreArgToLocal(Section *sect, bool sysv, ehs::UInt_8 argReg, ehs::UInt_32 offset, ehs::UInt_32 size)
 {
 	ehs::UInt_8 rs = ArgReg(sysv, argReg);
+	if (rs == 0xFF)
+		return;
 	EmitAddrOfLocal(sect, 9, offset);
 	if (size == 8)
 		A64_EmitInsn(sect, 0xF9000120u | rs); // str xs, [x9]
@@ -420,4 +437,182 @@ void A64_EmitStoreByteViaX0(Section *sect, ehs::UInt_8 disp, ehs::UInt_8 srcReg)
 void A64_EmitLoadByteViaX0(Section *sect, ehs::UInt_8 disp, ehs::UInt_8 dstReg)
 {
 	A64_EmitInsn(sect, 0x39400000u | ((ehs::UInt_32)disp << 10) | dstReg);
+}
+
+void A64_EmitBitsToFp(Section *sect, ehs::UInt_8 width, ehs::UInt_8 fpReg)
+{
+	if (width == 4)
+	{
+		/* fmov sN, wN */
+		ehs::UInt_32 wn = fpReg;
+		A64_EmitInsn(sect, 0x1E270000u | (wn << 5) | fpReg);
+	}
+	else
+	{
+		/* fmov dN, xN */
+		ehs::UInt_32 xn = fpReg;
+		A64_EmitInsn(sect, 0x9E670000u | (xn << 5) | fpReg);
+	}
+}
+
+void A64_EmitFpToBits(Section *sect, ehs::UInt_8 width, ehs::UInt_8 fpReg)
+{
+	if (width == 4)
+		A64_EmitInsn(sect, 0x1E260000u | ((ehs::UInt_32)fpReg << 5) | fpReg); /* fmov wN, sN */
+	else
+		A64_EmitInsn(sect, 0x9E660000u | ((ehs::UInt_32)fpReg << 5) | fpReg); /* fmov xN, dN */
+}
+
+void A64_EmitFloatArith(Section *sect, ehs::UInt_8 width, const char *op)
+{
+	ehs::UInt_32 base = (width == 4) ? 0x1E210000u : 0x1E610000u;
+	ehs::UInt_32 opc = 0x0800u; /* fmul */
+	if (op && op[0] == '+' && !op[1])
+		opc = 0x2800u;
+	else if (op && op[0] == '-' && !op[1])
+		opc = 0x3800u;
+	else if (op && op[0] == '/' && !op[1])
+		opc = 0x1800u;
+	A64_EmitInsn(sect, base | opc | (1u << 16)); /* Fn = F0 op F1 */
+	A64_EmitFpToBits(sect, width, 0);
+}
+
+void A64_EmitFloatCmp(Section *sect, ehs::UInt_8 width)
+{
+	if (width == 4)
+		A64_EmitInsn(sect, 0x1E212000u); /* fcmp s0, s1 */
+	else
+		A64_EmitInsn(sect, 0x1E612000u); /* fcmp d0, d1 */
+}
+
+void A64_EmitCsetW0(Section *sect, ehs::UInt_8 cond)
+{
+	A64_EmitInsn(sect, 0x1A9F07E0u | ((ehs::UInt_32)cond << 12));
+}
+
+void A64_EmitIntToFloat(Section *sect, ehs::UInt_8 width, bool uns, bool int64)
+{
+	ehs::UInt_32 insn;
+	if (width == 4)
+	{
+		if (int64)
+			insn = uns ? 0x9E230000u : 0x9E220000u; /* ucvtf/scvtf s0, x0 */
+		else
+			insn = uns ? 0x1E230000u : 0x1E220000u; /* s0, w0 */
+	}
+	else
+	{
+		if (int64)
+			insn = uns ? 0x9E630000u : 0x9E620000u;
+		else
+			insn = uns ? 0x1E630000u : 0x1E620000u;
+	}
+	A64_EmitInsn(sect, insn);
+	A64_EmitFpToBits(sect, width, 0);
+}
+
+void A64_EmitFloatToInt(Section *sect, ehs::UInt_8 width, bool uns, bool int64)
+{
+	A64_EmitBitsToFp(sect, width, 0);
+	ehs::UInt_32 insn;
+	if (width == 4)
+	{
+		if (int64)
+			insn = uns ? 0x9E390000u : 0x9E380000u;
+		else
+			insn = uns ? 0x1E390000u : 0x1E380000u;
+	}
+	else
+	{
+		if (int64)
+			insn = uns ? 0x9E790000u : 0x9E780000u;
+		else
+			insn = uns ? 0x1E790000u : 0x1E780000u;
+	}
+	A64_EmitInsn(sect, insn);
+}
+
+void A64_EmitFloatCvt(Section *sect, ehs::UInt_8 fromW, ehs::UInt_8 toW)
+{
+	if (fromW == toW)
+		return;
+	A64_EmitBitsToFp(sect, fromW, 0);
+	if (fromW == 4 && toW == 8)
+		A64_EmitInsn(sect, 0x1E22C000u); /* fcvt d0, s0 */
+	else
+		A64_EmitInsn(sect, 0x1E624000u); /* fcvt s0, d0 */
+	A64_EmitFpToBits(sect, toW, 0);
+}
+
+void A64_EmitIntBinOp(Section *sect, bool wide, const char *op)
+{
+	const bool add = op && op[0] == '+' && !op[1];
+	const bool sub = op && op[0] == '-' && !op[1];
+	const bool mul = op && op[0] == '*' && !op[1];
+	const bool div = op && op[0] == '/' && !op[1];
+	const bool rem = op && op[0] == '%' && !op[1];
+	const bool band = op && op[0] == '&' && !op[1];
+	const bool bor = op && op[0] == '|' && !op[1];
+	const bool bxor = op && op[0] == '^' && !op[1];
+	const bool shl = op && op[0] == '<' && op[1] == '<';
+	const bool shr = op && op[0] == '>' && op[1] == '>';
+
+	if (add)
+		A64_EmitInsn(sect, wide ? 0x8B010000u : 0x0B010000u);
+	else if (sub)
+		A64_EmitInsn(sect, wide ? 0xCB010000u : 0x4B010000u);
+	else if (mul)
+		A64_EmitInsn(sect, wide ? 0x9B017C00u : 0x1B017C00u);
+	else if (div)
+		A64_EmitInsn(sect, wide ? 0x9AC10800u : 0x1AC10800u); /* udiv x0, x0, x1 */
+	else if (rem)
+	{
+		A64_EmitInsn(sect, wide ? 0xAA0003E3u : 0x2A0003E3u); /* mov x3/w3, x0/w0 */
+		A64_EmitInsn(sect, wide ? 0x9AC10802u : 0x1AC10802u); /* udiv x2/w2, x0/w0, x1/w1 */
+		A64_EmitInsn(sect, wide ? 0x9B018C40u : 0x1B018C40u); /* msub x0, x2, x1, x3 */
+	}
+	else if (band)
+		A64_EmitInsn(sect, wide ? 0x8A010000u : 0x0A010000u);
+	else if (bor)
+		A64_EmitInsn(sect, wide ? 0xAA010000u : 0x2A010000u);
+	else if (bxor)
+		A64_EmitInsn(sect, wide ? 0xCA010000u : 0x4A010000u);
+	else if (shl)
+		A64_EmitInsn(sect, wide ? 0x9AC12000u : 0x1AC12000u);
+	else if (shr)
+		A64_EmitInsn(sect, wide ? 0x9AC12400u : 0x1AC12400u);
+	else
+	{
+		A64_EmitInsn(sect, wide ? 0xEB01001Fu : 0x6B01001Fu); /* cmp */
+		ehs::UInt_8 setOp = 0x94;
+		if (op && op[0] == '!' )
+			setOp = 0x95;
+		else if (op && op[0] == '<' && !op[1])
+			setOp = 0x92;
+		else if (op && op[0] == '>' && !op[1])
+			setOp = 0x97;
+		else if (op && op[0] == '<' && op[1] == '=')
+			setOp = 0x96;
+		else if (op && op[0] == '>' && op[1] == '=')
+			setOp = 0x93;
+		A64_EmitSetccW0(sect, setOp);
+	}
+}
+
+void A64_EmitNegX0(Section *sect, bool wide)
+{
+	A64_EmitInsn(sect, wide ? 0xCB0003E0u : 0x4B0003E0u); /* neg x0/w0 */
+}
+
+void A64_EmitAndX0ImmSignClear(Section *sect, ehs::UInt_8 floatW)
+{
+	if (floatW == 4)
+	{
+		A64_EmitInsn(sect, 0x12007800u); /* and w0, w0, #0x7fffffff */
+	}
+	else
+	{
+		A64_EmitMovXImm64(sect, 1, 0x7FFFFFFFFFFFFFFFull);
+		A64_EmitInsn(sect, 0x8A010000u); /* and x0, x0, x1 */
+	}
 }

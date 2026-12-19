@@ -77,42 +77,25 @@ Namespace ehs
 		   *data. Glibc's return-value ABI was truncated to 32 bits through
 		   Arctyx Extern, so INT3 plant/restore zeroed the next instructions
 		   and the debuggee SIGSEGV'd right after the breakpoint. */
-		UInt_64 PeekDataOk(UInt_64 pid, UInt_64 addr, UInt_64 okOut)
+		UInt_64, Bool PeekDataOk(UInt_64 pid, UInt_64 addr)
 		{
-			if (okOut != 0)
-			{
-				UInt_64 *ok = (UInt_64 *)okOut
-				ok[0] = 0
-			}
 			UInt_64 wordBuf = malloc(8)
 			if (wordBuf == 0)
-				Return 0
+				Return 0, False
 			UInt_64 *wp = (UInt_64 *)wordBuf
 			wp[0] = 0
 			UInt_64 rc = Ptrace(2, pid, addr, wordBuf)
 			UInt_64 got = wp[0]
 			free(wordBuf)
 			if (rc != 0)
-				Return 0
-			if (okOut != 0)
-			{
-				UInt_64 *ok2 = (UInt_64 *)okOut
-				ok2[0] = 1
-			}
-			Return got
+				Return 0, False
+			Return got, True
 		}
 
 		UInt_64 PeekData(UInt_64 pid, UInt_64 addr)
 		{
-			UInt_64 okBuf = malloc(8)
-			if (okBuf == 0)
-				Return 0
-			UInt_64 *ok = (UInt_64 *)okBuf
-			ok[0] = 0
-			UInt_64 word = PeekDataOk(pid, addr, okBuf)
-			UInt_64 fine = ok[0]
-			free(okBuf)
-			if (fine == 0)
+			UInt_64 word, Bool fine = PeekDataOk(pid, addr)
+			if (fine == False)
 				Return 0
 			Return word
 		}

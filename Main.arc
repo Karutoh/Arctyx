@@ -1,4 +1,4 @@
-#library "std/linux/Console"
+#library "std/Console"
 
 Namespace ehs
 {

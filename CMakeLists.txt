@@ -89,6 +89,7 @@ add_library(ArctyxLang SHARED
         include/arctyxLang/ArctyxCompiler.h src/ArctyxCompiler.cpp
         include/arctyxLang/EmitArch.h src/EmitArch.cpp
         src/ArctyxLang.cpp
+        src/Templates.cpp
 )
 
 set_target_properties(ArctyxLang PROPERTIES

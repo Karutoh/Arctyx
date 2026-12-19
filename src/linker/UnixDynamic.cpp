@@ -20,6 +20,28 @@ static bool IsExternImportSymbol(const Symbol &sym)
 	return sym.IsExternal() && sym.GetParentName().Size() != 0;
 }
 
+static bool IsLiteralSymbolName(const ehs::Str_8 &name)
+{
+	return name.Size() >= 5 && name[0] == '$' && name[1] == 'l' && name[2] == 'i' && name[3] == 't' &&
+		name[4] == '.';
+}
+
+static bool HideSharedExport(const Symbol &sym)
+{
+	if (sym.IsPrivate())
+		return true;
+	ehs::Str_8 name = sym.GetName();
+	if (name.Size() >= 8 && name[0] == '$' && name[1] == 's' && name[2] == 't' && name[3] == 'a' &&
+		name[4] == 't' && name[5] == 'i' && name[6] == 'c' && name[7] == '.')
+		return true;
+	if (!sym.IsStatic())
+		return false;
+	for (ehs::UInt_64 i = 0; i < name.Size(); ++i)
+		if (name[i] == '.')
+			return false;
+	return true;
+}
+
 static void AppendBytes(ehs::Vector<ehs::Byte> &dst, const ehs::Vector<ehs::Byte> &src)
 {
 	if (src.Size())
@@ -76,7 +98,7 @@ static bool FindLinkedSymbol(const ehs::Array<Symbol> &syms, const ehs::Str_8 &n
 	{
 		const Symbol &sym = syms[i];
 		if (sym.GetType() != SymbolType::FUNCTION && sym.GetType() != SymbolType::CONSTRUCTOR &&
-			sym.GetType() != SymbolType::VARIABLE)
+			sym.GetType() != SymbolType::VARIABLE && sym.GetType() != SymbolType::METHOD)
 			continue;
 		ehs::Str_8 full = sym.GetName();
 		if (full == name || NameEndsWith(full, "::" + name) || NameEndsWith(full, "." + name))
@@ -98,6 +120,127 @@ static void PatchRel32(ehs::Vector<ehs::Byte> &text, ehs::UInt_64 dispOffset, eh
 	text[dispOffset + 1] = (ehs::Byte)((value >> 8) & 0xFF);
 	text[dispOffset + 2] = (ehs::Byte)((value >> 16) & 0xFF);
 	text[dispOffset + 3] = (ehs::Byte)((value >> 24) & 0xFF);
+}
+
+static bool ArchIsAArch64(const Compiler &compiler)
+{
+	return compiler.GetArchitecture() && compiler.GetArchitecture()->IsAArch64();
+}
+
+static ehs::UInt_64 ImportThunkSize(bool aarch64)
+{
+	return aarch64 ? 12ull : 6ull;
+}
+
+static ehs::UInt_32 ElfJumpSlotReloc(bool aarch64)
+{
+	return aarch64 ? 1026u : 7u;
+}
+
+static ehs::UInt_32 ElfRelativeReloc(bool aarch64)
+{
+	return aarch64 ? 1027u : 8u;
+}
+
+static void PokeInsn32(ehs::Vector<ehs::Byte> &text, ehs::UInt_64 at, ehs::UInt_32 insn)
+{
+	if (at + 4 > text.Size())
+		return;
+	text[at] = (ehs::Byte)(insn & 0xFF);
+	text[at + 1] = (ehs::Byte)((insn >> 8) & 0xFF);
+	text[at + 2] = (ehs::Byte)((insn >> 16) & 0xFF);
+	text[at + 3] = (ehs::Byte)((insn >> 24) & 0xFF);
+}
+
+static void EmitImportThunk(ehs::Vector<ehs::Byte> &text, bool aarch64)
+{
+	if (aarch64)
+	{
+		AppendU32(text, 0);
+		AppendU32(text, 0);
+		AppendU32(text, 0);
+		return;
+	}
+	text.Push(0xFF);
+	text.Push(0x25);
+	AppendU32(text, 0);
+}
+
+static void PatchImportThunk(ehs::Vector<ehs::Byte> &text, ehs::UInt_64 thunkOff,
+	ehs::UInt_64 thunkVA, ehs::UInt_64 slotVA, bool aarch64)
+{
+	if (!aarch64)
+	{
+		PatchRel32(text, thunkOff + 2, (ehs::SInt_32)(slotVA - (thunkVA + 6)));
+		return;
+	}
+	ehs::SInt_64 pageDelta =
+		((ehs::SInt_64)(slotVA & ~0xFFFull) - (ehs::SInt_64)(thunkVA & ~0xFFFull)) >> 12;
+	ehs::UInt_32 immlo = (ehs::UInt_32)(pageDelta & 3);
+	ehs::UInt_32 immhi = (ehs::UInt_32)((pageDelta >> 2) & 0x7FFFF);
+	ehs::UInt_32 adrp = 0x90000000u | (immlo << 29) | (immhi << 5) | 16u;
+	ehs::UInt_32 lo12 = (ehs::UInt_32)((slotVA & 0xFFFull) / 8ull);
+	ehs::UInt_32 ldr = 0xF9400000u | (lo12 << 10) | (16u << 5) | 16u;
+	PokeInsn32(text, thunkOff, adrp);
+	PokeInsn32(text, thunkOff + 4, ldr);
+	PokeInsn32(text, thunkOff + 8, 0xD61F0200u); // br x16
+}
+
+static ehs::Str_8 MachDylibLoadName(const ehs::Str_8 &name)
+{
+	if (!name.Size())
+		return name;
+	if (name[0] == '/' || name[0] == '@')
+		return name;
+	return ehs::Str_8("@rpath/") + name;
+}
+
+/* AArch64 ABS64 is a movz/movk sequence, which cannot take an ELF RELATIVE
+   or Mach-O rebase on the instruction stream. Rewrite each site to load from
+   an 8-byte slot that the dynamic loader can slide. */
+static void RewriteA64AbsLoads(ehs::Vector<ehs::Byte> &text, ehs::Vector<ehs::Byte> &data,
+	ehs::UInt_64 unitTextBase, const ehs::Array<Relocation> &relocs,
+	const ehs::Array<Symbol> &linkedSymbols, ehs::UInt_64 textVA, ehs::UInt_64 dataVA,
+	ehs::Vector<ehs::UInt_64> *slotVAs, ehs::Vector<ehs::UInt_64> *slotValues)
+{
+	for (ehs::UInt_64 i = 0; i < relocs.Size(); ++i)
+	{
+		if (relocs[i].type != RelocType::ABS64)
+			continue;
+		Symbol target;
+		if (!FindLinkedSymbol(linkedSymbols, relocs[i].symbolName, target))
+			continue;
+		ehs::UInt_64 at = unitTextBase + relocs[i].offset;
+		if (at + 16 > text.Size())
+			continue;
+		ehs::UInt_8 xd = (ehs::UInt_8)(text[at] & 0x1F);
+		ehs::UInt_64 base = (target.GetType() == SymbolType::VARIABLE) ? dataVA : textVA;
+		ehs::UInt_64 value = base + target.GetAddress();
+
+		ehs::UInt_64 slotOff = AlignUp64(data.Size(), 8);
+		while (data.Size() < slotOff)
+			data.Push(0);
+		AppendU64(data, value);
+		ehs::UInt_64 slotVA = dataVA + slotOff;
+
+		ehs::UInt_64 pc = textVA + at;
+		ehs::SInt_64 pageDelta =
+			((ehs::SInt_64)(slotVA & ~0xFFFull) - (ehs::SInt_64)(pc & ~0xFFFull)) >> 12;
+		ehs::UInt_32 immlo = (ehs::UInt_32)(pageDelta & 3);
+		ehs::UInt_32 immhi = (ehs::UInt_32)((pageDelta >> 2) & 0x7FFFF);
+		ehs::UInt_32 adrp = 0x90000000u | (immlo << 29) | (immhi << 5) | xd;
+		ehs::UInt_32 lo12 = (ehs::UInt_32)((slotVA & 0xFFFull) / 8ull);
+		ehs::UInt_32 ldr = 0xF9400000u | (lo12 << 10) | ((ehs::UInt_32)xd << 5) | xd;
+		PokeInsn32(text, at, adrp);
+		PokeInsn32(text, at + 4, ldr);
+		PokeInsn32(text, at + 8, 0xD503201Fu); // nop
+		PokeInsn32(text, at + 12, 0xD503201Fu);
+
+		if (slotVAs)
+			slotVAs->Push(slotVA);
+		if (slotValues)
+			slotValues->Push(value);
+	}
 }
 
 static void PatchAbs64(ehs::Vector<ehs::Byte> &text, ehs::UInt_64 offset, ehs::UInt_64 value)
@@ -199,8 +342,17 @@ static void CollectImage(const Compiler &compiler, ehs::Vector<ehs::Byte> &text,
 
 	auto considerImport = [&](const Symbol &sym)
 	{
-		if (!IsExternImportSymbol(sym))
+		if (!IsExternImportSymbol(sym) || IsLiteralSymbolName(sym.GetName()))
 			return;
+		const ehs::Array<Symbol> *localSyms = compiler.GetSymbols();
+		for (ehs::UInt_64 i = 0; localSyms && i < localSyms->Size(); ++i)
+		{
+			const Symbol &local = (*localSyms)[i];
+			if (!local.IsExternal() && local.GetName() == sym.GetName() &&
+				(local.GetType() == SymbolType::FUNCTION || local.GetType() == SymbolType::CONSTRUCTOR ||
+					local.GetType() == SymbolType::VARIABLE || local.GetType() == SymbolType::METHOD))
+				return;
+		}
 		for (ehs::UInt_64 i = 0; i < importSyms.Size(); ++i)
 			if (importSyms[i].GetName() == sym.GetName())
 				return;
@@ -217,7 +369,8 @@ static void CollectImage(const Compiler &compiler, ehs::Vector<ehs::Byte> &text,
 			considerImport(sym);
 			if (IsExternImportSymbol(sym))
 				continue;
-			if (sym.GetType() == SymbolType::FUNCTION || sym.GetType() == SymbolType::CONSTRUCTOR)
+			if (sym.GetType() == SymbolType::FUNCTION || sym.GetType() == SymbolType::CONSTRUCTOR ||
+				sym.GetType() == SymbolType::METHOD)
 				sym.SetAddress(libTextBases[li] + sym.GetAddress());
 			else if (sym.GetType() == SymbolType::VARIABLE)
 				sym.SetAddress(libDataBases[li] + sym.GetAddress());
@@ -234,7 +387,8 @@ static void CollectImage(const Compiler &compiler, ehs::Vector<ehs::Byte> &text,
 		considerImport(sym);
 		if (sym.IsExternal() || IsExternImportSymbol(sym))
 			continue;
-		if (sym.GetType() == SymbolType::FUNCTION || sym.GetType() == SymbolType::CONSTRUCTOR)
+		if (sym.GetType() == SymbolType::FUNCTION || sym.GetType() == SymbolType::CONSTRUCTOR ||
+			sym.GetType() == SymbolType::METHOD)
 			sym.SetAddress(mainTextBase + sym.GetAddress());
 		else if (sym.GetType() == SymbolType::VARIABLE)
 			sym.SetAddress(mainDataBase + sym.GetAddress());
@@ -313,8 +467,10 @@ bool Linker::LinkElf64Dynamic(const Compiler &compiler, const ehs::Str_8 &path)
 	for (ehs::UInt_64 i = 0; i < 3 + importSyms.Size(); ++i)
 		AppendU64(data, 0);
 
+	const bool aarch64 = ArchIsAArch64(compiler);
+
 	// Place .data on the next page after .text+PLT so the RW LOAD cannot clobber PLT (NX SEGV).
-	const ehs::UInt_64 pltBytes = importSyms.Size() * 6ull;
+	const ehs::UInt_64 pltBytes = importSyms.Size() * ImportThunkSize(aarch64);
 	const ehs::UInt_64 dataVA = AlignUp64(textVA + text.Size() + pltBytes, 0x1000);
 
 	ehs::UInt_64 pltBase = text.Size();
@@ -323,15 +479,11 @@ bool Linker::LinkElf64Dynamic(const Compiler &compiler, const ehs::Str_8 &path)
 	for (ehs::UInt_64 i = 0; i < importSyms.Size(); ++i)
 	{
 		pltOff[i] = text.Size();
-		text.Push(0xFF);
-		text.Push(0x25);
-		ehs::UInt_64 relAt = text.Size();
-		AppendU32(text, 0);
+		EmitImportThunk(text, aarch64);
 
 		ehs::UInt_64 thunkVA = textVA + pltOff[i];
 		ehs::UInt_64 slotVA = dataVA + gotBase + (3 + i) * 8;
-		ehs::SInt_32 rel = (ehs::SInt_32)(slotVA - (thunkVA + 6));
-		PatchRel32(text, relAt, rel);
+		PatchImportThunk(text, pltOff[i], thunkVA, slotVA, aarch64);
 
 		Symbol thunk = importSyms[i];
 		thunk.SetExternal(false);
@@ -340,13 +492,12 @@ bool Linker::LinkElf64Dynamic(const Compiler &compiler, const ehs::Str_8 &path)
 		linkedSymbols.Push((Symbol &&)thunk);
 	}
 
-	const bool aarch64 = compiler.GetArchitecture() && compiler.GetArchitecture()->IsAArch64();
 	ApplyRelocs(text, mainTextBase, *compiler.GetRelocs(), linkedSymbols, textVA, dataVA, aarch64);
 	const ehs::Array<ArctyxLib> *libraries = compiler.GetLibraries();
 	for (ehs::UInt_64 li = 0; li < libraries->Size(); ++li)
 		ApplyRelocs(text, libTextBases[li], (*libraries)[li].GetRelocs(), linkedSymbols, textVA, dataVA, aarch64);
 
-	if (dataVA != bakedDataVA && userDataSize)
+	if (!aarch64 && dataVA != bakedDataVA && userDataSize)
 	{
 		const ehs::UInt_64 oldEnd = bakedDataVA + userDataSize;
 		const ehs::UInt_64 textEnd = textVA + text.Size();
@@ -389,7 +540,7 @@ bool Linker::LinkElf64Dynamic(const Compiler &compiler, const ehs::Str_8 &path)
 	// $ORIGIN/lib so the executable finds sibling shared libs without LD_LIBRARY_PATH.
 	ehs::UInt_32 runpathOff = (ehs::UInt_32)dynstr.Size();
 	{
-		const char *rp = "$ORIGIN/lib";
+		const char *rp = "$ORIGIN:$ORIGIN/lib";
 		while (*rp)
 			dynstr.Push((ehs::Byte)*rp++);
 		dynstr.Push(0);
@@ -425,12 +576,12 @@ bool Linker::LinkElf64Dynamic(const Compiler &compiler, const ehs::Str_8 &path)
 	for (ehs::UInt_64 i = 0; i < importSyms.Size(); ++i)
 	{
 		AppendU64(rela, dataVA + gotBase + (3 + i) * 8);
-		ehs::UInt_64 info = ((i + 1) << 32) | 7; // R_X86_64_JUMP_SLOT
+		ehs::UInt_64 info = ((i + 1) << 32) | ElfJumpSlotReloc(aarch64);
 		AppendU64(rela, info);
 		AppendU64(rela, 0);
 	}
 
-	const char *interp = "/lib64/ld-linux-x86-64.so.2";
+	const char *interp = aarch64 ? "/lib/ld-linux-aarch64.so.1" : "/lib64/ld-linux-x86-64.so.2";
 	ehs::UInt_32 interpLen = 0;
 	while (interp[interpLen])
 		++interpLen;
@@ -810,13 +961,6 @@ bool Linker::LinkMachO64(const Compiler &compiler, const ehs::Str_8 &path)
 	ehs::Vector<ehs::UInt_64> libTextBases;
 	CollectImage(compiler, text, data, linkedSymbols, importSyms, mainTextBase, libTextBases);
 
-	if (!importSyms.Size())
-	{
-		// Freestanding macOS still needs dylib for dyld entry — require libSystem Extern or inject Exit.
-		ehs::Console::Write_8("Linker Error: macOS link requires Extern imports (e.g. libSystem).");
-		return false;
-	}
-
 	ehs::Array<ehs::Str_8> libNames;
 	ehs::Array<ehs::Array<ehs::UInt_64>> libIndices;
 	GroupByLibrary(importSyms, libNames, libIndices);
@@ -835,18 +979,16 @@ bool Linker::LinkMachO64(const Compiler &compiler, const ehs::Str_8 &path)
 	for (ehs::UInt_64 i = 0; i < importSyms.Size(); ++i)
 		AppendU64(data, 0);
 
+	const bool aarch64 = ArchIsAArch64(compiler);
 	ehs::Vector<ehs::UInt_64> stubOff;
 	stubOff.Resize(importSyms.Size());
 	for (ehs::UInt_64 i = 0; i < importSyms.Size(); ++i)
 	{
 		stubOff[i] = text.Size();
-		text.Push(0xFF);
-		text.Push(0x25);
-		ehs::UInt_64 relAt = text.Size();
-		AppendU32(text, 0);
+		EmitImportThunk(text, aarch64);
 		ehs::UInt_64 stubVA = textVA + stubOff[i];
 		ehs::UInt_64 slotVA = dataVA + gotBase + i * 8;
-		PatchRel32(text, relAt, (ehs::SInt_32)(slotVA - (stubVA + 6)));
+		PatchImportThunk(text, stubOff[i], stubVA, slotVA, aarch64);
 
 		Symbol thunk = importSyms[i];
 		thunk.SetExternal(false);
@@ -855,11 +997,18 @@ bool Linker::LinkMachO64(const Compiler &compiler, const ehs::Str_8 &path)
 		linkedSymbols.Push((Symbol &&)thunk);
 	}
 
-	const bool aarch64 = compiler.GetArchitecture() && compiler.GetArchitecture()->IsAArch64();
 	ApplyRelocs(text, mainTextBase, *compiler.GetRelocs(), linkedSymbols, textVA, dataVA, aarch64);
 	const ehs::Array<ArctyxLib> *libraries = compiler.GetLibraries();
 	for (ehs::UInt_64 li = 0; li < libraries->Size(); ++li)
 		ApplyRelocs(text, libTextBases[li], (*libraries)[li].GetRelocs(), linkedSymbols, textVA, dataVA, aarch64);
+	if (aarch64)
+	{
+		RewriteA64AbsLoads(text, data, mainTextBase, *compiler.GetRelocs(), linkedSymbols,
+			textVA, dataVA, nullptr, nullptr);
+		for (ehs::UInt_64 li = 0; li < libraries->Size(); ++li)
+			RewriteA64AbsLoads(text, data, libTextBases[li], (*libraries)[li].GetRelocs(), linkedSymbols,
+				textVA, dataVA, nullptr, nullptr);
+	}
 
 	// Build dyld bind opcodes (BIND_OPCODE_SET_DYLIB_ORDINAL_IMM, SET_SYMBOL_TRAILING, DO_BIND, DONE)
 	ehs::Vector<ehs::Byte> bind;
@@ -924,17 +1073,23 @@ bool Linker::LinkMachO64(const Compiler &compiler, const ehs::Str_8 &path)
 	ehs::UInt_32 cmdDylinker = AlignUp32(12 + dylinkerLen + 1, 8);
 	ehs::UInt_32 cmdMain = 24;
 	ehs::UInt_32 cmdDyldInfo = 48;
+	const char *rpath = "@loader_path";
+	ehs::UInt_32 rpathLen = 0;
+	while (rpath[rpathLen])
+		++rpathLen;
+	ehs::UInt_32 cmdRpath = AlignUp32(12 + rpathLen + 1, 8);
 
 	ehs::Vector<ehs::UInt_32> cmdDylibSize;
 	cmdDylibSize.Resize(libNames.Size());
 	for (ehs::UInt_64 d = 0; d < libNames.Size(); ++d)
 	{
-		ehs::UInt_32 nameLen = (ehs::UInt_32)libNames[d].Size() + 1;
+		ehs::Str_8 loadName = MachDylibLoadName(libNames[d]);
+		ehs::UInt_32 nameLen = (ehs::UInt_32)loadName.Size() + 1;
 		cmdDylibSize[d] = AlignUp32(24 + nameLen, 8);
 	}
 
-	ncmds = 2 + 1 + (ehs::UInt_32)libNames.Size() + 1 + 1;
-	sizeofcmds = cmdSegText + cmdSegData + cmdDylinker + cmdDyldInfo + cmdMain;
+	ncmds = 2 + 1 + (ehs::UInt_32)libNames.Size() + 1 + 1 + 1;
+	sizeofcmds = cmdSegText + cmdSegData + cmdDylinker + cmdDyldInfo + cmdMain + cmdRpath;
 	for (ehs::UInt_64 d = 0; d < libNames.Size(); ++d)
 		sizeofcmds += cmdDylibSize[d];
 
@@ -1050,11 +1205,19 @@ bool Linker::LinkMachO64(const Compiler &compiler, const ehs::Str_8 &path)
 		poke32(cmdAt + 12, 0);
 		poke32(cmdAt + 16, 0x10000);
 		poke32(cmdAt + 20, 0x10000);
-		ehs::Str_8 name = libNames[d];
+		ehs::Str_8 name = MachDylibLoadName(libNames[d]);
 		for (ehs::UInt_64 i = 0; i < name.Size(); ++i)
 			out[cmdAt + 24 + i] = (ehs::Byte)name[i];
 		cmdAt += cmdDylibSize[d];
 	}
+
+	// LC_RPATH
+	poke32(cmdAt, 0x8000001C);
+	poke32(cmdAt + 4, cmdRpath);
+	poke32(cmdAt + 8, 12);
+	for (ehs::UInt_32 i = 0; i < rpathLen; ++i)
+		out[cmdAt + 12 + i] = (ehs::Byte)rpath[i];
+	cmdAt += cmdRpath;
 
 	// LC_DYLD_INFO_ONLY
 	poke32(cmdAt, 0x80000022);
@@ -1088,6 +1251,1090 @@ bool Linker::LinkMachO64(const Compiler &compiler, const ehs::Str_8 &path)
 		out[dataFileOff + i] = data[i];
 	for (ehs::UInt_64 i = 0; i < bind.Size(); ++i)
 		out[bindFileOff + i] = bind[i];
+
+	ehs::File f(path, ehs::Mode::WRITE, ehs::Disposition::CREATE_PERSISTENT);
+	f.Write(out.Size() ? &out[0] : nullptr, out.Size());
+	f.Release();
+	return true;
+}
+
+static ehs::UInt_32 ElfHash(const ehs::Str_8 &name)
+{
+	ehs::UInt_32 h = 0;
+	for (ehs::UInt_64 i = 0; i < name.Size(); ++i)
+	{
+		h = (h << 4) + (ehs::UInt_8)name[i];
+		ehs::UInt_32 g = h & 0xF0000000u;
+		if (g)
+			h ^= g >> 24;
+		h &= ~g;
+	}
+	return h;
+}
+
+static ehs::Str_8 SharedBaseName(const ehs::Str_8 &path)
+{
+	ehs::UInt_64 cut = 0;
+	for (ehs::UInt_64 i = 0; i < path.Size(); ++i)
+		if (path[i] == '/' || path[i] == '\\')
+			cut = i + 1;
+	if (cut >= path.Size())
+		return path;
+	return ehs::Str_8(&path[cut], path.Size() - cut);
+}
+
+static void CollectSharedMetadata(const Compiler &compiler, ArctyxLib &meta)
+{
+	const ehs::Array<Symbol> *symbols = compiler.GetSymbols();
+	for (ehs::UInt_64 i = 0; symbols && i < symbols->Size(); ++i)
+	{
+		const Symbol &sym = (*symbols)[i];
+		if (sym.IsExternal() || IsLiteralSymbolName(sym.GetName()))
+			continue;
+		if (sym.GetType() != SymbolType::FUNCTION && sym.GetType() != SymbolType::VARIABLE &&
+			sym.GetType() != SymbolType::CONSTRUCTOR && sym.GetType() != SymbolType::CLASS &&
+			sym.GetType() != SymbolType::STRUCTURE && sym.GetType() != SymbolType::MEMBER &&
+			sym.GetType() != SymbolType::METHOD)
+			continue;
+		meta.AddSymbol(sym);
+	}
+
+	const ehs::Array<ArctyxLib> *libraries = compiler.GetLibraries();
+	for (ehs::UInt_64 li = 0; libraries && li < libraries->Size(); ++li)
+	{
+		if (!(*libraries)[li].GetText().Size())
+			continue;
+		const ehs::Array<Symbol> &syms = (*libraries)[li].GetSymbols();
+		for (ehs::UInt_64 i = 0; i < syms.Size(); ++i)
+		{
+			if (!syms[i].IsExternal() && !IsLiteralSymbolName(syms[i].GetName()))
+				meta.AddSymbol(syms[i]);
+		}
+	}
+	meta.SetTemplates(compiler.GetTemplateSource());
+}
+
+static bool DeserializeSharedMeta(const ehs::Vector<ehs::Byte> &bytes, ehs::UInt_64 off, ehs::UInt_64 size, ArctyxLib &lib)
+{
+	if (!size || off + size > bytes.Size())
+		return false;
+	ehs::Serializer<ehs::UInt_64> in(ehs::Endianness::LE, &bytes[off], size);
+	return lib.Deserialize(in);
+}
+
+static bool ReadPeSharedMetadata(const ehs::Vector<ehs::Byte> &bytes, ArctyxLib &lib)
+{
+	if (bytes.Size() < 0x40 || bytes[0] != 'M' || bytes[1] != 'Z')
+		return false;
+	auto u16 = [&](ehs::UInt_64 at) -> ehs::UInt_16
+	{
+		return (ehs::UInt_16)(bytes[at] | (bytes[at + 1] << 8));
+	};
+	auto u32 = [&](ehs::UInt_64 at) -> ehs::UInt_32
+	{
+		ehs::UInt_32 v = 0;
+		for (ehs::UInt_32 b = 0; b < 4; ++b)
+			v |= ((ehs::UInt_32)bytes[at + b]) << (8 * b);
+		return v;
+	};
+	ehs::UInt_32 lfanew = u32(0x3C);
+	if (lfanew + 24 > bytes.Size() || bytes[lfanew] != 'P' || bytes[lfanew + 1] != 'E')
+		return false;
+	ehs::UInt_16 sections = u16(lfanew + 6);
+	ehs::UInt_16 optSize = u16(lfanew + 20);
+	ehs::UInt_32 sec = lfanew + 24 + optSize;
+	for (ehs::UInt_16 i = 0; i < sections; ++i)
+	{
+		ehs::UInt_32 at = sec + (ehs::UInt_32)i * 40;
+		if (at + 40 > bytes.Size())
+			return false;
+		if (bytes[at] == '.' && bytes[at + 1] == 'a' && bytes[at + 2] == 'r' && bytes[at + 3] == 'c' &&
+			bytes[at + 4] == 't' && bytes[at + 5] == 'y' && bytes[at + 6] == 'x')
+		{
+			ehs::UInt_32 rawSize = u32(at + 16);
+			ehs::UInt_32 rawPtr = u32(at + 20);
+			ehs::UInt_32 virtSize = u32(at + 8);
+			ehs::UInt_32 size = virtSize && virtSize < rawSize ? virtSize : rawSize;
+			return DeserializeSharedMeta(bytes, rawPtr, size, lib);
+		}
+	}
+	return false;
+}
+
+static bool MachNameEq(const ehs::Byte *name, const char *want)
+{
+	for (ehs::UInt_32 i = 0; i < 16; ++i)
+	{
+		ehs::Byte a = name[i];
+		ehs::Byte b = (ehs::Byte)want[i];
+		if (a != b)
+			return false;
+		if (!b)
+			return true;
+	}
+	return want[16] == 0;
+}
+
+static bool ReadMachSharedMetadata(const ehs::Vector<ehs::Byte> &bytes, ArctyxLib &lib)
+{
+	if (bytes.Size() < 32)
+		return false;
+	auto u32 = [&](ehs::UInt_64 at) -> ehs::UInt_32
+	{
+		ehs::UInt_32 v = 0;
+		for (ehs::UInt_32 b = 0; b < 4; ++b)
+			v |= ((ehs::UInt_32)bytes[at + b]) << (8 * b);
+		return v;
+	};
+	auto u64 = [&](ehs::UInt_64 at) -> ehs::UInt_64
+	{
+		ehs::UInt_64 v = 0;
+		for (ehs::UInt_32 b = 0; b < 8; ++b)
+			v |= ((ehs::UInt_64)bytes[at + b]) << (8 * b);
+		return v;
+	};
+	if (u32(0) != 0xFEEDFACF)
+		return false;
+	ehs::UInt_32 ncmds = u32(16);
+	ehs::UInt_32 cmdAt = 32;
+	for (ehs::UInt_32 c = 0; c < ncmds; ++c)
+	{
+		if (cmdAt + 8 > bytes.Size())
+			return false;
+		ehs::UInt_32 cmd = u32(cmdAt);
+		ehs::UInt_32 cmdsize = u32(cmdAt + 4);
+		if (cmdsize < 8 || cmdAt + cmdsize > bytes.Size())
+			return false;
+		if (cmd == 0x19 && cmdsize >= 72)
+		{
+			ehs::UInt_32 nsects = u32(cmdAt + 64);
+			ehs::UInt_32 s = cmdAt + 72;
+			for (ehs::UInt_32 i = 0; i < nsects; ++i)
+			{
+				if (s + 80 > cmdAt + cmdsize)
+					return false;
+				if (MachNameEq(&bytes[s], "__arctyx"))
+				{
+					ehs::UInt_64 size = u64(s + 40);
+					ehs::UInt_32 off = u32(s + 48);
+					return DeserializeSharedMeta(bytes, off, size, lib);
+				}
+				s += 80;
+			}
+		}
+		cmdAt += cmdsize;
+	}
+	return false;
+}
+
+bool Linker::ReadSharedMetadata(const ehs::Str_8 &path, ArctyxLib &lib)
+{
+	ehs::File file(path, ehs::Mode::READ, ehs::Disposition::OPEN);
+	if (!file.Size())
+	{
+		file.Release();
+		return false;
+	}
+	ehs::Vector<ehs::Byte> bytes;
+	bytes.Resize(file.Size());
+	file.Read(&bytes[0], bytes.Size());
+	file.Release();
+
+	if (bytes.Size() >= 2 && bytes[0] == 'M' && bytes[1] == 'Z')
+		return ReadPeSharedMetadata(bytes, lib);
+	if (bytes.Size() >= 4 && bytes[0] == 0xCF && bytes[1] == 0xFA && bytes[2] == 0xED && bytes[3] == 0xFE)
+		return ReadMachSharedMetadata(bytes, lib);
+
+	if (bytes.Size() < 64 || bytes[0] != 0x7F || bytes[1] != 'E' || bytes[2] != 'L' || bytes[3] != 'F')
+		return false;
+
+	auto u16 = [&](ehs::UInt_64 at) -> ehs::UInt_16
+	{
+		return (ehs::UInt_16)(bytes[at] | (bytes[at + 1] << 8));
+	};
+	auto u32 = [&](ehs::UInt_64 at) -> ehs::UInt_32
+	{
+		ehs::UInt_32 v = 0;
+		for (ehs::UInt_32 b = 0; b < 4; ++b)
+			v |= ((ehs::UInt_32)bytes[at + b]) << (8 * b);
+		return v;
+	};
+	auto u64 = [&](ehs::UInt_64 at) -> ehs::UInt_64
+	{
+		ehs::UInt_64 v = 0;
+		for (ehs::UInt_32 b = 0; b < 8; ++b)
+			v |= ((ehs::UInt_64)bytes[at + b]) << (8 * b);
+		return v;
+	};
+
+	ehs::UInt_64 shoff = u64(40);
+	ehs::UInt_16 shentsize = u16(58);
+	ehs::UInt_16 shnum = u16(60);
+	ehs::UInt_16 shstrndx = u16(62);
+	if (!shoff || shentsize < 64 || shstrndx >= shnum)
+		return false;
+	if (shoff + (ehs::UInt_64)shnum * shentsize > bytes.Size())
+		return false;
+
+	ehs::UInt_64 strOff = u64(shoff + (ehs::UInt_64)shstrndx * shentsize + 24);
+	ehs::UInt_64 strSize = u64(shoff + (ehs::UInt_64)shstrndx * shentsize + 32);
+	if (strOff + strSize > bytes.Size())
+		return false;
+
+	for (ehs::UInt_16 i = 0; i < shnum; ++i)
+	{
+		ehs::UInt_64 sh = shoff + (ehs::UInt_64)i * shentsize;
+		ehs::UInt_32 nameOff = u32(sh);
+		if (nameOff + 8 > strSize)
+			continue;
+		const ehs::Byte *name = &bytes[strOff + nameOff];
+		if (!(name[0] == '.' && name[1] == 'a' && name[2] == 'r' && name[3] == 'c' &&
+			name[4] == 't' && name[5] == 'y' && name[6] == 'x' && name[7] == 0))
+			continue;
+
+		ehs::UInt_64 off = u64(sh + 24);
+		ehs::UInt_64 size = u64(sh + 32);
+		if (!size || off + size > bytes.Size())
+			return false;
+		ehs::Serializer<ehs::UInt_64> in(ehs::Endianness::LE, &bytes[off], size);
+		return lib.Deserialize(in);
+	}
+	return false;
+}
+
+bool Linker::LinkElf64Shared(const Compiler &compiler, const ehs::Str_8 &path)
+{
+	const Section *textSect = compiler.GetSection(".text");
+	if (!textSect || !textSect->Size())
+	{
+		ehs::Console::Write_8("Linker Error: .text section is empty.");
+		return false;
+	}
+
+	ehs::Vector<ehs::Byte> text;
+	ehs::Vector<ehs::Byte> data;
+	ehs::Array<Symbol> linkedSymbols;
+	ehs::Array<Symbol> importSyms;
+	ehs::UInt_64 mainTextBase = 0;
+	ehs::Vector<ehs::UInt_64> libTextBases;
+	CollectImage(compiler, text, data, linkedSymbols, importSyms, mainTextBase, libTextBases);
+
+	constexpr ehs::UInt_64 textVA = 0x1000;
+	constexpr ehs::UInt_64 bakedDataVA = 0x402000;
+	const ehs::UInt_64 userDataSize = data.Size();
+	ehs::UInt_64 gotBase = 0;
+	const bool aarch64 = ArchIsAArch64(compiler);
+	const ehs::UInt_64 thunkSize = ImportThunkSize(aarch64);
+
+	if (importSyms.Size())
+	{
+		ehs::UInt_64 gotOff = AlignUp64(data.Size(), 8);
+		while (data.Size() < gotOff)
+			data.Push(0);
+		gotBase = data.Size();
+		for (ehs::UInt_64 i = 0; i < 3 + importSyms.Size(); ++i)
+			AppendU64(data, 0);
+	}
+
+	ehs::UInt_64 pltStart = text.Size();
+	for (ehs::UInt_64 i = 0; i < importSyms.Size(); ++i)
+	{
+		EmitImportThunk(text, aarch64);
+		Symbol thunk = importSyms[i];
+		thunk.SetExternal(false);
+		thunk.SetParentName(ehs::Str_8());
+		thunk.SetAddress(pltStart + i * thunkSize);
+		linkedSymbols.Push((Symbol &&)thunk);
+	}
+
+	const ehs::UInt_64 dataVA = AlignUp64(textVA + text.Size(), 0x1000);
+	for (ehs::UInt_64 i = 0; i < importSyms.Size(); ++i)
+	{
+		ehs::UInt_64 thunkVA = textVA + pltStart + i * thunkSize;
+		ehs::UInt_64 slotVA = dataVA + gotBase + (3 + i) * 8;
+		PatchImportThunk(text, pltStart + i * thunkSize, thunkVA, slotVA, aarch64);
+	}
+
+	ApplyRelocs(text, mainTextBase, *compiler.GetRelocs(), linkedSymbols, textVA, dataVA, aarch64);
+	const ehs::Array<ArctyxLib> *libraries = compiler.GetLibraries();
+	for (ehs::UInt_64 li = 0; libraries && li < libraries->Size(); ++li)
+		ApplyRelocs(text, libTextBases[li], (*libraries)[li].GetRelocs(), linkedSymbols, textVA, dataVA, aarch64);
+
+	if (!aarch64 && dataVA != bakedDataVA && userDataSize)
+	{
+		const ehs::UInt_64 oldEnd = bakedDataVA + userDataSize;
+		const ehs::UInt_64 textEnd = textVA + text.Size();
+		const ehs::SInt_64 delta = (ehs::SInt_64)dataVA - (ehs::SInt_64)bakedDataVA;
+		for (ehs::UInt_64 i = 0; i + 8 <= text.Size(); ++i)
+		{
+			ehs::UInt_64 v = 0;
+			for (ehs::UInt_32 b = 0; b < 8; ++b)
+				v |= ((ehs::UInt_64)text[i + b]) << (8 * b);
+			if (v >= textVA && v < textEnd)
+				continue;
+			if (v < bakedDataVA || v >= oldEnd)
+				continue;
+			ehs::UInt_64 nv = (ehs::UInt_64)((ehs::SInt_64)v + delta);
+			for (ehs::UInt_32 b = 0; b < 8; ++b)
+				text[i + b] = (ehs::Byte)((nv >> (8 * b)) & 0xFF);
+			i += 7;
+		}
+	}
+
+	ehs::Vector<ehs::UInt_64> relOffsets;
+	ehs::Vector<ehs::UInt_64> relAddends;
+	if (aarch64)
+	{
+		RewriteA64AbsLoads(text, data, mainTextBase, *compiler.GetRelocs(), linkedSymbols,
+			textVA, dataVA, &relOffsets, &relAddends);
+		for (ehs::UInt_64 li = 0; libraries && li < libraries->Size(); ++li)
+			RewriteA64AbsLoads(text, data, libTextBases[li], (*libraries)[li].GetRelocs(), linkedSymbols,
+				textVA, dataVA, &relOffsets, &relAddends);
+	}
+	else
+	{
+		auto noteAbs = [&](ehs::UInt_64 unitBase, const ehs::Array<Relocation> &relocs)
+		{
+			for (ehs::UInt_64 i = 0; i < relocs.Size(); ++i)
+			{
+				if (relocs[i].type != RelocType::ABS64)
+					continue;
+				ehs::UInt_64 at = unitBase + relocs[i].offset;
+				if (at + 8 > text.Size())
+					continue;
+				ehs::UInt_64 value = 0;
+				for (ehs::UInt_32 b = 0; b < 8; ++b)
+					value |= ((ehs::UInt_64)text[at + b]) << (8 * b);
+				relOffsets.Push(textVA + at);
+				relAddends.Push(value);
+			}
+		};
+		noteAbs(mainTextBase, *compiler.GetRelocs());
+		for (ehs::UInt_64 li = 0; libraries && li < libraries->Size(); ++li)
+			noteAbs(libTextBases[li], (*libraries)[li].GetRelocs());
+	}
+
+	ehs::Vector<ehs::Byte> dynstr;
+	dynstr.Push(0);
+	ehs::Str_8 soname = SharedBaseName(path);
+	ehs::UInt_32 sonameOff = (ehs::UInt_32)dynstr.Size();
+	if (soname.Size())
+		dynstr.Push((ehs::Byte *)&soname[0], soname.Size());
+	dynstr.Push(0);
+
+	ehs::Array<ehs::Str_8> needed;
+	for (ehs::UInt_64 i = 0; i < importSyms.Size(); ++i)
+	{
+		ehs::Str_8 libName = importSyms[i].GetParentName();
+		bool seen = false;
+		for (ehs::UInt_64 n = 0; n < needed.Size(); ++n)
+			if (needed[n] == libName)
+				seen = true;
+		if (!seen && libName.Size())
+			needed.Push(libName);
+	}
+	ehs::Vector<ehs::UInt_32> neededOff;
+	for (ehs::UInt_64 n = 0; n < needed.Size(); ++n)
+	{
+		neededOff.Push((ehs::UInt_32)dynstr.Size());
+		if (needed[n].Size())
+			dynstr.Push((ehs::Byte *)&needed[n][0], needed[n].Size());
+		dynstr.Push(0);
+	}
+
+	ehs::UInt_32 runpathOff = (ehs::UInt_32)dynstr.Size();
+	{
+		const char *rp = "$ORIGIN:$ORIGIN/lib";
+		while (*rp)
+			dynstr.Push((ehs::Byte)*rp++);
+		dynstr.Push(0);
+	}
+
+	struct DynSym
+	{
+		ehs::Str_8 name;
+		ehs::UInt_64 value;
+		ehs::UInt_64 size;
+		ehs::UInt_16 shndx;
+		ehs::UInt_8 info;
+	};
+	ehs::Vector<DynSym> dynsyms;
+	for (ehs::UInt_64 i = 0; i < linkedSymbols.Size(); ++i)
+	{
+		const Symbol &sym = linkedSymbols[i];
+		if (sym.GetType() != SymbolType::FUNCTION && sym.GetType() != SymbolType::CONSTRUCTOR &&
+			sym.GetType() != SymbolType::VARIABLE && sym.GetType() != SymbolType::METHOD)
+			continue;
+		if (IsLiteralSymbolName(sym.GetName()) || HideSharedExport(sym))
+			continue;
+		bool importThunk = false;
+		for (ehs::UInt_64 n = 0; n < importSyms.Size(); ++n)
+			if (importSyms[n].GetName() == sym.GetName())
+				importThunk = true;
+		if (importThunk)
+			continue;
+		DynSym ds;
+		ds.name = sym.GetName();
+		ds.size = sym.GetSize();
+		if (sym.GetType() == SymbolType::VARIABLE)
+		{
+			if (sym.GetAddress() == 18446744073709551615ull)
+				continue;
+			ds.value = dataVA + sym.GetAddress();
+			ds.shndx = 2;
+			ds.info = 0x11;
+		}
+		else
+		{
+			ds.value = textVA + sym.GetAddress();
+			ds.shndx = 1;
+			ds.info = 0x12;
+		}
+		dynsyms.Push((DynSym &&)ds);
+	}
+	ehs::UInt_64 firstImport = dynsyms.Size();
+	for (ehs::UInt_64 i = 0; i < importSyms.Size(); ++i)
+	{
+		DynSym ds;
+		ds.name = importSyms[i].GetName();
+		ds.value = 0;
+		ds.size = 0;
+		ds.shndx = 0;
+		ds.info = 0x12;
+		dynsyms.Push((DynSym &&)ds);
+	}
+
+	ehs::Vector<ehs::UInt_32> symNameOff;
+	for (ehs::UInt_64 i = 0; i < dynsyms.Size(); ++i)
+	{
+		symNameOff.Push((ehs::UInt_32)dynstr.Size());
+		if (dynsyms[i].name.Size())
+			dynstr.Push((ehs::Byte *)&dynsyms[i].name[0], dynsyms[i].name.Size());
+		dynstr.Push(0);
+	}
+
+	ehs::Vector<ehs::Byte> dynsym;
+	for (ehs::UInt_32 z = 0; z < 24; ++z)
+		dynsym.Push(0);
+	for (ehs::UInt_64 i = 0; i < dynsyms.Size(); ++i)
+	{
+		AppendU32(dynsym, symNameOff[i]);
+		dynsym.Push(dynsyms[i].info);
+		dynsym.Push(0);
+		AppendU16(dynsym, dynsyms[i].shndx);
+		AppendU64(dynsym, dynsyms[i].value);
+		AppendU64(dynsym, dynsyms[i].size);
+	}
+
+	const ehs::UInt_32 nbucket = 17;
+	ehs::Vector<ehs::UInt_32> buckets;
+	ehs::Vector<ehs::UInt_32> chains;
+	for (ehs::UInt_32 i = 0; i < nbucket; ++i)
+		buckets.Push(0);
+	for (ehs::UInt_64 i = 0; i < dynsyms.Size() + 1; ++i)
+		chains.Push(0);
+	for (ehs::UInt_64 i = 0; i < dynsyms.Size(); ++i)
+	{
+		ehs::UInt_32 symIndex = (ehs::UInt_32)(i + 1);
+		ehs::UInt_32 bucket = ElfHash(dynsyms[i].name) % nbucket;
+		chains[symIndex] = buckets[bucket];
+		buckets[bucket] = symIndex;
+	}
+	ehs::Vector<ehs::Byte> hash;
+	AppendU32(hash, nbucket);
+	AppendU32(hash, (ehs::UInt_32)chains.Size());
+	for (ehs::UInt_32 i = 0; i < nbucket; ++i)
+		AppendU32(hash, buckets[i]);
+	for (ehs::UInt_64 i = 0; i < chains.Size(); ++i)
+		AppendU32(hash, chains[i]);
+
+	ehs::Vector<ehs::Byte> relaDyn;
+	for (ehs::UInt_64 i = 0; i < relOffsets.Size(); ++i)
+	{
+		AppendU64(relaDyn, relOffsets[i]);
+		AppendU64(relaDyn, ElfRelativeReloc(aarch64));
+		AppendU64(relaDyn, relAddends[i]);
+	}
+
+	ehs::Vector<ehs::Byte> relaPlt;
+	for (ehs::UInt_64 i = 0; i < importSyms.Size(); ++i)
+	{
+		AppendU64(relaPlt, dataVA + gotBase + (3 + i) * 8);
+		ehs::UInt_64 symIndex = firstImport + i + 1;
+		AppendU64(relaPlt, (symIndex << 32) | ElfJumpSlotReloc(aarch64));
+		AppendU64(relaPlt, 0);
+	}
+
+	ArctyxLib meta;
+	CollectSharedMetadata(compiler, meta);
+	ehs::Serializer<ehs::UInt_64> metaBytes = meta.Serialize();
+
+	ehs::Vector<ehs::Byte> shstr;
+	shstr.Push(0);
+	auto shName = [&](const char *s) -> ehs::UInt_32
+	{
+		ehs::UInt_32 off = (ehs::UInt_32)shstr.Size();
+		while (*s)
+			shstr.Push((ehs::Byte)*s++);
+		shstr.Push(0);
+		return off;
+	};
+	ehs::UInt_32 nText = shName(".text");
+	ehs::UInt_32 nData = shName(".data");
+	ehs::UInt_32 nHash = shName(".hash");
+	ehs::UInt_32 nDynsym = shName(".dynsym");
+	ehs::UInt_32 nDynstr = shName(".dynstr");
+	ehs::UInt_32 nRela = shName(".rela.dyn");
+	ehs::UInt_32 nPlt = shName(".rela.plt");
+	ehs::UInt_32 nDynamic = shName(".dynamic");
+	ehs::UInt_32 nMeta = shName(".arctyx");
+	ehs::UInt_32 nShstr = shName(".shstrtab");
+
+	const ehs::UInt_64 relaDynReserve = relaDyn.Size() + (importSyms.Size() ? 24 : 0);
+	const ehs::UInt_64 dynamicSize = (needed.Size() + 24) * 16;
+	ehs::UInt_64 textFile = 0x1000;
+	ehs::UInt_64 dataFile = AlignUp64(textFile + text.Size(), 0x1000);
+	ehs::UInt_64 cursor = dataFile + data.Size();
+	auto place = [&](ehs::UInt_64 size, ehs::UInt_64 align) -> ehs::UInt_64
+	{
+		cursor = AlignUp64(cursor, align);
+		ehs::UInt_64 at = cursor;
+		cursor += size;
+		return at;
+	};
+	ehs::UInt_64 hashFile = place(hash.Size(), 4);
+	ehs::UInt_64 dynsymFile = place(dynsym.Size(), 8);
+	ehs::UInt_64 dynstrFile = place(dynstr.Size(), 1);
+	ehs::UInt_64 relaDynFile = place(relaDynReserve, 8);
+	ehs::UInt_64 relaPltFile = place(relaPlt.Size(), 8);
+	ehs::UInt_64 dynamicFile = place(dynamicSize, 8);
+	ehs::UInt_64 metaFile = place(metaBytes.Size(), 8);
+	ehs::UInt_64 shstrFile = place(shstr.Size(), 1);
+	ehs::UInt_64 shdrFile = AlignUp64(cursor, 8);
+	const ehs::UInt_16 shnum = 11;
+
+	auto vaOf = [&](ehs::UInt_64 fileOff) -> ehs::UInt_64
+	{
+		return dataVA + (fileOff - dataFile);
+	};
+	ehs::UInt_64 dynamicVA = vaOf(dynamicFile);
+
+	if (importSyms.Size())
+	{
+		for (ehs::UInt_32 b = 0; b < 8; ++b)
+			data[gotBase + b] = (ehs::Byte)((dynamicVA >> (8 * b)) & 0xFF);
+		AppendU64(relaDyn, dataVA + gotBase);
+		AppendU64(relaDyn, ElfRelativeReloc(aarch64));
+		AppendU64(relaDyn, dynamicVA);
+	}
+
+	ehs::Vector<ehs::Byte> dynamic;
+	auto dt = [&](ehs::UInt_64 tag, ehs::UInt_64 val)
+	{
+		AppendU64(dynamic, tag);
+		AppendU64(dynamic, val);
+	};
+	for (ehs::UInt_64 n = 0; n < needed.Size(); ++n)
+		dt(1, neededOff[n]);
+	dt(14, sonameOff);
+	dt(5, vaOf(dynstrFile));
+	dt(10, dynstr.Size());
+	dt(6, vaOf(dynsymFile));
+	dt(11, 24);
+	dt(4, vaOf(hashFile));
+	if (relaDyn.Size())
+	{
+		dt(7, vaOf(relaDynFile));
+		dt(8, relaDyn.Size());
+		dt(9, 24);
+	}
+	if (relaPlt.Size())
+	{
+		dt(3, dataVA + gotBase);
+		dt(2, relaPlt.Size());
+		dt(20, 7);
+		dt(23, vaOf(relaPltFile));
+	}
+	dt(0x1d, runpathOff);
+	dt(30, 8);
+	dt(0x6ffffffb, 1);
+	if (relOffsets.Size())
+		dt(22, 0);
+	dt(0, 0);
+	while (dynamic.Size() < dynamicSize)
+		dynamic.Push(0);
+
+	ehs::Vector<ehs::Byte> out;
+	out.Resize(shdrFile + (ehs::UInt_64)shnum * 64);
+	for (ehs::UInt_64 i = 0; i < out.Size(); ++i)
+		out[i] = 0;
+
+	auto poke16 = [&](ehs::UInt_64 at, ehs::UInt_16 v)
+	{
+		out[at] = (ehs::Byte)(v & 0xFF);
+		out[at + 1] = (ehs::Byte)((v >> 8) & 0xFF);
+	};
+	auto poke32 = [&](ehs::UInt_64 at, ehs::UInt_32 v)
+	{
+		for (ehs::UInt_32 b = 0; b < 4; ++b)
+			out[at + b] = (ehs::Byte)((v >> (8 * b)) & 0xFF);
+	};
+	auto poke64 = [&](ehs::UInt_64 at, ehs::UInt_64 v)
+	{
+		for (ehs::UInt_32 b = 0; b < 8; ++b)
+			out[at + b] = (ehs::Byte)((v >> (8 * b)) & 0xFF);
+	};
+
+	out[0] = 0x7F; out[1] = 'E'; out[2] = 'L'; out[3] = 'F';
+	out[4] = 2; out[5] = 1; out[6] = 1;
+	poke16(16, 3);
+	ehs::UInt_16 elfMachine = (compiler.GetArchitecture() && compiler.GetArchitecture()->GetElfMachine())
+		? compiler.GetArchitecture()->GetElfMachine() : 0x3E;
+	poke16(18, elfMachine);
+	poke32(20, 1);
+	poke64(24, 0);
+	poke64(32, 64);
+	poke64(40, shdrFile);
+	poke16(52, 64);
+	poke16(54, 56);
+	poke16(56, 5);
+	poke16(58, 64);
+	poke16(60, shnum);
+	poke16(62, 10);
+
+	auto ph = [&](ehs::UInt_32 idx, ehs::UInt_32 type, ehs::UInt_32 flags, ehs::UInt_64 off,
+		ehs::UInt_64 va, ehs::UInt_64 filesz, ehs::UInt_64 memsz, ehs::UInt_64 align)
+	{
+		ehs::UInt_64 at = 64 + (ehs::UInt_64)idx * 56;
+		poke32(at + 0, type);
+		poke32(at + 4, flags);
+		poke64(at + 8, off);
+		poke64(at + 16, va);
+		poke64(at + 24, va);
+		poke64(at + 32, filesz);
+		poke64(at + 40, memsz);
+		poke64(at + 48, align);
+	};
+	ehs::UInt_64 loadEnd = dynamicFile + dynamic.Size();
+	ph(0, 6, 4, 64, 64, 5 * 56, 5 * 56, 8);
+	ph(1, 1, 7, 0, 0, textFile + text.Size(), textFile + text.Size(), 0x1000);
+	ph(2, 1, 6, dataFile, dataVA, loadEnd - dataFile, loadEnd - dataFile, 0x1000);
+	ph(3, 2, 6, dynamicFile, dynamicVA, dynamic.Size(), dynamic.Size(), 8);
+	ph(4, 0x6474e551, 6, 0, 0, 0, 0, 16);
+
+	for (ehs::UInt_64 i = 0; i < text.Size(); ++i)
+		out[textFile + i] = text[i];
+	for (ehs::UInt_64 i = 0; i < data.Size(); ++i)
+		out[dataFile + i] = data[i];
+	for (ehs::UInt_64 i = 0; i < hash.Size(); ++i)
+		out[hashFile + i] = hash[i];
+	for (ehs::UInt_64 i = 0; i < dynsym.Size(); ++i)
+		out[dynsymFile + i] = dynsym[i];
+	for (ehs::UInt_64 i = 0; i < dynstr.Size(); ++i)
+		out[dynstrFile + i] = dynstr[i];
+	for (ehs::UInt_64 i = 0; i < relaDyn.Size(); ++i)
+		out[relaDynFile + i] = relaDyn[i];
+	for (ehs::UInt_64 i = 0; i < relaPlt.Size(); ++i)
+		out[relaPltFile + i] = relaPlt[i];
+	for (ehs::UInt_64 i = 0; i < dynamic.Size(); ++i)
+		out[dynamicFile + i] = dynamic[i];
+	for (ehs::UInt_64 i = 0; i < metaBytes.Size(); ++i)
+		out[metaFile + i] = metaBytes[i];
+	for (ehs::UInt_64 i = 0; i < shstr.Size(); ++i)
+		out[shstrFile + i] = shstr[i];
+
+	auto shdr = [&](ehs::UInt_16 idx, ehs::UInt_32 name, ehs::UInt_32 type, ehs::UInt_64 flags,
+		ehs::UInt_64 addr, ehs::UInt_64 off, ehs::UInt_64 size, ehs::UInt_32 link, ehs::UInt_32 info,
+		ehs::UInt_64 align, ehs::UInt_64 entsize)
+	{
+		ehs::UInt_64 at = shdrFile + (ehs::UInt_64)idx * 64;
+		poke32(at + 0, name);
+		poke32(at + 4, type);
+		poke64(at + 8, flags);
+		poke64(at + 16, addr);
+		poke64(at + 24, off);
+		poke64(at + 32, size);
+		poke32(at + 40, link);
+		poke32(at + 44, info);
+		poke64(at + 48, align);
+		poke64(at + 56, entsize);
+	};
+	shdr(1, nText, 1, 6, textVA, textFile, text.Size(), 0, 0, 16, 0);
+	shdr(2, nData, 1, 3, dataVA, dataFile, data.Size(), 0, 0, 8, 0);
+	shdr(3, nHash, 5, 2, vaOf(hashFile), hashFile, hash.Size(), 4, 0, 4, 4);
+	shdr(4, nDynsym, 11, 2, vaOf(dynsymFile), dynsymFile, dynsym.Size(), 5, 1, 8, 24);
+	shdr(5, nDynstr, 3, 2, vaOf(dynstrFile), dynstrFile, dynstr.Size(), 0, 0, 1, 0);
+	shdr(6, nRela, 4, 2, relaDyn.Size() ? vaOf(relaDynFile) : 0, relaDynFile, relaDyn.Size(), 4, 0, 8, 24);
+	shdr(7, nPlt, 4, 2, relaPlt.Size() ? vaOf(relaPltFile) : 0, relaPltFile, relaPlt.Size(), 4, 0, 8, 24);
+	shdr(8, nDynamic, 6, 3, dynamicVA, dynamicFile, dynamic.Size(), 5, 0, 8, 16);
+	shdr(9, nMeta, 1, 0, 0, metaFile, metaBytes.Size(), 0, 0, 8, 0);
+	shdr(10, nShstr, 3, 0, 0, shstrFile, shstr.Size(), 0, 0, 1, 0);
+
+	ehs::File sharedFile(path, ehs::Mode::WRITE, ehs::Disposition::CREATE_PERSISTENT);
+	sharedFile.Write(out.Size() ? &out[0] : nullptr, out.Size());
+	sharedFile.Release();
+	return true;
+}
+
+static void AppendUleb(ehs::Vector<ehs::Byte> &out, ehs::UInt_64 v)
+{
+	do
+	{
+		ehs::UInt_8 b = (ehs::UInt_8)(v & 0x7F);
+		v >>= 7;
+		if (v)
+			b |= 0x80;
+		out.Push(b);
+	} while (v);
+}
+
+static ehs::UInt_32 UlebSize(ehs::UInt_64 v)
+{
+	ehs::UInt_32 n = 1;
+	while (v >= 0x80)
+	{
+		v >>= 7;
+		++n;
+	}
+	return n;
+}
+
+static ehs::Vector<ehs::Byte> BuildMachExportTrie(const ehs::Array<ehs::Str_8> &names,
+	const ehs::Array<ehs::UInt_64> &addrs)
+{
+	ehs::Vector<ehs::Byte> trie;
+	ehs::UInt_64 n = names.Size();
+	if (!n)
+	{
+		trie.Push(0);
+		trie.Push(0);
+		return trie;
+	}
+
+	ehs::Vector<ehs::UInt_32> childSize;
+	childSize.Resize(n);
+	for (ehs::UInt_64 i = 0; i < n; ++i)
+		childSize[i] = UlebSize(UlebSize(0) + UlebSize(addrs[i])) + UlebSize(0) + UlebSize(addrs[i]) + 1;
+
+	ehs::Vector<ehs::UInt_32> childOff;
+	childOff.Resize(n);
+	for (ehs::UInt_32 iter = 0; iter < 8; ++iter)
+	{
+		ehs::UInt_32 root = 1 + UlebSize(n);
+		for (ehs::UInt_64 i = 0; i < n; ++i)
+			root += (ehs::UInt_32)names[i].Size() + 1 + UlebSize(childOff[i] ? childOff[i] : 1);
+		ehs::UInt_32 at = root;
+		for (ehs::UInt_64 i = 0; i < n; ++i)
+		{
+			childOff[i] = at;
+			at += childSize[i];
+		}
+	}
+
+	AppendUleb(trie, 0);
+	AppendUleb(trie, n);
+	for (ehs::UInt_64 i = 0; i < n; ++i)
+	{
+		if (names[i].Size())
+			trie.Push((ehs::Byte *)&names[i][0], names[i].Size());
+		trie.Push(0);
+		AppendUleb(trie, childOff[i]);
+	}
+	for (ehs::UInt_64 i = 0; i < n; ++i)
+	{
+		AppendUleb(trie, (ehs::UInt_64)UlebSize(0) + UlebSize(addrs[i]));
+		AppendUleb(trie, 0);
+		AppendUleb(trie, addrs[i]);
+		trie.Push(0);
+	}
+	return trie;
+}
+
+bool Linker::LinkMachO64Shared(const Compiler &compiler, const ehs::Str_8 &path)
+{
+	const Section *textSect = compiler.GetSection(".text");
+	if (!textSect || !textSect->Size())
+	{
+		ehs::Console::Write_8("Linker Error: .text section is empty.");
+		return false;
+	}
+
+	ehs::Vector<ehs::Byte> text;
+	ehs::Vector<ehs::Byte> data;
+	ehs::Array<Symbol> linkedSymbols;
+	ehs::Array<Symbol> importSyms;
+	ehs::UInt_64 mainTextBase = 0;
+	ehs::Vector<ehs::UInt_64> libTextBases;
+	CollectImage(compiler, text, data, linkedSymbols, importSyms, mainTextBase, libTextBases);
+
+	ehs::Array<ehs::Str_8> libNames;
+	ehs::Array<ehs::Array<ehs::UInt_64>> libIndices;
+	GroupByLibrary(importSyms, libNames, libIndices);
+
+	constexpr ehs::UInt_64 imageBase = 0x100000000ull;
+	constexpr ehs::UInt_64 textVA = imageBase + 0x1000;
+	constexpr ehs::UInt_64 dataVA = imageBase + 0x2000;
+
+	ehs::UInt_64 gotOff = AlignUp64(data.Size(), 8);
+	while (data.Size() < gotOff)
+		data.Push(0);
+	ehs::UInt_64 gotBase = data.Size();
+	for (ehs::UInt_64 i = 0; i < importSyms.Size(); ++i)
+		AppendU64(data, 0);
+
+	const bool aarch64 = ArchIsAArch64(compiler);
+	ehs::Vector<ehs::UInt_64> stubOff;
+	stubOff.Resize(importSyms.Size());
+	for (ehs::UInt_64 i = 0; i < importSyms.Size(); ++i)
+	{
+		stubOff[i] = text.Size();
+		EmitImportThunk(text, aarch64);
+		PatchImportThunk(text, stubOff[i], textVA + stubOff[i], dataVA + gotBase + i * 8, aarch64);
+		Symbol thunk = importSyms[i];
+		thunk.SetExternal(false);
+		thunk.SetParentName(ehs::Str_8());
+		thunk.SetAddress(stubOff[i]);
+		linkedSymbols.Push((Symbol &&)thunk);
+	}
+
+	ApplyRelocs(text, mainTextBase, *compiler.GetRelocs(), linkedSymbols, textVA, dataVA, aarch64);
+	const ehs::Array<ArctyxLib> *libraries = compiler.GetLibraries();
+	for (ehs::UInt_64 li = 0; libraries && li < libraries->Size(); ++li)
+		ApplyRelocs(text, libTextBases[li], (*libraries)[li].GetRelocs(), linkedSymbols, textVA, dataVA, aarch64);
+	if (aarch64)
+	{
+		RewriteA64AbsLoads(text, data, mainTextBase, *compiler.GetRelocs(), linkedSymbols,
+			textVA, dataVA, nullptr, nullptr);
+		for (ehs::UInt_64 li = 0; libraries && li < libraries->Size(); ++li)
+			RewriteA64AbsLoads(text, data, libTextBases[li], (*libraries)[li].GetRelocs(), linkedSymbols,
+				textVA, dataVA, nullptr, nullptr);
+	}
+
+	ehs::Vector<ehs::Byte> bind;
+	for (ehs::UInt_64 d = 0; d < libNames.Size(); ++d)
+	{
+		ehs::UInt_8 ord = (ehs::UInt_8)(d + 1);
+		if (ord <= 15)
+			bind.Push((ehs::Byte)(0x10 | ord));
+		else
+		{
+			bind.Push(0x20);
+			bind.Push(ord);
+		}
+		for (ehs::UInt_64 n = 0; n < libIndices[d].Size(); ++n)
+		{
+			ehs::UInt_64 idx = libIndices[d][n];
+			bind.Push(0x40);
+			ehs::Str_8 name = importSyms[idx].GetName();
+			if (name.Size())
+				bind.Push((ehs::Byte *)&name[0], name.Size());
+			bind.Push(0);
+			bind.Push(0x71);
+			bind.Push(0x51);
+			ehs::UInt_64 off = gotBase + idx * 8;
+			do
+			{
+				ehs::UInt_8 byte = (ehs::UInt_8)(off & 0x7F);
+				off >>= 7;
+				if (off)
+					byte |= 0x80;
+				bind.Push(byte);
+			} while (off);
+			bind.Push(0x90);
+		}
+	}
+	bind.Push(0x00);
+
+	ehs::Array<ehs::Str_8> exportNames;
+	ehs::Array<ehs::UInt_64> exportAddrs;
+	for (ehs::UInt_64 i = 0; i < linkedSymbols.Size(); ++i)
+	{
+		const Symbol &sym = linkedSymbols[i];
+		if (sym.GetType() != SymbolType::FUNCTION && sym.GetType() != SymbolType::CONSTRUCTOR &&
+			sym.GetType() != SymbolType::METHOD)
+			continue;
+		if (IsLiteralSymbolName(sym.GetName()) || HideSharedExport(sym))
+			continue;
+		bool importThunk = false;
+		for (ehs::UInt_64 n = 0; n < importSyms.Size(); ++n)
+			if (importSyms[n].GetName() == sym.GetName())
+				importThunk = true;
+		if (importThunk)
+			continue;
+		exportNames.Push(sym.GetName());
+		exportAddrs.Push((textVA + sym.GetAddress()) - imageBase);
+	}
+	ehs::Vector<ehs::Byte> exports = BuildMachExportTrie(exportNames, exportAddrs);
+
+	ArctyxLib meta;
+	CollectSharedMetadata(compiler, meta);
+	ehs::Serializer<ehs::UInt_64> metaBytes = meta.Serialize();
+
+	const char *dylinker = "/usr/lib/dyld";
+	ehs::UInt_32 dylinkerLen = 0;
+	while (dylinker[dylinkerLen])
+		++dylinkerLen;
+	const char *rpath = "@loader_path";
+	ehs::UInt_32 rpathLen = 0;
+	while (rpath[rpathLen])
+		++rpathLen;
+	ehs::Str_8 install = ehs::Str_8("@rpath/") + SharedBaseName(path);
+
+	ehs::UInt_32 cmdSegText = 72 + 80;
+	ehs::UInt_32 cmdSegData = 72 + 80;
+	ehs::UInt_32 cmdSegMeta = 72 + 80;
+	ehs::UInt_32 cmdDylinker = AlignUp32(12 + dylinkerLen + 1, 8);
+	ehs::UInt_32 cmdId = AlignUp32(24 + (ehs::UInt_32)install.Size() + 1, 8);
+	ehs::UInt_32 cmdRpath = AlignUp32(12 + rpathLen + 1, 8);
+	ehs::UInt_32 cmdDyldInfo = 48;
+	ehs::Vector<ehs::UInt_32> cmdDylibSize;
+	cmdDylibSize.Resize(libNames.Size());
+	for (ehs::UInt_64 d = 0; d < libNames.Size(); ++d)
+	{
+		ehs::Str_8 loadName = MachDylibLoadName(libNames[d]);
+		cmdDylibSize[d] = AlignUp32(24 + (ehs::UInt_32)loadName.Size() + 1, 8);
+	}
+
+	ehs::UInt_32 ncmds = 3 + 1 + 1 + 1 + (ehs::UInt_32)libNames.Size() + 1;
+	ehs::UInt_32 sizeofcmds = cmdSegText + cmdSegData + cmdSegMeta + cmdDylinker + cmdId + cmdRpath + cmdDyldInfo;
+	for (ehs::UInt_64 d = 0; d < libNames.Size(); ++d)
+		sizeofcmds += cmdDylibSize[d];
+
+	ehs::UInt_32 headerSize = 32 + sizeofcmds;
+	ehs::UInt_32 textFileOff = AlignUp32(headerSize, 0x1000);
+	ehs::UInt_32 dataFileOff = AlignUp32(textFileOff + (ehs::UInt_32)text.Size(), 0x1000);
+	ehs::UInt_32 dataFileSize = data.Size() ? (ehs::UInt_32)data.Size() : 1;
+	ehs::UInt_32 metaFileOff = AlignUp32(dataFileOff + dataFileSize, 0x1000);
+	ehs::UInt_32 bindFileOff = AlignUp32(metaFileOff + (ehs::UInt_32)metaBytes.Size(), 8);
+	ehs::UInt_32 exportFileOff = AlignUp32(bindFileOff + (ehs::UInt_32)bind.Size(), 8);
+	ehs::UInt_32 fileEnd = AlignUp32(exportFileOff + (ehs::UInt_32)exports.Size(), 0x1000);
+
+	ehs::Vector<ehs::Byte> out;
+	out.Resize(fileEnd);
+	for (ehs::UInt_64 i = 0; i < out.Size(); ++i)
+		out[i] = 0;
+
+	auto poke32 = [&](ehs::UInt_32 at, ehs::UInt_32 v)
+	{
+		for (ehs::UInt_32 b = 0; b < 4; ++b)
+			out[at + b] = (ehs::Byte)((v >> (8 * b)) & 0xFF);
+	};
+	auto poke64 = [&](ehs::UInt_32 at, ehs::UInt_64 v)
+	{
+		for (ehs::UInt_32 b = 0; b < 8; ++b)
+			out[at + b] = (ehs::Byte)((v >> (8 * b)) & 0xFF);
+	};
+
+	poke32(0, 0xFEEDFACF);
+	ehs::UInt_32 cpuType = (compiler.GetArchitecture() && compiler.GetArchitecture()->GetMachCpuType())
+		? compiler.GetArchitecture()->GetMachCpuType() : 0x01000007;
+	ehs::UInt_32 cpuSub = compiler.GetArchitecture()
+		? compiler.GetArchitecture()->GetMachCpuSubtype() : 0x80000003;
+	if (!cpuSub && cpuType == 0x01000007) cpuSub = 0x80000003;
+	poke32(4, cpuType);
+	poke32(8, cpuSub);
+	poke32(12, 6); // MH_DYLIB
+	poke32(16, ncmds);
+	poke32(20, sizeofcmds);
+	poke32(24, 0x00000085); // NOUNDEFS DYLDLINK TWOLEVEL
+	poke32(28, 0);
+
+	ehs::UInt_32 cmdAt = 32;
+	ehs::UInt_64 textVmsize = AlignUp64(text.Size(), 0x1000);
+	ehs::UInt_64 dataVmsize = AlignUp64(data.Size() ? data.Size() : 1, 0x1000);
+	ehs::UInt_64 metaVA = dataVA + dataVmsize;
+
+	auto writeSeg = [&](const char *seg, const char *sect, ehs::UInt_64 vmaddr, ehs::UInt_64 vmsize,
+		ehs::UInt_32 fileoff, ehs::UInt_64 filesize, ehs::UInt_32 maxprot, ehs::UInt_32 initprot,
+		ehs::UInt_64 sectAddr, ehs::UInt_64 sectSize, ehs::UInt_32 sectOff, ehs::UInt_32 sectFlags)
+	{
+		poke32(cmdAt, 0x19);
+		poke32(cmdAt + 4, 72 + 80);
+		for (ehs::UInt_32 i = 0; i < 16; ++i)
+			out[cmdAt + 8 + i] = seg[i] ? (ehs::Byte)seg[i] : 0;
+		poke64(cmdAt + 24, vmaddr);
+		poke64(cmdAt + 32, vmsize);
+		poke64(cmdAt + 40, fileoff);
+		poke64(cmdAt + 48, filesize);
+		poke32(cmdAt + 56, maxprot);
+		poke32(cmdAt + 60, initprot);
+		poke32(cmdAt + 64, 1);
+		ehs::UInt_32 s = cmdAt + 72;
+		for (ehs::UInt_32 i = 0; i < 16; ++i)
+			out[s + i] = sect[i] ? (ehs::Byte)sect[i] : 0;
+		for (ehs::UInt_32 i = 0; i < 16; ++i)
+			out[s + 16 + i] = seg[i] ? (ehs::Byte)seg[i] : 0;
+		poke64(s + 32, sectAddr);
+		poke64(s + 40, sectSize);
+		poke32(s + 48, sectOff);
+		poke32(s + 52, 3);
+		poke32(s + 64, sectFlags);
+		cmdAt += 152;
+	};
+
+	writeSeg("__TEXT", "__text", imageBase, (ehs::UInt_64)textFileOff + textVmsize, 0,
+		textFileOff + text.Size(), 5, 5, textVA, text.Size(), textFileOff, 0x80000400);
+	writeSeg("__DATA", "__data", dataVA, dataVmsize, dataFileOff, dataFileSize, 3, 3,
+		dataVA, data.Size(), dataFileOff, 0);
+	writeSeg("__ARCTYX", "__arctyx", metaVA, AlignUp64(metaBytes.Size() ? metaBytes.Size() : 1, 0x1000),
+		metaFileOff, metaBytes.Size(), 1, 1, metaVA, metaBytes.Size(), metaFileOff, 0);
+
+	poke32(cmdAt, 0xE);
+	poke32(cmdAt + 4, cmdDylinker);
+	poke32(cmdAt + 8, 12);
+	for (ehs::UInt_32 i = 0; i < dylinkerLen; ++i)
+		out[cmdAt + 12 + i] = (ehs::Byte)dylinker[i];
+	cmdAt += cmdDylinker;
+
+	poke32(cmdAt, 0xD); // LC_ID_DYLIB
+	poke32(cmdAt + 4, cmdId);
+	poke32(cmdAt + 8, 24);
+	poke32(cmdAt + 12, 0);
+	poke32(cmdAt + 16, 0x10000);
+	poke32(cmdAt + 20, 0x10000);
+	for (ehs::UInt_64 i = 0; i < install.Size(); ++i)
+		out[cmdAt + 24 + i] = (ehs::Byte)install[i];
+	cmdAt += cmdId;
+
+	for (ehs::UInt_64 d = 0; d < libNames.Size(); ++d)
+	{
+		poke32(cmdAt, 0xC);
+		poke32(cmdAt + 4, cmdDylibSize[d]);
+		poke32(cmdAt + 8, 24);
+		poke32(cmdAt + 12, 0);
+		poke32(cmdAt + 16, 0x10000);
+		poke32(cmdAt + 20, 0x10000);
+		ehs::Str_8 name = MachDylibLoadName(libNames[d]);
+		for (ehs::UInt_64 i = 0; i < name.Size(); ++i)
+			out[cmdAt + 24 + i] = (ehs::Byte)name[i];
+		cmdAt += cmdDylibSize[d];
+	}
+
+	poke32(cmdAt, 0x8000001C);
+	poke32(cmdAt + 4, cmdRpath);
+	poke32(cmdAt + 8, 12);
+	for (ehs::UInt_32 i = 0; i < rpathLen; ++i)
+		out[cmdAt + 12 + i] = (ehs::Byte)rpath[i];
+	cmdAt += cmdRpath;
+
+	poke32(cmdAt, 0x80000022);
+	poke32(cmdAt + 4, 48);
+	poke32(cmdAt + 16, bind.Size() ? bindFileOff : 0);
+	poke32(cmdAt + 20, (ehs::UInt_32)bind.Size());
+	poke32(cmdAt + 40, exports.Size() ? exportFileOff : 0);
+	poke32(cmdAt + 44, (ehs::UInt_32)exports.Size());
+	cmdAt += 48;
+
+	for (ehs::UInt_64 i = 0; i < text.Size(); ++i)
+		out[textFileOff + i] = text[i];
+	for (ehs::UInt_64 i = 0; i < data.Size(); ++i)
+		out[dataFileOff + i] = data[i];
+	for (ehs::UInt_64 i = 0; i < metaBytes.Size(); ++i)
+		out[metaFileOff + i] = metaBytes[i];
+	for (ehs::UInt_64 i = 0; i < bind.Size(); ++i)
+		out[bindFileOff + i] = bind[i];
+	for (ehs::UInt_64 i = 0; i < exports.Size(); ++i)
+		out[exportFileOff + i] = exports[i];
 
 	ehs::File f(path, ehs::Mode::WRITE, ehs::Disposition::CREATE_PERSISTENT);
 	f.Write(out.Size() ? &out[0] : nullptr, out.Size());

@@ -1,4 +1,4 @@
-#include "../std/linux/Console.arc"
+#include "../std/Console.arc"
 
 Namespace ehs
 {
@@ -171,6 +171,71 @@ Namespace ehs
 				Return 0
 			Return 1
 		}
+
+		/* Args past the register limit must arrive via the stack (SysV 7th+). */
+		UInt_64 Sum8(UInt_64 a, UInt_64 b, UInt_64 c, UInt_64 d, UInt_64 e, UInt_64 f, UInt_64 g, UInt_64 h)
+		{
+			Return a + b + c + d + e + f + g + h
+		}
+
+		UInt_64 StackArgs()
+		{
+			UInt_64 s = Sum8(1, 2, 3, 4, 5, 6, 7, 8)
+			if (s != 36)
+				Return 0
+			Return s
+		}
+
+		UInt_64 g_ctor_sum = 0
+
+		/* New Type(...) must pass this + all user args (including stack slots). */
+		Class Pack
+		{
+			Pack(UInt_64 a, UInt_64 b, UInt_64 c, UInt_64 d, UInt_64 e, UInt_64 f, UInt_64 g)
+			{
+				g_ctor_sum = a + b + c + d + e + f + g
+			}
+		}
+
+		UInt_64 CtorStackArgs()
+		{
+			g_ctor_sum = 0
+			Pack *p = New Pack(1, 2, 3, 4, 5, 6, 7)
+			Del p
+			Return g_ctor_sum
+		}
+
+		UInt_8 g_brace[4] = {10, 20, 30, 40}
+		UInt_8 g_brace_unsized[] = {7, 8, 9}
+
+		UInt_64 BraceInit()
+		{
+			UInt_8 a[4] = {10, 20, 30, 40}
+			if (a[0] != 10)
+				Return 0
+			if (a[1] != 20)
+				Return 0
+			if (a[2] != 30)
+				Return 0
+			if (a[3] != 40)
+				Return 0
+			UInt_8 b[] = {7, 8, 9}
+			if (b[0] != 7)
+				Return 0
+			if (b[2] != 9)
+				Return 0
+			UInt_8 z[3] = {1, 2}
+			if (z[2] != 0)
+				Return 0
+			Char_8 c[3] = {'A', 'B', 0}
+			if (c[0] != 65)
+				Return 0
+			if (g_brace[3] != 40)
+				Return 0
+			if (g_brace_unsized[1] != 8)
+				Return 0
+			Return 1
+		}
 	}
 }
 
@@ -273,6 +338,27 @@ UInt_8 Main(const Char_8 *args)
 		Char_8 bad11[] = "strlitcall fail"
 		Console.WriteLn(bad11, 14)
 		Return 12
+	}
+
+	if (Codegen.StackArgs() != 36)
+	{
+		Char_8 bad12[] = "stackargs fail"
+		Console.WriteLn(bad12, 14)
+		Return 13
+	}
+
+	if (Codegen.CtorStackArgs() != 28)
+	{
+		Char_8 bad13[] = "ctorstack fail"
+		Console.WriteLn(bad13, 14)
+		Return 14
+	}
+
+	if (Codegen.BraceInit() != 1)
+	{
+		Char_8 bad14[] = "braceinit fail"
+		Console.WriteLn(bad14, 14)
+		Return 15
 	}
 
 	Char_8 done[] = "codegen ok"

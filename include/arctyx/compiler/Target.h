@@ -22,7 +22,7 @@ namespace Target
 
 	ehs::Str_8 Name(TargetOS os);
 
-	/// Default relative heap unit for a target (e.g. "std/linux/Heap").
+	/// Default relative heap unit. Filename tags pick the arch/OS source.
 	ehs::Str_8 DefaultHeapPath(TargetOS os);
 
 	/// System V AMD64 (Linux/macOS x64) vs Microsoft x64.
@@ -39,4 +39,14 @@ namespace Target
 	/// OS-tagged paths (std/linux, …) must match --target.
 	/// Binding real OS C libraries later still requires a matching host to link.
 	bool RequireTargetMatch(TargetOS unitOs, TargetOS targetOs, const ehs::Str_8 &path);
+
+	/// Pick the source for this arch/OS from filename tags.
+	/// Console.arc tries Console_X64_Linux.arc, Console_Linux.arc, Console_X64.arc, then Console.arc.
+	/// A name that already carries a tag is loaded as written and must match --arch/--target.
+	/// Returns empty and writes error when nothing matches.
+	ehs::Str_8 SelectSource(const ehs::Str_8 &requestedPath, const ehs::Str_8 &archName,
+		TargetOS targetOs, ehs::Str_8 &error);
+
+	/// Untagged base file to read after the selected tagged file. Empty when there is no base fallback.
+	ehs::Str_8 FallbackSource(const ehs::Str_8 &requestedPath, const ehs::Str_8 &selectedPath);
 }

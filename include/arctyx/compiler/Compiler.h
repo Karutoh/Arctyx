@@ -15,7 +15,8 @@
 enum class CompileMode : ehs::UInt_8
 {
 	Executable = 0,
-	Library = 1
+	Library = 1,
+	Shared = 2
 };
 
 class Compiler
@@ -26,6 +27,7 @@ private:
 	ehs::UInt_64 entryPointId;
 	ehs::Str_8 entryPointName;
 	ehs::Str_8 sourcePath;
+	ehs::Str_8 sourceRequest;
 	ehs::Str_8 heapPath;
 	TargetOS targetOs;
 	CompileMode mode;
@@ -38,6 +40,7 @@ private:
 	ehs::Array<Relocation> relocs;
 	ehs::UInt_64 libraryTextSize;
 	ehs::UInt_64 libraryDataSize;
+	ehs::Str_8 templateSource;
 
 public:
 	Compiler();
@@ -64,7 +67,12 @@ public:
 
 	ehs::Str_8 GetSourcePath() const;
 
-	/// Override default heap unit. Empty = use std/<os>/Heap for the target.
+	/// Path the user asked to compile, before filename-tag selection.
+	void SetSourceRequest(ehs::Str_8 path);
+
+	ehs::Str_8 GetSourceRequest() const;
+
+	/// Override default heap unit. Empty = use std/Heap, then filename tags.
 	void SetHeapPath(ehs::Str_8 path);
 
 	ehs::Str_8 GetHeapPath() const;
@@ -108,11 +116,18 @@ public:
 
 	bool AddLibrary(ArctyxLib lib);
 
+	/// Imports signatures and templates from a shared library. Code stays in the .so.
+	bool AddSharedLibrary(ArctyxLib lib, ehs::Str_8 soname);
+
 	const ehs::Array<ArctyxLib> *GetLibraries() const;
 
 	ehs::UInt_64 GetLibraryTextSize() const;
 
 	ehs::UInt_64 GetLibraryDataSize() const;
+
+	void SetTemplateSource(ehs::Str_8 source);
+
+	const ehs::Str_8 &GetTemplateSource() const;
 
 	/// Absolute VA used for this unit's .data (libraries occupy [0x402000, base)).
 	ehs::UInt_64 GetDataBaseVA() const;

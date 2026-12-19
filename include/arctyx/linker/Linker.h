@@ -3,6 +3,8 @@
 #include <ehs/Str.h>
 #include <ehs/Types.h>
 
+#include "arctyx/linker/ArctyxLib.h"
+
 class Compiler;
 
 class EHS_LIB_IO Linker
@@ -25,4 +27,16 @@ public:
 
 	/// Links a macOS x64 Mach-O executable with dylib imports for Extern symbols.
 	static bool LinkMachO64(const Compiler &compiler, const ehs::Str_8 &path);
+
+	/// Links a macOS Mach-O dylib with exported symbols and an __arctyx metadata section.
+	static bool LinkMachO64Shared(const Compiler &compiler, const ehs::Str_8 &path);
+
+	/// Links a shared library for compiler.GetTargetOS().
+	static bool LinkShared(const Compiler &compiler, const ehs::Str_8 &path);
+
+	/// Links a Linux ELF shared object with exported symbols and an .arctyx metadata section.
+	static bool LinkElf64Shared(const Compiler &compiler, const ehs::Str_8 &path);
+
+	/// Reads the .arctyx metadata section from a shared library.
+	static bool ReadSharedMetadata(const ehs::Str_8 &path, ArctyxLib &lib);
 };

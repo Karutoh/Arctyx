@@ -2,6 +2,12 @@
 
 #include <ehs/io/Console.h>
 
+#if defined(_WIN32)
+#include <io.h>
+#else
+#include <unistd.h>
+#endif
+
 TargetOS Target::Parse(const ehs::Str_8 &name)
 {
 	ehs::Str_8 lower = name.GetLower();
@@ -40,13 +46,8 @@ ehs::Str_8 Target::Name(TargetOS os)
 
 ehs::Str_8 Target::DefaultHeapPath(TargetOS os)
 {
-	switch (os)
-	{
-	case TargetOS::Windows: return "std/windows/Heap";
-	case TargetOS::MacOS: return "std/macos/Heap";
-	case TargetOS::Linux:
-	default: return "std/linux/Heap";
-	}
+	(void)os;
+	return "std/Heap";
 }
 
 bool Target::UsesSysVAbi(TargetOS os)
@@ -115,9 +116,225 @@ bool Target::RequireTargetMatch(TargetOS unitOs, TargetOS targetOs, const ehs::S
 	{
 		ehs::Console::Write_8("OS-specific unit \"" + path + "\" is for " + Name(unitOs) +
 			" but --target is " + Name(targetOs) +
-			". Use matching std/<os>/ units, or build OS-native libraries on " + Name(unitOs) + ".");
+			". Use a matching source for that target, or build OS-native libraries on " + Name(unitOs) + ".");
 		return false;
 	}
 
 	return true;
+}
+
+static char AsciiLower(char c)
+{
+	if (c >= 'A' && c <= 'Z')
+		return (char)(c - 'A' + 'a');
+	return c;
+}
+
+static bool SourceExists(const ehs::Str_8 &path)
+{
+	if (!path.Size())
+		return false;
+#if defined(_WIN32)
+	return _access(&path[0], 0) == 0;
+#else
+	return access(&path[0], F_OK) == 0;
+#endif
+}
+
+static ehs::Str_8 DirectoryPrefix(const ehs::Str_8 &path)
+{
+	ehs::UInt_64 slash = 0;
+	bool found = false;
+	for (ehs::UInt_64 i = 0; i < path.Size(); ++i)
+	{
+		if (path[i] == '/' || path[i] == '\\')
+		{
+			slash = i;
+			found = true;
+		}
+	}
+	if (!found)
+		return {};
+	return ehs::Str_8(&path[0], slash + 1);
+}
+
+static ehs::Str_8 FileNameOf(const ehs::Str_8 &path)
+{
+	ehs::Str_8 dir = DirectoryPrefix(path);
+	if (!dir.Size())
+		return path;
+	return ehs::Str_8(&path[dir.Size()], path.Size() - dir.Size());
+}
+
+static bool SplitArcName(const ehs::Str_8 &fileName, ehs::Str_8 &stem, ehs::Str_8 &ext)
+{
+	if (fileName.Size() < 4)
+		return false;
+	ehs::Str_8 tail(&fileName[fileName.Size() - 4], 4);
+	if (tail.GetLower() != ".arc")
+		return false;
+	stem = ehs::Str_8(&fileName[0], fileName.Size() - 4);
+	ext = tail;
+	return stem.Size() > 0;
+}
+
+static bool StemEndsWithI(const ehs::Str_8 &stem, const char *suffix)
+{
+	ehs::UInt_64 n = 0;
+	while (suffix[n])
+		++n;
+	if (stem.Size() <= n)
+		return false;
+	for (ehs::UInt_64 i = 0; i < n; ++i)
+	{
+		if (AsciiLower(stem[stem.Size() - n + i]) != AsciiLower(suffix[i]))
+			return false;
+	}
+	return true;
+}
+
+struct NameTags
+{
+	bool tagged;
+	ehs::Str_8 arch; /* x64, aarch64, or empty */
+	TargetOS os;
+	ehs::Str_8 logicalStem;
+};
+
+static NameTags ParseNameTags(const ehs::Str_8 &stem)
+{
+	NameTags tags;
+	tags.tagged = false;
+	tags.os = TargetOS::Unknown;
+	tags.logicalStem = stem;
+
+	struct Suffix
+	{
+		const char *text;
+		const char *arch;
+		TargetOS os;
+	};
+	static const Suffix kSuffixes[] = {
+		{"_AARCH64_Linux", "aarch64", TargetOS::Linux},
+		{"_AARCH64_Windows", "aarch64", TargetOS::Windows},
+		{"_AARCH64_MacOS", "aarch64", TargetOS::MacOS},
+		{"_X64_Linux", "x64", TargetOS::Linux},
+		{"_X64_Windows", "x64", TargetOS::Windows},
+		{"_X64_MacOS", "x64", TargetOS::MacOS},
+		{"_Linux", "", TargetOS::Linux},
+		{"_Windows", "", TargetOS::Windows},
+		{"_MacOS", "", TargetOS::MacOS},
+		{"_AARCH64", "aarch64", TargetOS::Unknown},
+		{"_X64", "x64", TargetOS::Unknown},
+	};
+
+	for (ehs::UInt_64 i = 0; i < sizeof(kSuffixes) / sizeof(kSuffixes[0]); ++i)
+	{
+		if (!StemEndsWithI(stem, kSuffixes[i].text))
+			continue;
+		ehs::UInt_64 n = 0;
+		while (kSuffixes[i].text[n])
+			++n;
+		tags.tagged = true;
+		tags.arch = kSuffixes[i].arch;
+		tags.os = kSuffixes[i].os;
+		tags.logicalStem = ehs::Str_8(&stem[0], stem.Size() - n);
+		return tags;
+	}
+	return tags;
+}
+
+static ehs::Str_8 ArchSuffix(const ehs::Str_8 &archName)
+{
+	ehs::Str_8 lower = archName.GetLower();
+	if (lower == "aarch64")
+		return "AARCH64";
+	if (lower == "x64")
+		return "X64";
+	return {};
+}
+
+static ehs::Str_8 OsSuffix(TargetOS os)
+{
+	switch (os)
+	{
+	case TargetOS::Linux: return "Linux";
+	case TargetOS::Windows: return "Windows";
+	case TargetOS::MacOS: return "MacOS";
+	default: return {};
+	}
+}
+
+static ehs::Str_8 JoinTagged(const ehs::Str_8 &dir, const ehs::Str_8 &stem, const ehs::Str_8 &tag, const ehs::Str_8 &ext)
+{
+	if (!tag.Size())
+		return dir + stem + ext;
+	return dir + stem + "_" + tag + ext;
+}
+
+ehs::Str_8 Target::SelectSource(const ehs::Str_8 &requestedPath, const ehs::Str_8 &archName,
+	TargetOS targetOs, ehs::Str_8 &error)
+{
+	error = {};
+	ehs::Str_8 fileName = FileNameOf(requestedPath);
+	ehs::Str_8 stem;
+	ehs::Str_8 ext;
+	if (!SplitArcName(fileName, stem, ext))
+		return requestedPath;
+
+	ehs::Str_8 arch = archName.GetLower();
+	NameTags tags = ParseNameTags(stem);
+	if (tags.tagged)
+	{
+		if (tags.arch.Size() && tags.arch != arch)
+		{
+			error = "Source \"" + requestedPath + "\" is for " + tags.arch +
+				" but --arch is " + arch + ".";
+			return {};
+		}
+		if (tags.os != TargetOS::Unknown && tags.os != targetOs)
+		{
+			error = "Source \"" + requestedPath + "\" is for " + Name(tags.os) +
+				" but --target is " + Name(targetOs) + ".";
+			return {};
+		}
+		if (!SourceExists(requestedPath))
+		{
+			error = "Could not open source \"" + requestedPath + "\".";
+			return {};
+		}
+		return requestedPath;
+	}
+
+	ehs::Str_8 dir = DirectoryPrefix(requestedPath);
+	ehs::Str_8 archTag = ArchSuffix(arch);
+	ehs::Str_8 osTag = OsSuffix(targetOs);
+	ehs::Str_8 candidates[4];
+	ehs::UInt_64 count = 0;
+	if (archTag.Size() && osTag.Size())
+		candidates[count++] = JoinTagged(dir, stem, archTag + "_" + osTag, ext);
+	if (osTag.Size())
+		candidates[count++] = JoinTagged(dir, stem, osTag, ext);
+	if (archTag.Size())
+		candidates[count++] = JoinTagged(dir, stem, archTag, ext);
+	candidates[count++] = requestedPath;
+
+	for (ehs::UInt_64 i = 0; i < count; ++i)
+	{
+		if (SourceExists(candidates[i]))
+			return candidates[i];
+	}
+
+	error = "Could not open source \"" + requestedPath + "\" for --arch " + arch +
+		" --target " + Name(targetOs) + ".";
+	return {};
+}
+
+ehs::Str_8 Target::FallbackSource(const ehs::Str_8 &requestedPath, const ehs::Str_8 &selectedPath)
+{
+	if (!requestedPath.Size() || requestedPath == selectedPath)
+		return {};
+	if (!SourceExists(requestedPath))
+		return {};
+	return requestedPath;
 }

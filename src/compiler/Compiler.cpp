@@ -35,12 +35,14 @@ Compiler::Compiler(const ehs::Str_8 &arch, const ehs::Str_8 &lang, ehs::Str_8 en
 Compiler::Compiler(Compiler &&other) noexcept
 	: architecture(other.architecture), language(other.language), entryPointId(other.entryPointId),
 	entryPointName((ehs::Str_8 &&)other.entryPointName), sourcePath((ehs::Str_8 &&)other.sourcePath),
+	sourceRequest((ehs::Str_8 &&)other.sourceRequest),
 	heapPath((ehs::Str_8 &&)other.heapPath), targetOs(other.targetOs), mode(other.mode),
 	debugEnabled(other.debugEnabled), debugInfo((DebugInfo &&)other.debugInfo),
 	globalSymbols((ehs::Array<Symbol> &&)other.globalSymbols),
 	sections((ehs::Array<Section> &&)other.sections), includedIds((ehs::Array<ehs::UInt_64> &&)other.includedIds),
 	libraries((ehs::Array<ArctyxLib> &&)other.libraries), relocs((ehs::Array<Relocation> &&)other.relocs),
-	libraryTextSize(other.libraryTextSize), libraryDataSize(other.libraryDataSize)
+	libraryTextSize(other.libraryTextSize), libraryDataSize(other.libraryDataSize),
+	templateSource((ehs::Str_8 &&)other.templateSource)
 {
 	other.architecture = nullptr;
 	other.language = nullptr;
@@ -52,11 +54,12 @@ Compiler::Compiler(Compiler &&other) noexcept
 
 Compiler::Compiler(const Compiler &other)
 	: architecture(other.architecture), language(other.language), entryPointId(other.entryPointId),
-	entryPointName(other.entryPointName), sourcePath(other.sourcePath), heapPath(other.heapPath),
+	entryPointName(other.entryPointName), sourcePath(other.sourcePath), sourceRequest(other.sourceRequest),
+	heapPath(other.heapPath),
 	targetOs(other.targetOs), mode(other.mode), debugEnabled(other.debugEnabled), debugInfo(other.debugInfo),
 	globalSymbols(other.globalSymbols), sections(other.sections), includedIds(other.includedIds),
 	libraries(other.libraries), relocs(other.relocs), libraryTextSize(other.libraryTextSize),
-	libraryDataSize(other.libraryDataSize)
+	libraryDataSize(other.libraryDataSize), templateSource(other.templateSource)
 {
 }
 
@@ -70,6 +73,7 @@ Compiler &Compiler::operator=(Compiler &&other) noexcept
 	entryPointId = other.entryPointId;
 	entryPointName = (ehs::Str_8 &&)other.entryPointName;
 	sourcePath = (ehs::Str_8 &&)other.sourcePath;
+	sourceRequest = (ehs::Str_8 &&)other.sourceRequest;
 	heapPath = (ehs::Str_8 &&)other.heapPath;
 	targetOs = other.targetOs;
 	mode = other.mode;
@@ -82,6 +86,7 @@ Compiler &Compiler::operator=(Compiler &&other) noexcept
 	relocs = (ehs::Array<Relocation> &&)other.relocs;
 	libraryTextSize = other.libraryTextSize;
 	libraryDataSize = other.libraryDataSize;
+	templateSource = (ehs::Str_8 &&)other.templateSource;
 
 	other.architecture = nullptr;
 	other.language = nullptr;
@@ -103,6 +108,7 @@ Compiler &Compiler::operator=(const Compiler &other)
 	entryPointId = other.entryPointId;
 	entryPointName = other.entryPointName;
 	sourcePath = other.sourcePath;
+	sourceRequest = other.sourceRequest;
 	heapPath = other.heapPath;
 	targetOs = other.targetOs;
 	mode = other.mode;
@@ -115,6 +121,7 @@ Compiler &Compiler::operator=(const Compiler &other)
 	relocs = other.relocs;
 	libraryTextSize = other.libraryTextSize;
 	libraryDataSize = other.libraryDataSize;
+	templateSource = other.templateSource;
 
 	return *this;
 }
@@ -147,6 +154,16 @@ void Compiler::SetSourcePath(ehs::Str_8 path)
 ehs::Str_8 Compiler::GetSourcePath() const
 {
 	return sourcePath;
+}
+
+void Compiler::SetSourceRequest(ehs::Str_8 path)
+{
+	sourceRequest = (ehs::Str_8 &&)path;
+}
+
+ehs::Str_8 Compiler::GetSourceRequest() const
+{
+	return sourceRequest;
 }
 
 void Compiler::SetHeapPath(ehs::Str_8 path)
@@ -243,8 +260,18 @@ bool Compiler::HasSymbol(const SymbolType &type, const ehs::Str_8 &name) const
 
 bool Compiler::AddSymbol(Symbol symbol)
 {
-	if (HasSymbol(symbol.GetType(), symbol.GetId()))
+	for (ehs::UInt_64 i = 0; i < globalSymbols.Size(); ++i)
+	{
+		if (globalSymbols[i].GetType() != symbol.GetType() || globalSymbols[i].GetId() != symbol.GetId())
+			continue;
+		/* A local definition replaces an earlier shared-library or Extern import. */
+		if (globalSymbols[i].IsExternal() && !symbol.IsExternal())
+		{
+			globalSymbols[i] = symbol;
+			return true;
+		}
 		return false;
+	}
 
 	globalSymbols.Push((Symbol &&)symbol);
 
@@ -291,6 +318,62 @@ bool Compiler::AddLibrary(ArctyxLib lib)
 	return true;
 }
 
+bool Compiler::AddSharedLibrary(ArctyxLib lib, ehs::Str_8 soname)
+{
+	const ehs::Array<Symbol> &syms = lib.GetSymbols();
+	for (ehs::UInt_64 i = 0; i < syms.Size(); ++i)
+	{
+		Symbol imported = syms[i];
+		if (imported.GetType() != SymbolType::FUNCTION && imported.GetType() != SymbolType::VARIABLE &&
+			imported.GetType() != SymbolType::CONSTRUCTOR && imported.GetType() != SymbolType::CLASS &&
+			imported.GetType() != SymbolType::STRUCTURE && imported.GetType() != SymbolType::MEMBER &&
+			imported.GetType() != SymbolType::METHOD)
+			continue;
+		if (imported.IsExternal())
+			continue;
+		if (imported.GetName().Size() >= 5 && imported.GetName()[0] == '$' && imported.GetName()[1] == 'l' &&
+			imported.GetName()[2] == 'i' && imported.GetName()[3] == 't' && imported.GetName()[4] == '.')
+			continue;
+		if ((imported.GetType() == SymbolType::FUNCTION || imported.GetType() == SymbolType::CONSTRUCTOR ||
+				imported.GetType() == SymbolType::VARIABLE || imported.GetType() == SymbolType::METHOD) &&
+			HasSymbol(imported.GetType(), imported.GetId()))
+		{
+			Symbol *existing = GetSymbol(imported.GetType(), imported.GetId());
+			if (existing && !existing->IsExternal())
+				continue;
+		}
+
+		imported.SetExternal(true);
+		if (imported.GetType() == SymbolType::FUNCTION || imported.GetType() == SymbolType::CONSTRUCTOR ||
+			imported.GetType() == SymbolType::VARIABLE || imported.GetType() == SymbolType::METHOD)
+			imported.SetParentName(soname);
+		AddSymbol((Symbol &&)imported);
+	}
+
+	/* Empty text/data: the consumer links the shared object dynamically.
+	   Templates stay on the library record so instantiation can read them.
+	   Mark exported callables as imports so CollectImage emits PLT thunks
+	   instead of treating the empty library as statically linked code. */
+	ehs::Array<Symbol> &libSyms = lib.GetSymbols();
+	for (ehs::UInt_64 i = 0; i < libSyms.Size(); ++i)
+	{
+		if (libSyms[i].IsExternal())
+			continue;
+		if (libSyms[i].GetType() != SymbolType::FUNCTION && libSyms[i].GetType() != SymbolType::CONSTRUCTOR &&
+			libSyms[i].GetType() != SymbolType::VARIABLE && libSyms[i].GetType() != SymbolType::METHOD)
+			continue;
+		if (libSyms[i].GetName().Size() >= 5 && libSyms[i].GetName()[0] == '$' && libSyms[i].GetName()[1] == 'l' &&
+			libSyms[i].GetName()[2] == 'i' && libSyms[i].GetName()[3] == 't' && libSyms[i].GetName()[4] == '.')
+			continue;
+		libSyms[i].SetExternal(true);
+		libSyms[i].SetParentName(soname);
+	}
+	lib.SetText({});
+	lib.SetData({});
+	libraries.Push((ArctyxLib &&)lib);
+	return true;
+}
+
 const ehs::Array<ArctyxLib> *Compiler::GetLibraries() const
 {
 	return &libraries;
@@ -304,6 +387,16 @@ ehs::UInt_64 Compiler::GetLibraryTextSize() const
 ehs::UInt_64 Compiler::GetLibraryDataSize() const
 {
 	return libraryDataSize;
+}
+
+void Compiler::SetTemplateSource(ehs::Str_8 source)
+{
+	templateSource = (ehs::Str_8 &&)source;
+}
+
+const ehs::Str_8 &Compiler::GetTemplateSource() const
+{
+	return templateSource;
 }
 
 ehs::UInt_64 Compiler::GetDataBaseVA() const
@@ -376,80 +469,37 @@ ehs::Vector<ehs::Byte> Compiler::Compile(const ehs::Str_8 &code)
 	debugInfo.Clear();
 	libraryTextSize = 0;
 	libraryDataSize = 0;
+	templateSource = {};
 
 	if (sourcePath.Size())
 	{
 		TargetOS srcOs = Target::DetectFromPath(sourcePath);
 		if (!Target::RequireTargetMatch(srcOs, targetOs, sourcePath))
 			return {};
+		ehs::Str_8 archName = architecture ? architecture->GetName() : ehs::Str_8("x64");
+		ehs::Str_8 selectError;
+		ehs::Str_8 selected = Target::SelectSource(sourcePath, archName, targetOs, selectError);
+		if (!selected.Size())
+		{
+			ehs::Console::Write_8(selectError);
+			return {};
+		}
+		if (selected != sourcePath)
+		{
+			ehs::Console::Write_8("Source \"" + sourcePath + "\" was resolved after includes were mapped.");
+			return {};
+		}
 		if (debugEnabled)
 			debugInfo.SetCompileUnitPath(sourcePath);
 	}
 
-	ehs::Console::Write_8("Code:");
-	ehs::Console::Write_8(code);
-
+	ehs::Console::Write_8("  Parsing source...");
 	ehs::Vector<Token> tokens = language->CompileIntoTokens(this, code);
+	if (!tokens.Size())
+		return {};
 
-	ehs::Console::Write_8("\nTokens:");
-	for (ehs::UInt_64 i = 0; i < tokens.Size(); ++i)
-	{
-		if (tokens[i].GetType() == TokenT::UNKNOWN)
-			ehs::Console::Write_8("UNKNOWN, ", false);
-		else if (tokens[i].GetType() == TokenT::SEPARATOR)
-			ehs::Console::Write_8("SEPARATOR, ", false);
-		else if (tokens[i].GetType() == TokenT::BOOLEAN)
-			ehs::Console::Write_8("BOOLEAN, ", false);
-		else if (tokens[i].GetType() == TokenT::NUMBER)
-			ehs::Console::Write_8("NUMBER, ", false);
-		else if (tokens[i].GetType() == TokenT::STRING)
-			ehs::Console::Write_8("STRING, ", false);
-		else if (tokens[i].GetType() == TokenT::CHARACTER)
-			ehs::Console::Write_8("CHARACTER, ", false);
-		else if (tokens[i].GetType() == TokenT::KEYWORD)
-			ehs::Console::Write_8("KEYWORD, ", false);
-		else if (tokens[i].GetType() == TokenT::TYPE)
-			ehs::Console::Write_8("TYPE, ", false);
-		else if (tokens[i].GetType() == TokenT::IDENTIFIER)
-			ehs::Console::Write_8("IDENTIFIER, ", false);
-		else if (tokens[i].GetType() == TokenT::UNARY_OPERATOR)
-			ehs::Console::Write_8("UNARY_OPERATOR, ", false);
-		else if (tokens[i].GetType() == TokenT::COMPOUND_OPERATOR)
-			ehs::Console::Write_8("COMPOUND_OPERATOR, ", false);
-		else if (tokens[i].GetType() == TokenT::ENCAPSULATOR)
-			ehs::Console::Write_8("ENCAPSULATOR, ", false);
-		else if (tokens[i].GetType() == TokenT::EOL)
-			ehs::Console::Write_8("EOL");
-	}
-
+	ehs::Console::Write_8("  Generating machine code (" + ehs::Str_8::FromNum(tokens.Size()) + " tokens)...");
 	ehs::Vector<ehs::Byte> machineCode = language->CompileIntoMachineCode(this, tokens);
-
-	ehs::Console::Write_8("\n\nSymbols:");
-	for (ehs::UInt_64 i = 0; i < globalSymbols.Size(); ++i)
-	{
-		ehs::Console::Write_8("Type: ", false);
-
-		if (globalSymbols[i].GetType() == SymbolType::VARIABLE)
-			ehs::Console::Write_8("Variable", false);
-		else if (globalSymbols[i].GetType() == SymbolType::FUNCTION)
-			ehs::Console::Write_8("Function", false);
-		else if (globalSymbols[i].GetType() == SymbolType::CLASS)
-			ehs::Console::Write_8("Class", false);
-		else if (globalSymbols[i].GetType() == SymbolType::MEMBER)
-			ehs::Console::Write_8("Member", false);
-		else if (globalSymbols[i].GetType() == SymbolType::METHOD)
-			ehs::Console::Write_8("Method", false);
-		else if (globalSymbols[i].GetType() == SymbolType::CONSTRUCTOR)
-			ehs::Console::Write_8("Constructor", false);
-		else if (globalSymbols[i].GetType() == SymbolType::STRUCTURE)
-			ehs::Console::Write_8("Structure", false);
-		else
-			ehs::Console::Write_8("Unknown ", false);
-
-		ehs::Console::Write_8(", Name: " + globalSymbols[i].GetName() + ", Id: " + globalSymbols[i].GetId() +
-			", Line: " + globalSymbols[i].GetLine() + ", Ret: " + globalSymbols[i].GetValueType() +
-			(globalSymbols[i].IsExternal() ? " [external]" : ""));
-	}
 
 	if (mode == CompileMode::Executable)
 	{
@@ -458,6 +508,9 @@ ehs::Vector<ehs::Byte> Compiler::Compile(const ehs::Str_8 &code)
 			ehs::Console::Write_8("\nCompiler Error: Function symbol, \"" + entryPointName +
 				"\", for the entry point was not found!");
 	}
+
+	if (machineCode.Size())
+		ehs::Console::Write_8("  Codegen done (" + ehs::Str_8::FromNum(machineCode.Size()) + " bytes).");
 
 	return machineCode;
 }
