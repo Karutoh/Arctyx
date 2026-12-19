@@ -60,48 +60,64 @@ jobs:
             mingw-w64-ucrt-x86_64-ninja
 
       - name: Configure
-        shell: ${{ matrix.windows && 'msys2 {0}' || 'bash' }}
-        run: |
-          if [[ "${{ matrix.windows }}" == "true" ]]; then
-            cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
-          else
-            cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
-          fi
+        if: matrix.windows == false
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+
+      - name: Configure Windows
+        if: matrix.windows
+        shell: msys2 {0}
+        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
 
       - name: Build
-        shell: ${{ matrix.windows && 'msys2 {0}' || 'bash' }}
+        if: matrix.windows == false
+        run: cmake --build build --parallel
+
+      - name: Build Windows
+        if: matrix.windows
+        shell: msys2 {0}
         run: cmake --build build --parallel
 
       - name: Smoke test
-        shell: ${{ matrix.windows && 'msys2 {0}' || 'bash' }}
+        if: matrix.windows == false
         run: |
           set -euo pipefail
           cd build
-          heap="$GITHUB_WORKSPACE/std/Heap"
-          if [[ -f ArctyxTools.exe ]]; then
-            heap=$(cygpath -w "$heap")
-            ./ArctyxTools.exe --heap "$heap" ../tests/dialect_limits.arc dialect_limits.exe > smoke-build.txt
-            ./dialect_limits.exe > smoke-run.txt
-          else
-            ./ArctyxTools --heap "$heap" ../tests/dialect_limits.arc dialect_limits > smoke-build.txt
-            chmod +x dialect_limits
-            ./dialect_limits > smoke-run.txt
-          fi
+          ./ArctyxTools --heap "$GITHUB_WORKSPACE/std/Heap" ../tests/dialect_limits.arc dialect_limits > smoke-build.txt
+          chmod +x dialect_limits
+          ./dialect_limits > smoke-run.txt
+          cat smoke-run.txt
+          grep -qx "{ ok }" smoke-run.txt
+          grep -qx "dialect ok" smoke-run.txt
+
+      - name: Smoke test Windows
+        if: matrix.windows
+        shell: msys2 {0}
+        run: |
+          set -euo pipefail
+          cd build
+          heap=$(cygpath -w "$GITHUB_WORKSPACE/std/Heap")
+          ./ArctyxTools.exe --heap "$heap" ../tests/dialect_limits.arc dialect_limits.exe > smoke-build.txt
+          ./dialect_limits.exe > smoke-run.txt
           tr -d '\r' < smoke-run.txt | tee smoke-run.normalized.txt
           grep -qx "{ ok }" smoke-run.normalized.txt
           grep -qx "dialect ok" smoke-run.normalized.txt
 
       - name: Package
-        shell: ${{ matrix.windows && 'msys2 {0}' || 'bash' }}
+        if: matrix.windows == false
         run: |
           set -euo pipefail
           bash scripts/package-release.sh build dist/arctyx "$GITHUB_WORKSPACE"
           mkdir -p out
-          if [[ "${{ matrix.windows }}" == "true" ]]; then
-            (cd dist && 7z a -tzip "../out/${{ matrix.archive }}" arctyx)
-          else
-            tar -C dist -czf "out/${{ matrix.archive }}" arctyx
-          fi
+          tar -C dist -czf "out/${{ matrix.archive }}" arctyx
+
+      - name: Package Windows
+        if: matrix.windows
+        shell: msys2 {0}
+        run: |
+          set -euo pipefail
+          bash scripts/package-release.sh build dist/arctyx "$GITHUB_WORKSPACE"
+          mkdir -p out
+          (cd dist && 7z a -tzip "../out/${{ matrix.archive }}" arctyx)
 
       - name: Upload package
         uses: actions/upload-artifact@v7
