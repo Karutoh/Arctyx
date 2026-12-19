@@ -1223,7 +1223,8 @@ bool Linker::LinkPe64(const Compiler &compiler, const ehs::Str_8 &path)
 
 	ehs::UInt_32 opt = coff + 20;
 	pokeU16(opt + 0, 0x20B);
-	file[opt + 2] = 1; file[opt + 3] = 0;
+	/* Windows 8+ / AppLocker can reject images whose linker version is below 2.50. */
+	file[opt + 2] = 14; file[opt + 3] = 0;
 	pokeU32(opt + 4, textRaw);
 	pokeU32(opt + 8, rdataRaw + dataRaw + relocRaw + debugRawTotal);
 	pokeU32(opt + 12, 0);
