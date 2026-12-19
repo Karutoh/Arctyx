@@ -116,7 +116,13 @@ jobs:
           test "$compile_status" -eq 0
           chmod +x dialect_limits.exe || true
           ls -la dialect_limits.exe
+          file dialect_limits.exe || true
+          objdump -p dialect_limits.exe | head -60 || true
+          printf 'int main(void){return 0;}\n' > hello_gcc.c
+          gcc hello_gcc.c -o hello_gcc.exe
+          ./hello_gcc.exe; echo "gcc hello exit: $?"
           set +e
+          cmd.exe /c "dialect_limits.exe & echo cmd_exit:%ERRORLEVEL%"
           ./dialect_limits.exe > smoke-run.txt 2>&1
           run_status=$?
           set -e
