@@ -82,7 +82,7 @@ jobs:
         run: |
           set -euo pipefail
           cd build
-          ./ArctyxTools --heap ../std/Heap ../tests/dialect_limits.arc dialect_limits > smoke-build.txt 2>&1
+          ./ArctyxTools --heap "$PWD/../std/Heap" ../tests/dialect_limits.arc dialect_limits > smoke-build.txt 2>&1
           cat smoke-build.txt
           chmod +x dialect_limits
           if [[ "$(uname -s)" == "Darwin" ]]; then
@@ -109,7 +109,8 @@ jobs:
           ls -la
           cp -f /ucrt64/bin/libstdc++-6.dll /ucrt64/bin/libgcc_s_seh-1.dll /ucrt64/bin/libwinpthread-1.dll . || true
           set +e
-          ./ArctyxTools.exe --heap ../std/Heap ../tests/dialect_limits.arc dialect_limits.exe > smoke-build.txt 2>&1
+          heap=$(cygpath -m "$PWD/../std/Heap")
+          ./ArctyxTools.exe --heap "$heap" ../tests/dialect_limits.arc dialect_limits.exe > smoke-build.txt 2>&1
           compile_status=$?
           set -e
           cat smoke-build.txt

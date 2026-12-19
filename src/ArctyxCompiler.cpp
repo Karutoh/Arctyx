@@ -51,6 +51,25 @@ bool HasArcExtension(const ehs::Str_8 &path)
 	return tail.GetLower() == ".arc";
 }
 
+bool IsAbsolutePath(const ehs::Str_8 &path)
+{
+	if (!path.Size())
+		return false;
+
+	if (path[0] == '/' || path[0] == '\\')
+		return true;
+
+	if (path.Size() >= 3)
+	{
+		char drive = path[0];
+		bool letter = (drive >= 'A' && drive <= 'Z') || (drive >= 'a' && drive <= 'z');
+		if (letter && path[1] == ':' && (path[2] == '/' || path[2] == '\\'))
+			return true;
+	}
+
+	return false;
+}
+
 bool HasArclibExtension(const ehs::Str_8 &path)
 {
 	if (path.Size() < 7)
@@ -66,7 +85,7 @@ ehs::Str_8 ResolveIncludePath(const ehs::Str_8 &fromFile, const ehs::Str_8 &incl
 	if (!HasArcExtension(path))
 		path += ".arc";
 
-	if (path.Size() && path[0] == '/')
+	if (IsAbsolutePath(path))
 		return path;
 
 	ehs::Str_8 dir = DirectoryOf(fromFile);
@@ -96,7 +115,7 @@ ehs::Str_8 ResolveLibraryPath(const ehs::Str_8 &fromFile, const ehs::Str_8 &libr
 	if (!shared && !HasArclibExtension(path))
 		path += ".arclib";
 
-	if (path.Size() && path[0] == '/')
+	if (IsAbsolutePath(path))
 		return path;
 
 	ehs::Str_8 dir = DirectoryOf(fromFile);
