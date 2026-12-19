@@ -123,6 +123,7 @@ void A64_EmitPrologue(Section *sect)
 
 void A64_EmitEpilogue(Section *sect)
 {
+	A64_EmitInsn(sect, 0x910003BF); // mov sp, x29
 	A64_EmitInsn(sect, 0xA8C17BFD); // ldp x29, x30, [sp], #16
 	A64_EmitInsn(sect, 0xD65F03C0); // ret
 }
@@ -130,13 +131,13 @@ void A64_EmitEpilogue(Section *sect)
 void A64_EmitSubSpImm32(Section *sect, ehs::UInt_32 imm)
 {
 	A64_EmitMovXImm64(sect, 9, imm);
-	A64_EmitInsn(sect, 0xCB0903FF); // sub sp, sp, x9
+	A64_EmitInsn(sect, 0xCB2963FF); // sub sp, sp, x9, uxtx
 }
 
 void A64_EmitAddSpImm32(Section *sect, ehs::UInt_32 imm)
 {
 	A64_EmitMovXImm64(sect, 9, imm);
-	A64_EmitInsn(sect, 0x8B0903FF); // add sp, sp, x9
+	A64_EmitInsn(sect, 0x8B2963FF); // add sp, sp, x9, uxtx
 }
 
 void A64_EmitMovX0Imm64(Section *sect, ehs::UInt_64 imm)

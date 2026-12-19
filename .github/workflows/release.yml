@@ -101,8 +101,13 @@ jobs:
           set -euo pipefail
           cd build
           ls -la
+          cp -f /ucrt64/bin/libstdc++-6.dll /ucrt64/bin/libgcc_s_seh-1.dll /ucrt64/bin/libwinpthread-1.dll . || true
+          set +e
           ./ArctyxTools.exe --heap ../std/Heap ../tests/dialect_limits.arc dialect_limits.exe > smoke-build.txt 2>&1
+          compile_status=$?
+          set -e
           cat smoke-build.txt
+          test "$compile_status" -eq 0
           ./dialect_limits.exe > smoke-run.txt 2>&1
           tr -d '\r' < smoke-run.txt | tee smoke-run.normalized.txt
           grep -qx "{ ok }" smoke-run.normalized.txt
