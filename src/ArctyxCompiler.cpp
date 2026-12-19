@@ -5327,11 +5327,19 @@ bool EmitSyscallCall(Compiler *compiler, Section *text, const Language *lang, eh
 		ehs::UInt_32 imm0 = 0;
 		A64_EmitInsn(text, 0xF9400000u | (imm0 << 10) | (31u << 5) | 0); /* ldr x0, [sp] */
 		A64_EmitMovXnXm(text, darwin ? 16 : 8, 0);
-		for (ehs::UInt_8 i = 1; i < args.Size(); ++i)
+		/* Load high args first so the final ldr into x0 is the first syscall argument. */
+		if (args.Size() > 1)
 		{
-			ehs::UInt_32 imm = ((ehs::UInt_32)(i * 8) / 8) & 0xFFF;
-			A64_EmitInsn(text, 0xF9400000u | (imm << 10) | (31u << 5) | 0);
-			EmitMovRaxToSyscallArg(text, (ehs::UInt_8)(i - 1));
+			ehs::UInt_8 i = (ehs::UInt_8)(args.Size() - 1);
+			while (true)
+			{
+				ehs::UInt_32 imm = ((ehs::UInt_32)(i * 8) / 8) & 0xFFF;
+				A64_EmitInsn(text, 0xF9400000u | (imm << 10) | (31u << 5) | 0);
+				EmitMovRaxToSyscallArg(text, (ehs::UInt_8)(i - 1));
+				if (i == 1)
+					break;
+				--i;
+			}
 		}
 		if (darwin)
 			A64_EmitDarwinSyscall(text);

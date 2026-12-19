@@ -1222,10 +1222,10 @@ bool Linker::LinkMachO64(const Compiler &compiler, const ehs::Str_8 &path)
 			ehs::UInt_64 idx = libIndices[d][n];
 			bind.Push(0x40); // SET_SYMBOL_TRAILING_FLAGS_IMM
 			PushMachBindName(bind, importSyms[idx].GetName());
-			bind.Push(0x71); // SET_TYPE_IMM = BIND_TYPE_POINTER
+			bind.Push(0x51); // SET_TYPE_IMM | BIND_TYPE_POINTER
 
-			// SET_SEGMENT_AND_OFFSET_ULEB: __PAGEZERO, __TEXT, __DATA
-			bind.Push(0x52);
+			// SET_SEGMENT_AND_OFFSET_ULEB | __DATA (segment 2 after PAGEZERO/TEXT)
+			bind.Push(0x72);
 			ehs::UInt_64 off = gotBase + idx * 8;
 			// uleb128
 			do
@@ -2460,8 +2460,8 @@ bool Linker::LinkMachO64Shared(const Compiler &compiler, const ehs::Str_8 &path)
 			ehs::UInt_64 idx = libIndices[d][n];
 			bind.Push(0x40);
 			PushMachBindName(bind, importSyms[idx].GetName());
-			bind.Push(0x71);
-			bind.Push(0x52);
+			bind.Push(0x51);
+			bind.Push(0x72);
 			ehs::UInt_64 off = gotBase + idx * 8;
 			do
 			{

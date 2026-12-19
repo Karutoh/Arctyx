@@ -89,8 +89,14 @@ jobs:
             codesign --force --sign - dialect_limits
             file dialect_limits
           fi
+          set +e
           ./dialect_limits > smoke-run.txt 2>&1
+          run_status=$?
+          set -e
+          echo "dialect_limits exit: $run_status"
+          file dialect_limits || true
           cat smoke-run.txt
+          test "$run_status" -eq 0
           grep -qx "{ ok }" smoke-run.txt
           grep -qx "dialect ok" smoke-run.txt
 
@@ -108,8 +114,15 @@ jobs:
           set -e
           cat smoke-build.txt
           test "$compile_status" -eq 0
+          chmod +x dialect_limits.exe || true
+          ls -la dialect_limits.exe
+          set +e
           ./dialect_limits.exe > smoke-run.txt 2>&1
+          run_status=$?
+          set -e
+          echo "dialect_limits.exe exit: $run_status"
           tr -d '\r' < smoke-run.txt | tee smoke-run.normalized.txt
+          test "$run_status" -eq 0
           grep -qx "{ ok }" smoke-run.normalized.txt
           grep -qx "dialect ok" smoke-run.normalized.txt
 
