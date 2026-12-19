@@ -118,11 +118,13 @@ jobs:
           ls -la dialect_limits.exe
           file dialect_limits.exe || true
           objdump -p dialect_limits.exe | head -60 || true
+          objdump -h dialect_limits.exe || true
           printf 'int main(void){return 0;}\n' > hello_gcc.c
           gcc hello_gcc.c -o hello_gcc.exe
           ./hello_gcc.exe; echo "gcc hello exit: $?"
           set +e
-          cmd.exe /c "dialect_limits.exe & echo cmd_exit:%ERRORLEVEL%"
+          exe_win=$(cygpath -w "$PWD/dialect_limits.exe")
+          powershell.exe -NoProfile -Command "try { \$p = Start-Process -FilePath '$exe_win' -Wait -PassThru -NoNewWindow; Write-Output ('pwsh_exit=' + \$p.ExitCode) } catch { Write-Output ('pwsh_error=' + \$_.Exception.Message) }"
           ./dialect_limits.exe > smoke-run.txt 2>&1
           run_status=$?
           set -e

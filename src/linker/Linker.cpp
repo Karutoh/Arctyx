@@ -1005,7 +1005,7 @@ bool Linker::LinkPe64(const Compiler &compiler, const ehs::Str_8 &path)
 	const ehs::UInt_32 rdataRva = textRva + textVirt;
 	const ehs::UInt_32 rdataFile = textFile + textRaw;
 	const ehs::UInt_32 rdataSize = (ehs::UInt_32)rdata.Size();
-	const ehs::UInt_32 rdataVirt = AlignUp32(rdataSize ? rdataSize : 1, sectAlign);
+	ehs::UInt_32 rdataVirt = AlignUp32(rdataSize ? rdataSize : 1, sectAlign);
 	const ehs::UInt_32 rdataRaw = AlignUp32(rdataSize ? rdataSize : 1, fileAlign);
 
 	// Small images keep .data at RVA 0x5000 (GetDataBaseVA). Larger images place
@@ -1013,6 +1013,8 @@ bool Linker::LinkPe64(const Compiler &compiler, const ehs::Str_8 &path)
 	ehs::UInt_32 dataRva = 0x5000;
 	if (rdataRva + rdataVirt > dataRva)
 		dataRva = AlignUp32(rdataRva + rdataVirt, sectAlign);
+	if (dataRva > rdataRva + rdataVirt)
+		rdataVirt = dataRva - rdataRva;
 	const ehs::UInt_32 dataFile = rdataFile + rdataRaw;
 	const ehs::UInt_32 dataSize = (ehs::UInt_32)data.Size();
 	const ehs::UInt_32 dataVirt = dataSize ? AlignUp32(dataSize, sectAlign) : sectAlign;
@@ -1186,11 +1188,20 @@ bool Linker::LinkPe64(const Compiler &compiler, const ehs::Str_8 &path)
 	for (ehs::UInt_64 i = 0; i < file.Size(); ++i)
 		file[i] = 0;
 
-	// DOS header
-	file[0] = 'M'; file[1] = 'Z';
+	// Standard DOS header + stub so the PE image matches what the Windows loader expects.
+	static const ehs::Byte dosHdr[128] = {
+		'M', 'Z', 0x90, 0x00, 0x03, 0x00, 0x00, 0x00, 0x04, 0x00, 0x00, 0x00, 0xFF, 0xFF, 0x00, 0x00,
+		0xB8, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x40, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+		0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+		0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x80, 0x00, 0x00, 0x00,
+		0x0E, 0x1F, 0xBA, 0x0E, 0x00, 0xB4, 0x09, 0xCD, 0x21, 0xB8, 0x01, 0x4C, 0xCD, 0x21, 0x54, 0x68,
+		0x69, 0x73, 0x20, 0x70, 0x72, 0x6F, 0x67, 0x72, 0x61, 0x6D, 0x20, 0x63, 0x61, 0x6E, 0x6E, 0x6F,
+		0x74, 0x20, 0x62, 0x65, 0x20, 0x72, 0x75, 0x6E, 0x20, 0x69, 0x6E, 0x20, 0x44, 0x4F, 0x53, 0x20,
+		0x6D, 0x6F, 0x64, 0x65, 0x2E, 0x0D, 0x0D, 0x0A, 0x24, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00
+	};
+	for (ehs::UInt_32 i = 0; i < 128; ++i)
+		file[i] = dosHdr[i];
 	ehs::UInt_32 lfanew = 0x80;
-	file[0x3C] = (ehs::Byte)(lfanew & 0xFF);
-	file[0x3D] = (ehs::Byte)((lfanew >> 8) & 0xFF);
 
 	auto pokeU16 = [&](ehs::UInt_32 at, ehs::UInt_16 v)
 	{
@@ -1215,7 +1226,7 @@ bool Linker::LinkPe64(const Compiler &compiler, const ehs::Str_8 &path)
 		? compiler.GetArchitecture()->GetPeMachine() : 0x8664;
 	pokeU16(coff + 0, peMachine);
 	pokeU16(coff + 2, sections);
-	pokeU32(coff + 4, 0);
+	pokeU32(coff + 4, 0x5F000000);
 	pokeU32(coff + 8, haveDwarf ? debugFile : 0);
 	pokeU32(coff + 12, 0);
 	pokeU16(coff + 16, 0xF0); // size of optional header
@@ -1339,7 +1350,7 @@ bool Linker::LinkPe64(const Compiler &compiler, const ehs::Str_8 &path)
 	};
 
 	writeSection(sec + 0, ".text", textSize, textRva, textRaw, textFile, 0x60000020);
-	writeSection(sec + 40, ".rdata", rdataSize, rdataRva, rdataRaw, rdataFile, 0x40000040);
+	writeSection(sec + 40, ".rdata", rdataVirt, rdataRva, rdataRaw, rdataFile, 0x40000040);
 	ehs::UInt_32 nextSec = 80;
 	if (dataSize)
 	{
