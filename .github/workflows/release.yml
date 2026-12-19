@@ -115,16 +115,7 @@ jobs:
           cat smoke-build.txt
           test "$compile_status" -eq 0
           chmod +x dialect_limits.exe || true
-          ls -la dialect_limits.exe
-          file dialect_limits.exe || true
-          objdump -p dialect_limits.exe | head -60 || true
-          objdump -h dialect_limits.exe || true
-          printf 'int main(void){return 0;}\n' > hello_gcc.c
-          gcc hello_gcc.c -o hello_gcc.exe
-          ./hello_gcc.exe; echo "gcc hello exit: $?"
           set +e
-          exe_win=$(cygpath -w "$PWD/dialect_limits.exe")
-          powershell.exe -NoProfile -Command "try { \$p = Start-Process -FilePath '$exe_win' -Wait -PassThru -NoNewWindow; Write-Output ('pwsh_exit=' + \$p.ExitCode) } catch { Write-Output ('pwsh_error=' + \$_.Exception.Message) }"
           ./dialect_limits.exe > smoke-run.txt 2>&1
           run_status=$?
           set -e
@@ -149,7 +140,9 @@ jobs:
           set -euo pipefail
           bash scripts/package-release.sh build dist/arctyx "$GITHUB_WORKSPACE"
           mkdir -p out
-          (cd dist && 7z a -tzip "../out/${{ matrix.archive }}" arctyx)
+          stage=$(cygpath -w "$PWD/dist/arctyx")
+          archive=$(cygpath -w "$PWD/out/${{ matrix.archive }}")
+          powershell.exe -NoProfile -Command "Compress-Archive -Path '$stage' -DestinationPath '$archive' -Force"
 
       - name: Upload package
         uses: actions/upload-artifact@v7
