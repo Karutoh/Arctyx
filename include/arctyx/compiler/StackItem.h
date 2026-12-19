@@ -2,7 +2,7 @@
 
 #include <ehs/Str.h>
 
-class StackItem
+class EHS_LIB_IO StackItem
 {
 private:
     ehs::UInt_64 id;

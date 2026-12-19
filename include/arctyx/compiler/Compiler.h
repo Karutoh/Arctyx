@@ -19,7 +19,7 @@ enum class CompileMode : ehs::UInt_8
 	Shared = 2
 };
 
-class Compiler
+class EHS_LIB_IO Compiler
 {
 private:
 	const Architecture *architecture;

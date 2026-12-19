@@ -72,10 +72,6 @@ public:
 
 	ehs::UInt_64 GetLastSegmentOffset() const;
 
-	ehs::Vec2_u64 SegmentRange(ehs::UInt_64 sectionHashId);
-
-	ehs::Vec2_u64 SegmentRange(const ehs::Str_8& sectionId);
-
 	ehs::Serializer<ehs::UInt_64> Serialize() const;
 
 private:

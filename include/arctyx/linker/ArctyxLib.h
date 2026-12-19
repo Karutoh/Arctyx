@@ -16,7 +16,7 @@ enum class RelocType : ehs::UInt_8
 	ABS64 = 2
 };
 
-struct Relocation
+struct EHS_LIB_IO Relocation
 {
 	ehs::UInt_64 offset;
 	ehs::Str_8 symbolName;

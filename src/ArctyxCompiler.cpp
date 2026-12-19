@@ -4298,6 +4298,16 @@ bool CompileExpressionToRax(Compiler *compiler, Section *text, const Language *l
 		};
 		markWide(lhs);
 		markWide(rhs);
+		/* Globals, pointers, and compound expressions are not locals, so the
+		   identifier check above misses them. Windows/macOS addresses sit above
+		   4GiB; a 32-bit add/compare truncates those pointers. */
+		{
+			ExprVal lv = InferExprVal(compiler, lang, locals, lhs);
+			ExprVal rv = InferExprVal(compiler, lang, locals, rhs);
+			if (lv.floatW || rv.floatW || lv.intSize > 4 || rv.intSize > 4 ||
+				lv.intSize == 0 || rv.intSize == 0)
+				wide = true;
+		}
 
 		if (op == "&&")
 		{
@@ -8201,11 +8211,13 @@ bool CompileStatement(Compiler *compiler, Section *text, const Language *lang, e
 				return false;
 
 			ehs::UInt_8 size = PrimitiveSize(lang, line[0].GetValue());
-			stackSize += size ? size : 8;
+			if (!size)
+				size = 8;
+			stackSize += size;
 			while (size > 1 && stackSize % size)
 				++stackSize;
-			locals.Push({line[1].GetValue(), line[0].GetValue(), stackSize, size ? size : 8});
-			EmitStoreLocalFromRax(text, stackSize, size ? size : 8);
+			locals.Push({line[1].GetValue(), line[0].GetValue(), stackSize, size});
+			EmitStoreLocalFromRax(text, stackSize, size);
 			return true;
 		}
 

@@ -2,7 +2,7 @@
 
 #include <ehs/Str.h>
 
-class Register
+class EHS_LIB_IO Register
 {
 private:
     ehs::UInt_64 id;

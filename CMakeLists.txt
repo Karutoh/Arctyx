@@ -1,19 +1,19 @@
 cmake_minimum_required(VERSION 3.18.4)
 project(Arctyx C CXX)
 
-if (${CMAKE_HOST_SYSTEM_NAME} STREQUAL "Windows")
+if (WIN32)
     set(IS_OS_WINDOWS TRUE)
     set(USER_HOME_DIRECTORY $ENV{USERPROFILE})
     message("Building for the Windows operating system.")
-elseif (${CMAKE_HOST_SYSTEM_NAME} STREQUAL "Linux")
-    set(IS_OS_LINUX TRUE)
-    set(USER_HOME_DIRECTORY $ENV{HOME})
-    add_compile_options(-Wno-stringop-overflow)
-    message("Building for the Linux operating system.")
-elseif (${CMAKE_HOST_SYSTEM_NAME} STREQUAL "Darwin")
+elseif (APPLE)
     set(IS_OS_MAC TRUE)
     set(USER_HOME_DIRECTORY $ENV{HOME})
     message("Building for the Mac operating system.")
+elseif (UNIX)
+    set(IS_OS_LINUX TRUE)
+    set(USER_HOME_DIRECTORY $ENV{HOME})
+    add_compile_options($<$<COMPILE_LANGUAGE:CXX>:-Wno-stringop-overflow>)
+    message("Building for the Linux operating system.")
 endif ()
 
 if (${CMAKE_SYSTEM_PROCESSOR} STREQUAL "AMD64" OR ${CMAKE_SYSTEM_PROCESSOR} STREQUAL "x86_64")
@@ -25,6 +25,44 @@ elseif ("${CMAKE_SYSTEM_PROCESSOR}" STREQUAL "ARM64" OR "${CMAKE_SYSTEM_PROCESSO
 endif ()
 
 set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_POSITION_INDEPENDENT_CODE ON)
+
+if (WIN32)
+    set(CMAKE_WINDOWS_EXPORT_ALL_SYMBOLS ON)
+elseif (APPLE)
+    set(CMAKE_MACOSX_RPATH ON)
+    set(CMAKE_BUILD_WITH_INSTALL_RPATH ON)
+    set(CMAKE_INSTALL_RPATH "@executable_path")
+    set(ARCTYX_PLUGIN_RPATH "@loader_path/../..")
+elseif (UNIX)
+    set(CMAKE_BUILD_WITH_INSTALL_RPATH ON)
+    set(CMAKE_INSTALL_RPATH "$ORIGIN")
+    set(ARCTYX_PLUGIN_RPATH "$ORIGIN/../..")
+endif ()
+
+set(EHS_DIR "${PROJECT_SOURCE_DIR}/third_party/ehs")
+set(EHS_SOURCES
+        ${EHS_DIR}/src/EHS.cpp
+        ${EHS_DIR}/src/Log.cpp
+        ${EHS_DIR}/src/Version.cpp
+        ${EHS_DIR}/src/Util.cpp
+        ${EHS_DIR}/src/io/Console.cpp
+        ${EHS_DIR}/src/io/BaseFile.cpp
+)
+
+if (IS_OS_WINDOWS)
+    list(APPEND EHS_SOURCES
+            ${EHS_DIR}/src/system/Open_W32.cpp
+            ${EHS_DIR}/src/io/File_W32.cpp
+            ${EHS_DIR}/src/io/Directory_W32.cpp
+    )
+elseif (IS_OS_LINUX OR IS_OS_MAC)
+    list(APPEND EHS_SOURCES
+            ${EHS_DIR}/src/system/Open_UNX.cpp
+            ${EHS_DIR}/src/io/File_UNX.cpp
+            ${EHS_DIR}/src/io/Directory_LNX.cpp
+    )
+endif ()
 
 add_library(Arctyx SHARED
         include/arctyx/linker/formats/ELF_Architecture.h
@@ -67,6 +105,7 @@ add_library(Arctyx SHARED
 		src/compiler/Scope.cpp
 		include/arctyx/compiler/Section.h
 		src/compiler/Section.cpp
+        ${EHS_SOURCES}
 )
 
 add_library(x64Arch SHARED
@@ -75,6 +114,9 @@ add_library(x64Arch SHARED
 
 set_target_properties(x64Arch PROPERTIES
         LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/plugins/architectures"
+        RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/plugins/architectures"
+        INSTALL_RPATH "${ARCTYX_PLUGIN_RPATH}"
+        BUILD_RPATH "${ARCTYX_PLUGIN_RPATH}"
 )
 
 add_library(aarch64Arch SHARED
@@ -83,6 +125,9 @@ add_library(aarch64Arch SHARED
 
 set_target_properties(aarch64Arch PROPERTIES
         LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/plugins/architectures"
+        RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/plugins/architectures"
+        INSTALL_RPATH "${ARCTYX_PLUGIN_RPATH}"
+        BUILD_RPATH "${ARCTYX_PLUGIN_RPATH}"
 )
 
 add_library(ArctyxLang SHARED
@@ -94,31 +139,28 @@ add_library(ArctyxLang SHARED
 
 set_target_properties(ArctyxLang PROPERTIES
         LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/plugins/languages"
+        RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/plugins/languages"
+        INSTALL_RPATH "${ARCTYX_PLUGIN_RPATH}"
+        BUILD_RPATH "${ARCTYX_PLUGIN_RPATH}"
 )
 
 add_executable(ArctyxTools
         src/main.cpp
 )
 
-target_include_directories(Arctyx PUBLIC "${PROJECT_SOURCE_DIR}/include")
+target_include_directories(Arctyx PUBLIC
+        "${PROJECT_SOURCE_DIR}/include"
+        "${EHS_DIR}/include"
+)
 
-if (IS_OS_LINUX)
-    add_compile_definitions(LWE_WS_XCB)
-
-    target_link_directories(Arctyx PUBLIC "${USER_HOME_DIRECTORY}/.local/lib")
-    target_link_directories(Arctyx PUBLIC "${USER_HOME_DIRECTORY}/.local/bin")
-    target_include_directories(Arctyx PUBLIC "${USER_HOME_DIRECTORY}/.local/include")
-
-    target_link_libraries(Arctyx PUBLIC xcb xcb-cursor xcb-xfixes xcb-xinput z asound EHS_Dyn)
+if (IS_OS_LINUX OR IS_OS_MAC)
+    target_link_libraries(Arctyx PUBLIC ${CMAKE_DL_LIBS})
 elseif (IS_OS_WINDOWS)
     target_compile_definitions(Arctyx PRIVATE EHS_LIB_EXPORT)
     target_compile_definitions(ArctyxTools PRIVATE EHS_LIB_IMPORT)
-
-    target_link_directories(Arctyx PUBLIC "${USER_HOME_DIRECTORY}/EHS/lib")
-    target_link_directories(Arctyx PUBLIC "${USER_HOME_DIRECTORY}/EHS/bin")
-    target_include_directories(Arctyx PUBLIC "${USER_HOME_DIRECTORY}/EHS/include")
-
-    target_link_libraries(Arctyx PUBLIC EHS_Dyn)
+    target_compile_definitions(x64Arch PRIVATE EHS_LIB_IMPORT)
+    target_compile_definitions(aarch64Arch PRIVATE EHS_LIB_IMPORT)
+    target_compile_definitions(ArctyxLang PRIVATE EHS_LIB_IMPORT)
 endif()
 
 target_link_libraries(x64Arch PRIVATE Arctyx)

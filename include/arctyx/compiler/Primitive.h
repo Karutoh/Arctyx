@@ -9,7 +9,7 @@ enum class Signedness : ehs::UInt_8
     SIGNED
 };
 
-class Primitive
+class EHS_LIB_IO Primitive
 {
 private:
     ehs::UInt_64 id;

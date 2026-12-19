@@ -13,5 +13,9 @@ Logs.txt
 TSC_Frequencies.json
 /.idea/
 /build/
+/build-win/
+/build-mac/
+/dist/
+/out/
 /cmake-build-release/
 /cmake-build-debug/

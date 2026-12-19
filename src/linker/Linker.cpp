@@ -985,12 +985,20 @@ bool Linker::LinkPe64(const Compiler &compiler, const ehs::Str_8 &path)
 	for (ehs::UInt_64 li = 0; !needReloc && li < libraries->Size(); ++li)
 		needReloc = !aarch64Pe && PeHasAbs64Reloc((*libraries)[li].GetRelocs());
 
+	const ehs::UInt_64 textVAEarly = imageBase + sectAlign;
+	DwarfSections dwarf;
+	const bool haveDwarf = compiler.IsDebugEnabled() && !compiler.GetDebugInfo().Empty();
+	if (haveDwarf)
+		dwarf = compiler.GetDebugInfo().EmitDwarf4(textVAEarly);
+
 	const ehs::UInt_32 dataSizePreview = (ehs::UInt_32)data.Size();
 	ehs::UInt_16 sectionsPreview = dataSizePreview ? 3 : 2;
 	if (shared)
 		++sectionsPreview;
 	if (needReloc)
 		++sectionsPreview;
+	if (haveDwarf)
+		sectionsPreview = (ehs::UInt_16)(sectionsPreview + 4);
 	const ehs::UInt_32 sizeOfHeaders = AlignUp32(0x80 + 4 + 20 + 0xF0 + (ehs::UInt_32)sectionsPreview * 40, fileAlign);
 	const ehs::UInt_32 textFile = sizeOfHeaders;
 
@@ -1000,13 +1008,11 @@ bool Linker::LinkPe64(const Compiler &compiler, const ehs::Str_8 &path)
 	const ehs::UInt_32 rdataVirt = AlignUp32(rdataSize ? rdataSize : 1, sectAlign);
 	const ehs::UInt_32 rdataRaw = AlignUp32(rdataSize ? rdataSize : 1, fileAlign);
 
-	// Keep .data at RVA 0x5000 so GetDataBaseVA (0x140005000) stays valid.
-	const ehs::UInt_32 dataRva = 0x5000;
+	// Small images keep .data at RVA 0x5000 (GetDataBaseVA). Larger images place
+	// .data on the next section page; ApplyRelocs writes the real data VA.
+	ehs::UInt_32 dataRva = 0x5000;
 	if (rdataRva + rdataVirt > dataRva)
-	{
-		ehs::Console::Write_8("Linker Error: PE .text/.rdata too large for fixed .data RVA 0x5000.");
-		return false;
-	}
+		dataRva = AlignUp32(rdataRva + rdataVirt, sectAlign);
 	const ehs::UInt_32 dataFile = rdataFile + rdataRaw;
 	const ehs::UInt_32 dataSize = (ehs::UInt_32)data.Size();
 	const ehs::UInt_32 dataVirt = dataSize ? AlignUp32(dataSize, sectAlign) : sectAlign;
@@ -1017,6 +1023,8 @@ bool Linker::LinkPe64(const Compiler &compiler, const ehs::Str_8 &path)
 		++sections;
 	if (needReloc)
 		++sections;
+	if (haveDwarf)
+		sections = (ehs::UInt_16)(sections + 4);
 	const ehs::UInt_32 metaSize = shared ? (ehs::UInt_32)metaBytes.Size() : 0;
 	const ehs::UInt_32 metaVirt = shared ? AlignUp32(metaSize ? metaSize : 1, sectAlign) : 0;
 	const ehs::UInt_32 metaRaw = shared ? AlignUp32(metaSize ? metaSize : 1, fileAlign) : 0;
@@ -1116,12 +1124,65 @@ bool Linker::LinkPe64(const Compiler &compiler, const ehs::Str_8 &path)
 		sizeOfImage = relocRva + relocVirt;
 	}
 
+	struct PeDebugSect
+	{
+		const char *name;
+		const ehs::Vector<ehs::Byte> *bytes;
+		ehs::UInt_32 size;
+		ehs::UInt_32 virt;
+		ehs::UInt_32 raw;
+		ehs::UInt_32 rva;
+		ehs::UInt_32 fileOff;
+	};
+	PeDebugSect debugSects[4] = {
+		{".debug_abbrev", &dwarf.abbrev, 0, 0, 0, 0, 0},
+		{".debug_info", &dwarf.info, 0, 0, 0, 0, 0},
+		{".debug_str", &dwarf.str, 0, 0, 0, 0, 0},
+		{".debug_line", &dwarf.line, 0, 0, 0, 0, 0},
+	};
+	ehs::UInt_32 debugFile = relocFile + ((needReloc && relocSize) ? relocRaw : 0);
+	if (!(needReloc && relocSize))
+		debugFile = metaFile + (shared ? metaRaw : 0);
+	ehs::Vector<ehs::Byte> coffStrings;
+	coffStrings.Push(0);
+	coffStrings.Push(0);
+	coffStrings.Push(0);
+	coffStrings.Push(0);
+	if (haveDwarf)
+	{
+		for (ehs::UInt_32 di = 0; di < 4; ++di)
+		{
+			debugSects[di].size = (ehs::UInt_32)debugSects[di].bytes->Size();
+			debugSects[di].virt = AlignUp32(debugSects[di].size ? debugSects[di].size : 1, sectAlign);
+			debugSects[di].raw = AlignUp32(debugSects[di].size ? debugSects[di].size : 1, fileAlign);
+			debugSects[di].rva = sizeOfImage;
+			debugSects[di].fileOff = debugFile;
+			sizeOfImage += debugSects[di].virt;
+			debugFile += debugSects[di].raw;
+			const char *nm = debugSects[di].name;
+			for (ehs::UInt_32 ci = 0; nm[ci]; ++ci)
+				coffStrings.Push((ehs::Byte)nm[ci]);
+			coffStrings.Push(0);
+		}
+		ehs::UInt_32 strSize = (ehs::UInt_32)coffStrings.Size();
+		coffStrings[0] = (ehs::Byte)(strSize & 0xFF);
+		coffStrings[1] = (ehs::Byte)((strSize >> 8) & 0xFF);
+		coffStrings[2] = (ehs::Byte)((strSize >> 16) & 0xFF);
+		coffStrings[3] = (ehs::Byte)((strSize >> 24) & 0xFF);
+	}
+
 	// Absolute data addresses in Windows libs were baked for Linux 0x402000 — Windows Console
 	// uses lea of locals / GetStdHandle; string literals use GetDataBaseVA. Ensure compiler
 	// data base for Windows matches PE data VA when compiling. (Handled below if needed.)
 
+	ehs::UInt_32 debugRawTotal = 0;
+	if (haveDwarf)
+	{
+		for (ehs::UInt_32 di = 0; di < 4; ++di)
+			debugRawTotal += debugSects[di].raw;
+	}
 	ehs::Vector<ehs::Byte> file;
-	file.Resize(sizeOfHeaders + textRaw + rdataRaw + (dataSize ? dataRaw : 0) + metaRaw + relocRaw);
+	file.Resize(sizeOfHeaders + textRaw + rdataRaw + (dataSize ? dataRaw : 0) + metaRaw + relocRaw + debugRawTotal + (haveDwarf ? (ehs::UInt_32)coffStrings.Size() : 0));
 	for (ehs::UInt_64 i = 0; i < file.Size(); ++i)
 		file[i] = 0;
 
@@ -1155,7 +1216,7 @@ bool Linker::LinkPe64(const Compiler &compiler, const ehs::Str_8 &path)
 	pokeU16(coff + 0, peMachine);
 	pokeU16(coff + 2, sections);
 	pokeU32(coff + 4, 0);
-	pokeU32(coff + 8, 0);
+	pokeU32(coff + 8, haveDwarf ? debugFile : 0);
 	pokeU32(coff + 12, 0);
 	pokeU16(coff + 16, 0xF0); // size of optional header
 	pokeU16(coff + 18, shared ? 0x2022 : 0x22); // EXECUTABLE_IMAGE | LARGE_ADDRESS_AWARE [| DLL]
@@ -1164,7 +1225,7 @@ bool Linker::LinkPe64(const Compiler &compiler, const ehs::Str_8 &path)
 	pokeU16(opt + 0, 0x20B);
 	file[opt + 2] = 1; file[opt + 3] = 0;
 	pokeU32(opt + 4, textRaw);
-	pokeU32(opt + 8, rdataRaw + dataRaw + relocRaw);
+	pokeU32(opt + 8, rdataRaw + dataRaw + relocRaw + debugRawTotal);
 	pokeU32(opt + 12, 0);
 	pokeU32(opt + 16, shared ? 0 : textRva); // AddressOfEntryPoint
 	pokeU32(opt + 20, textRva); // BaseOfCode
@@ -1216,8 +1277,59 @@ bool Linker::LinkPe64(const Compiler &compiler, const ehs::Str_8 &path)
 	auto writeSection = [&](ehs::UInt_32 at, const char *name, ehs::UInt_32 vSize, ehs::UInt_32 vAddr,
 		ehs::UInt_32 rawSize, ehs::UInt_32 rawPtr, ehs::UInt_32 chars)
 	{
-		for (ehs::UInt_32 i = 0; i < 8; ++i)
-			file[at + i] = name[i] ? (ehs::Byte)name[i] : 0;
+		ehs::UInt_32 nameLen = 0;
+		while (name[nameLen])
+			++nameLen;
+		if (nameLen <= 8)
+		{
+			for (ehs::UInt_32 i = 0; i < 8; ++i)
+				file[at + i] = (i < nameLen) ? (ehs::Byte)name[i] : 0;
+		}
+		else
+		{
+			/* PE names longer than 8 bytes are "/offset" into the COFF string table. */
+			ehs::UInt_32 off = 4;
+			for (ehs::UInt_32 si = 0; si < 4; ++si)
+			{
+				const char *prev = debugSects[si].name;
+				ehs::UInt_32 same = 1;
+				ehs::UInt_32 pi = 0;
+				while (prev[pi] || name[pi])
+				{
+					if (prev[pi] != name[pi])
+					{
+						same = 0;
+						break;
+					}
+					++pi;
+				}
+				if (same)
+					break;
+				ehs::UInt_32 plen = 0;
+				while (prev[plen])
+					++plen;
+				off += plen + 1;
+			}
+			char slash[8];
+			for (ehs::UInt_32 zi = 0; zi < 8; ++zi)
+				slash[zi] = 0;
+			slash[0] = '/';
+			ehs::UInt_32 digits[8];
+			ehs::UInt_32 nd = 0;
+			ehs::UInt_32 tmp = off;
+			if (tmp == 0)
+				digits[nd++] = 0;
+			while (tmp)
+			{
+				digits[nd++] = tmp % 10;
+				tmp /= 10;
+			}
+			ehs::UInt_32 wi = 1;
+			while (nd)
+				slash[wi++] = (char)('0' + digits[--nd]);
+			for (ehs::UInt_32 i = 0; i < 8; ++i)
+				file[at + i] = (ehs::Byte)slash[i];
+		}
 		pokeU32(at + 8, vSize);
 		pokeU32(at + 12, vAddr);
 		pokeU32(at + 16, rawSize);
@@ -1239,7 +1351,19 @@ bool Linker::LinkPe64(const Compiler &compiler, const ehs::Str_8 &path)
 		nextSec += 40;
 	}
 	if (needReloc && relocSize)
+	{
 		writeSection(sec + nextSec, ".reloc", relocSize, relocRva, relocRaw, relocFile, 0x42000040);
+		nextSec += 40;
+	}
+	if (haveDwarf)
+	{
+		for (ehs::UInt_32 di = 0; di < 4; ++di)
+		{
+			writeSection(sec + nextSec, debugSects[di].name, debugSects[di].size, debugSects[di].rva,
+				debugSects[di].raw, debugSects[di].fileOff, 0x42100040);
+			nextSec += 40;
+		}
+	}
 
 	for (ehs::UInt_32 i = 0; i < textSize; ++i)
 		file[textFile + i] = text[i];
@@ -1251,6 +1375,17 @@ bool Linker::LinkPe64(const Compiler &compiler, const ehs::Str_8 &path)
 		file[metaFile + i] = metaBytes[i];
 	for (ehs::UInt_32 i = 0; i < relocSize; ++i)
 		file[relocFile + i] = relocBytes[i];
+	if (haveDwarf)
+	{
+		for (ehs::UInt_32 di = 0; di < 4; ++di)
+		{
+			const ehs::Vector<ehs::Byte> &bytes = *debugSects[di].bytes;
+			for (ehs::UInt_32 i = 0; i < debugSects[di].size; ++i)
+				file[debugSects[di].fileOff + i] = bytes[i];
+		}
+		for (ehs::UInt_32 i = 0; i < coffStrings.Size(); ++i)
+			file[debugFile + i] = coffStrings[i];
+	}
 
 	ehs::File out(path, ehs::Mode::WRITE, ehs::Disposition::CREATE_PERSISTENT);
 	out.Write(file.Size() ? &file[0] : nullptr, file.Size());

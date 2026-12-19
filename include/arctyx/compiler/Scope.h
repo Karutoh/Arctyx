@@ -14,7 +14,7 @@ enum class ScopeType
 	STRUCTURE
 };
 
-class Scope
+class EHS_LIB_IO Scope
 {
 private:
 	ehs::UInt_64 id;

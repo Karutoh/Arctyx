@@ -2,7 +2,6 @@
 
 #include <ehs/Vector.h>
 #include <ehs/Version.h>
-#include <ehs/system/CPU.h>
 #include <ehs/system/Open.h>
 #include <ehs/io/Directory.h>
 #include <ehs/io/Console.h>
@@ -11,16 +10,16 @@
 #include "arctyx/compiler/Language.h"
 #include "arctyx/compiler/Token.h"
 
-#if defined(EHS_OS_LINUX)
+#if defined(EHS_OS_MACOS)
+#include <mach-o/dyld.h>
+#include <limits.h>
+#elif defined(EHS_OS_LINUX)
 #include <unistd.h>
 #elif defined(EHS_OS_WINDOWS)
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
 #include <windows.h>
-#elif defined(EHS_OS_MACOS)
-#include <mach-o/dyld.h>
-#include <limits.h>
 #endif
 
 ehs::Array<ehs::Open> Arctyx::plugins;
@@ -33,7 +32,21 @@ typedef bool (*ShutdownPlugin)();
 /* plugins/ must be found next to ArctyxTools, not via cwd — Studio chdirs into the project. */
 static ehs::Str_8 ExecutableDir()
 {
-#if defined(EHS_OS_LINUX)
+#if defined(EHS_OS_MACOS)
+	char buf[PATH_MAX];
+	uint32_t size = sizeof(buf);
+	if (_NSGetExecutablePath(buf, &size) != 0)
+		return ehs::Str_8();
+	ehs::UInt_64 n = 0;
+	while (buf[n])
+		++n;
+	while (n > 0 && buf[n - 1] != '/')
+		--n;
+	if (n <= 0)
+		return ehs::Str_8();
+	buf[n] = 0;
+	return ehs::Str_8(buf);
+#elif defined(EHS_OS_LINUX)
 	char buf[4096];
 	ssize_t n = readlink("/proc/self/exe", buf, sizeof(buf) - 1);
 	if (n <= 0)
@@ -56,20 +69,6 @@ static ehs::Str_8 ExecutableDir()
 		return ehs::Str_8();
 	buf[n] = 0;
 	return ehs::Str_8(buf);
-#elif defined(EHS_OS_MACOS)
-	char buf[PATH_MAX];
-	uint32_t size = sizeof(buf);
-	if (_NSGetExecutablePath(buf, &size) != 0)
-		return ehs::Str_8();
-	ehs::UInt_64 n = 0;
-	while (buf[n])
-		++n;
-	while (n > 0 && buf[n - 1] != '/')
-		--n;
-	if (n <= 0)
-		return ehs::Str_8();
-	buf[n] = 0;
-	return ehs::Str_8(buf);
 #else
 	return ehs::Str_8();
 #endif
@@ -85,8 +84,8 @@ static ehs::Str_8 PluginsRoot()
 
 static void LoadPluginsFromDir(ehs::Array<ehs::Open> &out, const ehs::Str_8 &dir, const ehs::Str_8 &kindLabel)
 {
-	#if defined(EHS_OS_LINUX) || defined(EHS_OS_MACOS)
-		const ehs::Str_8 delimeter = ".so";
+	#if defined(EHS_OS_MACOS)
+		const ehs::Str_8 delimeter = ".dylib";
 	#elif defined(EHS_OS_WINDOWS)
 		const ehs::Str_8 delimeter = ".dll";
 	#else

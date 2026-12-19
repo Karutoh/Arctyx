@@ -212,42 +212,6 @@ ehs::UInt_64 ELF::GetLastSegmentOffset() const
 	return offset;
 }
 
-ehs::Vec2_u64 ELF::SegmentRange(ehs::UInt_64 sectionHashId)
-{
-	ehs::UInt_64 offset = ELF_64_BIT_HEADER_SIZE + PRGH_SIZE * programs.Size();
-	if (sectionHashId)
-	{
-		for (ehs::UInt_16 i = 0; i < sections.Size(); i++)
-		{
-			if (sections[i].GetHashId() == sectionHashId)
-				return {offset, sections[i].GetData().Size()};
-			else
-			{
-				if (sections[i].fileOffset)
-					offset = sections[i].fileOffset;
-
-				offset += sections[i].GetData().Size();
-			}
-		}
-	}
-	else
-	{
-		ehs::UInt_64 scale = 0;
-
-		for (ehs::UInt_16 i = 0; i < sections.Size(); i++)
-			scale += sections[i].GetData().Size();
-
-		return {offset, scale};
-	}
-
-	return {};
-}
-
-ehs::Vec2_u64 ELF::SegmentRange(const ehs::Str_8& sectionId)
-{
-	return SegmentRange(sectionId.Hash_64());
-}
-
 ehs::Serializer<ehs::UInt_64> ELF::Serialize() const
 {
 	ehs::Serializer<ehs::UInt_64> result(ehs::Endianness::LE);

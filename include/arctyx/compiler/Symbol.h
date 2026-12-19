@@ -16,7 +16,7 @@ enum class SymbolType : ehs::UInt_8
 	STRUCTURE = 7
 };
 
-struct SymbolParam
+struct EHS_LIB_IO SymbolParam
 {
 	ehs::Str_8 typeName;
 	ehs::Str_8 name;
@@ -30,7 +30,7 @@ struct SymbolParam
 	SymbolParam(ehs::Str_8 typeName, ehs::Str_8 name, bool pointer, bool move);
 };
 
-class Symbol
+class EHS_LIB_IO Symbol
 {
 private:
 	SymbolType type;

@@ -2,7 +2,7 @@
 
 #include "arctyx/compiler/Register.h"
 
-class StackParam
+class EHS_LIB_IO StackParam
 {
 private:
     const Register *reg;

@@ -1,0 +1,133 @@
+name: Build and release
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: linux-x64
+            os: ubuntu-24.04
+            archive: arctyx-linux-x64.tar.gz
+            windows: false
+          - name: linux-aarch64
+            os: ubuntu-24.04-arm
+            archive: arctyx-linux-aarch64.tar.gz
+            windows: false
+          - name: windows-x64
+            os: windows-latest
+            archive: arctyx-windows-x64.zip
+            windows: true
+          - name: macos-arm64
+            os: macos-15
+            archive: arctyx-macos-arm64.tar.gz
+            windows: false
+          - name: macos-x64
+            os: macos-15-intel
+            archive: arctyx-macos-x64.tar.gz
+            windows: false
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install Linux toolchain
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake g++ ninja-build
+
+      - name: Install MSYS2 MinGW
+        if: matrix.windows
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          install: >-
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-cmake
+            mingw-w64-ucrt-x86_64-ninja
+
+      - name: Configure
+        shell: ${{ matrix.windows && 'msys2 {0}' || 'bash' }}
+        run: |
+          if [[ "${{ matrix.windows }}" == "true" ]]; then
+            cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+          else
+            cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+          fi
+
+      - name: Build
+        shell: ${{ matrix.windows && 'msys2 {0}' || 'bash' }}
+        run: cmake --build build --parallel
+
+      - name: Smoke test
+        shell: ${{ matrix.windows && 'msys2 {0}' || 'bash' }}
+        run: |
+          set -euo pipefail
+          cd build
+          heap="$GITHUB_WORKSPACE/std/Heap"
+          if [[ -f ArctyxTools.exe ]]; then
+            heap=$(cygpath -w "$heap")
+            ./ArctyxTools.exe --heap "$heap" ../tests/dialect_limits.arc dialect_limits.exe > smoke-build.txt
+            ./dialect_limits.exe > smoke-run.txt
+          else
+            ./ArctyxTools --heap "$heap" ../tests/dialect_limits.arc dialect_limits > smoke-build.txt
+            chmod +x dialect_limits
+            ./dialect_limits > smoke-run.txt
+          fi
+          tr -d '\r' < smoke-run.txt | tee smoke-run.normalized.txt
+          grep -qx "{ ok }" smoke-run.normalized.txt
+          grep -qx "dialect ok" smoke-run.normalized.txt
+
+      - name: Package
+        shell: ${{ matrix.windows && 'msys2 {0}' || 'bash' }}
+        run: |
+          set -euo pipefail
+          bash scripts/package-release.sh build dist/arctyx "$GITHUB_WORKSPACE"
+          mkdir -p out
+          if [[ "${{ matrix.windows }}" == "true" ]]; then
+            (cd dist && 7z a -tzip "../out/${{ matrix.archive }}" arctyx)
+          else
+            tar -C dist -czf "out/${{ matrix.archive }}" arctyx
+          fi
+
+      - name: Upload package
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.name }}
+          path: out/${{ matrix.archive }}
+          if-no-files-found: error
+
+  release:
+    name: Publish GitHub Release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: artifacts
+          merge-multiple: true
+
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "${GITHUB_REF_NAME}" artifacts/* \
+            --repo "${GITHUB_REPOSITORY}" \
+            --title "${GITHUB_REF_NAME}" \
+            --generate-notes

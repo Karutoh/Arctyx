@@ -3,7 +3,7 @@
 #include <ehs/Types.h>
 #include <ehs/Str.h>
 
-class Section : public ehs::Vector<ehs::Byte>
+class EHS_LIB_IO Section : public ehs::Vector<ehs::Byte>
 {
 private:
 	ehs::UInt_64 id;

@@ -48,7 +48,7 @@ struct DwarfSections
 	ehs::Vector<ehs::Byte> str;
 };
 
-class DebugInfo
+class EHS_LIB_IO DebugInfo
 {
 private:
 	ehs::Str_8 compileUnitPath;

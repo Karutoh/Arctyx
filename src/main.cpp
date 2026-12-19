@@ -1,7 +1,6 @@
 #include <ehs/EHS.h>
 #include <ehs/io/Console.h>
 #include <ehs/io/File.h>
-#include <ehs/system/AVX2.h>
 
 #include "arctyx/Arctyx.h"
 #include "arctyx/compiler/Architecture.h"
@@ -9,12 +8,23 @@
 #include "arctyx/compiler/Target.h"
 #include "arctyx/linker/Linker.h"
 
+#if !defined(_WIN32)
+#include <sys/stat.h>
+#endif
+
+static void MakeRunnable(const ehs::Str_8 &path)
+{
+#if !defined(_WIN32)
+	chmod(path, 0755);
+#else
+	(void)path;
+#endif
+}
+
 int main()
 {
 	ehs::Initialize("Arctyx", "Alpha", {1, 0, 0});
 	ehs::Log::EnableImmediateMode(true);
-
-	ehs::CPU::GetTSC_Freq();
 
 	Arctyx::Initialize();
 
@@ -221,6 +231,7 @@ int main()
 			return 1;
 		}
 
+		MakeRunnable(outputPath);
 		ehs::Console::Write_8("Wrote shared library: " + outputPath + " (target " + Target::Name(targetOs) + ")");
 	}
 	else
@@ -234,6 +245,7 @@ int main()
 			return 1;
 		}
 
+		MakeRunnable(outputPath);
 		ehs::Console::Write_8("Wrote executable: " + outputPath + " (arch " + archName + ", target " + Target::Name(targetOs) + ")");
 	}
 

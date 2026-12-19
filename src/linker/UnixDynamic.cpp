@@ -186,6 +186,129 @@ static void PatchImportThunk(ehs::Vector<ehs::Byte> &text, ehs::UInt_64 thunkOff
 	PokeInsn32(text, thunkOff + 8, 0xD61F0200u); // br x16
 }
 
+static void AppendMachUleb(ehs::Vector<ehs::Byte> &out, ehs::UInt_64 v)
+{
+	do
+	{
+		ehs::UInt_8 b = (ehs::UInt_8)(v & 0x7F);
+		v >>= 7;
+		if (v)
+			b |= 0x80;
+		out.Push(b);
+	} while (v);
+}
+
+/* dyld rebase stream for 8-byte pointers in __DATA (segment 1). */
+static ehs::Vector<ehs::Byte> BuildMachRebase(const ehs::Vector<ehs::UInt_64> &dataOffs)
+{
+	ehs::Vector<ehs::Byte> rebase;
+	if (!dataOffs.Size())
+		return rebase;
+	rebase.Push(0x11); // REBASE_OPCODE_SET_TYPE_IMM | POINTER
+	for (ehs::UInt_64 i = 0; i < dataOffs.Size(); ++i)
+	{
+		rebase.Push(0x21); // SET_SEGMENT_AND_OFFSET_ULEB | segment 1
+		AppendMachUleb(rebase, dataOffs[i]);
+		rebase.Push(0x51); // DO_REBASE_IMM_TIMES | 1
+	}
+	rebase.Push(0x00);
+	return rebase;
+}
+
+static void CollectAlignedImagePointers(const ehs::Vector<ehs::Byte> &data, ehs::UInt_64 begin, ehs::UInt_64 end,
+	ehs::UInt_64 imageLo, ehs::UInt_64 imageHi, ehs::Vector<ehs::UInt_64> &offs)
+{
+	if (end > data.Size())
+		end = data.Size();
+	for (ehs::UInt_64 off = begin; off + 8 <= end; off += 8)
+	{
+		ehs::UInt_64 v = 0;
+		for (ehs::UInt_32 b = 0; b < 8; ++b)
+			v |= ((ehs::UInt_64)data[off + b]) << (8 * b);
+		if (v >= imageLo && v < imageHi)
+			offs.Push(off);
+	}
+}
+
+/* x86_64 movabs of an absolute VA does not survive dyld slide. Replace each
+   site with lea reg, [rip+disp32], which stays correct when the image moves. */
+static void RewriteX64AbsToLea(ehs::Vector<ehs::Byte> &text, ehs::UInt_64 unitTextBase,
+	const ehs::Array<Relocation> &relocs, ehs::UInt_64 textVA)
+{
+	for (ehs::UInt_64 i = 0; i < relocs.Size(); ++i)
+	{
+		if (relocs[i].type != RelocType::ABS64)
+			continue;
+		ehs::UInt_64 immAt = unitTextBase + relocs[i].offset;
+		if (immAt < 2 || immAt + 8 > text.Size())
+			continue;
+		ehs::UInt_64 insn = immAt - 2;
+		ehs::UInt_8 rex = text[insn];
+		ehs::UInt_8 op = text[insn + 1];
+		if (op < 0xB8 || op > 0xBF)
+		{
+			ehs::Console::Write_8("Linker Error: macOS ABS64 site is not movabs.");
+			continue;
+		}
+		ehs::UInt_8 reg = (ehs::UInt_8)(op - 0xB8);
+		ehs::UInt_8 leaRex = 0x48;
+		if (rex == 0x49)
+		{
+			reg = (ehs::UInt_8)(reg + 8);
+			leaRex = 0x4C;
+		}
+		else if (rex != 0x48)
+		{
+			ehs::Console::Write_8("Linker Error: macOS ABS64 site has an unexpected REX prefix.");
+			continue;
+		}
+		ehs::UInt_64 value = 0;
+		for (ehs::UInt_32 b = 0; b < 8; ++b)
+			value |= ((ehs::UInt_64)text[immAt + b]) << (8 * b);
+		ehs::SInt_64 disp = (ehs::SInt_64)value - (ehs::SInt_64)(textVA + insn + 7);
+		if (disp < -2147483647ll - 1 || disp > 2147483647ll)
+		{
+			ehs::Console::Write_8("Linker Error: macOS RIP-relative address is out of range.");
+			continue;
+		}
+		ehs::UInt_32 d = (ehs::UInt_32)disp;
+		text[insn] = leaRex;
+		text[insn + 1] = 0x8D;
+		text[insn + 2] = (ehs::Byte)(((reg & 7) << 3) | 5);
+		text[insn + 3] = (ehs::Byte)(d & 0xFF);
+		text[insn + 4] = (ehs::Byte)((d >> 8) & 0xFF);
+		text[insn + 5] = (ehs::Byte)((d >> 16) & 0xFF);
+		text[insn + 6] = (ehs::Byte)((d >> 24) & 0xFF);
+		text[insn + 7] = 0x90;
+		text[insn + 8] = 0x90;
+		text[insn + 9] = 0x90;
+	}
+}
+
+static void SlideBakedMacData(ehs::Vector<ehs::Byte> &text, ehs::UInt_64 bakedDataVA, ehs::UInt_64 userDataSize,
+	ehs::UInt_64 textVA, ehs::UInt_64 textSize, ehs::UInt_64 dataVA)
+{
+	if (!userDataSize || dataVA == bakedDataVA)
+		return;
+	const ehs::UInt_64 oldEnd = bakedDataVA + userDataSize;
+	const ehs::UInt_64 textEnd = textVA + textSize;
+	const ehs::SInt_64 delta = (ehs::SInt_64)dataVA - (ehs::SInt_64)bakedDataVA;
+	for (ehs::UInt_64 i = 0; i + 8 <= text.Size(); ++i)
+	{
+		ehs::UInt_64 v = 0;
+		for (ehs::UInt_32 b = 0; b < 8; ++b)
+			v |= ((ehs::UInt_64)text[i + b]) << (8 * b);
+		if (v >= textVA && v < textEnd)
+			continue;
+		if (v < bakedDataVA || v >= oldEnd)
+			continue;
+		ehs::UInt_64 nv = (ehs::UInt_64)((ehs::SInt_64)v + delta);
+		for (ehs::UInt_32 b = 0; b < 8; ++b)
+			text[i + b] = (ehs::Byte)((nv >> (8 * b)) & 0xFF);
+		i += 7;
+	}
+}
+
 static ehs::Str_8 MachDylibLoadName(const ehs::Str_8 &name)
 {
 	if (!name.Size())
@@ -944,6 +1067,24 @@ bool Linker::LinkElf64Dynamic(const Compiler &compiler, const ehs::Str_8 &path)
 	return true;
 }
 
+/* Mach-O segname/sectname fields are 16 bytes and must be zero-padded.
+   Reading past the terminating NUL pulls in adjacent string literals, and
+   DWARF consumers compare the whole 16-byte name. */
+static void WriteMachName16(ehs::Byte *dst, const char *name)
+{
+	ehs::UInt_32 i = 0;
+	while (i < 16 && name && name[i])
+	{
+		dst[i] = (ehs::Byte)name[i];
+		++i;
+	}
+	while (i < 16)
+	{
+		dst[i] = 0;
+		++i;
+	}
+}
+
 bool Linker::LinkMachO64(const Compiler &compiler, const ehs::Str_8 &path)
 {
 	const Section *textSect = compiler.GetSection(".text");
@@ -965,12 +1106,35 @@ bool Linker::LinkMachO64(const Compiler &compiler, const ehs::Str_8 &path)
 	ehs::Array<ehs::Array<ehs::UInt_64>> libIndices;
 	GroupByLibrary(importSyms, libNames, libIndices);
 
-	// Mach-O prefers linked image at 0x100000000
+	// Mach-O prefers linked image at 0x100000000. __DATA must sit after __TEXT;
+	// a fixed data VA of imageBase+0x2000 overlaps any program larger than one page.
 	constexpr ehs::UInt_64 imageBase = 0x100000000ull;
-	constexpr ehs::UInt_64 textVA = imageBase + 0x1000;
-	// Data VA: keep compiler GetDataBaseVA for macOS at 0x402000 — mismatch.
-	// Use imageBase+0x2000 for data and document that macOS GetDataBaseVA should match.
-	constexpr ehs::UInt_64 dataVA = imageBase + 0x2000;
+	constexpr ehs::UInt_64 bakedDataVA = imageBase + 0x2000;
+	const ehs::UInt_64 userDataSize = data.Size();
+	ehs::UInt_32 sizeofcmdsEarly = (72 + 80) + (72 + 80);
+	const bool haveDwarfEarly = compiler.IsDebugEnabled() && !compiler.GetDebugInfo().Empty();
+	if (haveDwarfEarly)
+		sizeofcmdsEarly += 72 + 80 * 4;
+	{
+		const char *dy = "/usr/lib/dyld";
+		ehs::UInt_32 dyLen = 0;
+		while (dy[dyLen])
+			++dyLen;
+		sizeofcmdsEarly += AlignUp32(12 + dyLen + 1, 8);
+		sizeofcmdsEarly += 48 + 24;
+		const char *rp = "@loader_path";
+		ehs::UInt_32 rpLen = 0;
+		while (rp[rpLen])
+			++rpLen;
+		sizeofcmdsEarly += AlignUp32(12 + rpLen + 1, 8);
+		for (ehs::UInt_64 d = 0; d < libNames.Size(); ++d)
+		{
+			ehs::Str_8 loadName = MachDylibLoadName(libNames[d]);
+			sizeofcmdsEarly += AlignUp32(24 + (ehs::UInt_32)loadName.Size() + 1, 8);
+		}
+	}
+	ehs::UInt_32 textFileOffEarly = AlignUp32(32 + sizeofcmdsEarly, 0x1000);
+	ehs::UInt_64 textVA = imageBase + textFileOffEarly;
 
 	ehs::UInt_64 gotOff = AlignUp64(data.Size(), 8);
 	while (data.Size() < gotOff)
@@ -980,6 +1144,8 @@ bool Linker::LinkMachO64(const Compiler &compiler, const ehs::Str_8 &path)
 		AppendU64(data, 0);
 
 	const bool aarch64 = ArchIsAArch64(compiler);
+	const ehs::UInt_64 stubBytes = importSyms.Size() * ImportThunkSize(aarch64);
+	ehs::UInt_64 dataVA = AlignUp64(textVA + text.Size() + stubBytes, 0x1000);
 	ehs::Vector<ehs::UInt_64> stubOff;
 	stubOff.Resize(importSyms.Size());
 	for (ehs::UInt_64 i = 0; i < importSyms.Size(); ++i)
@@ -1009,6 +1175,23 @@ bool Linker::LinkMachO64(const Compiler &compiler, const ehs::Str_8 &path)
 			RewriteA64AbsLoads(text, data, libTextBases[li], (*libraries)[li].GetRelocs(), linkedSymbols,
 				textVA, dataVA, nullptr, nullptr);
 	}
+	else
+	{
+		SlideBakedMacData(text, bakedDataVA, userDataSize, textVA, text.Size(), dataVA);
+		RewriteX64AbsToLea(text, mainTextBase, *compiler.GetRelocs(), textVA);
+		for (ehs::UInt_64 li = 0; li < libraries->Size(); ++li)
+			RewriteX64AbsToLea(text, libTextBases[li], (*libraries)[li].GetRelocs(), textVA);
+	}
+
+	ehs::Vector<ehs::UInt_64> rebaseOffs;
+	CollectAlignedImagePointers(data, 0, userDataSize, imageBase, dataVA + AlignUp64(data.Size(), 0x1000), rebaseOffs);
+	if (aarch64)
+	{
+		ehs::UInt_64 slotBegin = AlignUp64(gotBase + importSyms.Size() * 8, 8);
+		CollectAlignedImagePointers(data, slotBegin, data.Size(), imageBase,
+			dataVA + AlignUp64(data.Size(), 0x1000), rebaseOffs);
+	}
+	ehs::Vector<ehs::Byte> rebase = BuildMachRebase(rebaseOffs);
 
 	// Build dyld bind opcodes (BIND_OPCODE_SET_DYLIB_ORDINAL_IMM, SET_SYMBOL_TRAILING, DO_BIND, DONE)
 	ehs::Vector<ehs::Byte> bind;
@@ -1092,12 +1275,27 @@ bool Linker::LinkMachO64(const Compiler &compiler, const ehs::Str_8 &path)
 	sizeofcmds = cmdSegText + cmdSegData + cmdDylinker + cmdDyldInfo + cmdMain + cmdRpath;
 	for (ehs::UInt_64 d = 0; d < libNames.Size(); ++d)
 		sizeofcmds += cmdDylibSize[d];
+	DwarfSections dwarf;
+	const bool haveDwarf = compiler.IsDebugEnabled() && !compiler.GetDebugInfo().Empty();
+	if (haveDwarf)
+	{
+		dwarf = compiler.GetDebugInfo().EmitDwarf4(textVA);
+		ncmds += 1;
+		sizeofcmds += 72 + 80 * 4;
+	}
 
 	ehs::UInt_32 headerSize = 32 + sizeofcmds; // mach_header_64
 	ehs::UInt_32 textFileOff = AlignUp32(headerSize, 0x1000);
 	ehs::UInt_32 dataFileOff = AlignUp32(textFileOff + (ehs::UInt_32)text.Size(), 0x1000);
-	ehs::UInt_32 bindFileOff = dataFileOff + (ehs::UInt_32)data.Size();
-	ehs::UInt_32 fileEnd = AlignUp32(bindFileOff + (ehs::UInt_32)bind.Size(), 0x1000);
+	ehs::UInt_32 rebaseFileOff = dataFileOff + (ehs::UInt_32)data.Size();
+	ehs::UInt_32 bindFileOff = rebaseFileOff + (ehs::UInt_32)rebase.Size();
+	ehs::UInt_32 dwarfFileOff = AlignUp32(bindFileOff + (ehs::UInt_32)bind.Size(), 8);
+	ehs::UInt_32 dwarfAbbrevOff = dwarfFileOff;
+	ehs::UInt_32 dwarfInfoOff = dwarfAbbrevOff + (ehs::UInt_32)dwarf.abbrev.Size();
+	ehs::UInt_32 dwarfStrOff = dwarfInfoOff + (ehs::UInt_32)dwarf.info.Size();
+	ehs::UInt_32 dwarfLineOff = dwarfStrOff + (ehs::UInt_32)dwarf.str.Size();
+	ehs::UInt_32 dwarfEnd = dwarfLineOff + (ehs::UInt_32)dwarf.line.Size();
+	ehs::UInt_32 fileEnd = AlignUp32(haveDwarf ? dwarfEnd : (bindFileOff + (ehs::UInt_32)bind.Size()), 0x1000);
 
 	ehs::Vector<ehs::Byte> out;
 	out.Resize(fileEnd);
@@ -1140,8 +1338,7 @@ bool Linker::LinkMachO64(const Compiler &compiler, const ehs::Str_8 &path)
 	poke32(cmdAt, 0x19);
 	poke32(cmdAt + 4, 72 + 80);
 	const char *tseg = "__TEXT";
-	for (ehs::UInt_32 i = 0; i < 16; ++i)
-		out[cmdAt + 8 + i] = tseg[i] ? (ehs::Byte)tseg[i] : 0;
+	WriteMachName16(&out[cmdAt + 8], tseg);
 	poke64(cmdAt + 24, imageBase);
 	poke64(cmdAt + 32, (ehs::UInt_64)textFileOff + textVmsize);
 	poke64(cmdAt + 40, 0);
@@ -1152,10 +1349,8 @@ bool Linker::LinkMachO64(const Compiler &compiler, const ehs::Str_8 &path)
 	poke32(cmdAt + 68, 0);
 	ehs::UInt_32 s = cmdAt + 72;
 	const char *tsect = "__text";
-	for (ehs::UInt_32 i = 0; i < 16; ++i)
-		out[s + i] = tsect[i] ? (ehs::Byte)tsect[i] : 0;
-	for (ehs::UInt_32 i = 0; i < 16; ++i)
-		out[s + 16 + i] = tseg[i] ? (ehs::Byte)tseg[i] : 0;
+	WriteMachName16(&out[s], tsect);
+	WriteMachName16(&out[s + 16], tseg);
 	poke64(s + 32, textVA);
 	poke64(s + 40, text.Size());
 	poke32(s + 48, textFileOff);
@@ -1166,8 +1361,7 @@ bool Linker::LinkMachO64(const Compiler &compiler, const ehs::Str_8 &path)
 	poke32(cmdAt, 0x19);
 	poke32(cmdAt + 4, 72 + 80);
 	const char *dseg = "__DATA";
-	for (ehs::UInt_32 i = 0; i < 16; ++i)
-		out[cmdAt + 8 + i] = dseg[i] ? (ehs::Byte)dseg[i] : 0;
+	WriteMachName16(&out[cmdAt + 8], dseg);
 	poke64(cmdAt + 24, dataVA);
 	poke64(cmdAt + 32, dataVmsize);
 	poke64(cmdAt + 40, dataFileOff);
@@ -1177,10 +1371,8 @@ bool Linker::LinkMachO64(const Compiler &compiler, const ehs::Str_8 &path)
 	poke32(cmdAt + 64, 1);
 	s = cmdAt + 72;
 	const char *dsect = "__data";
-	for (ehs::UInt_32 i = 0; i < 16; ++i)
-		out[s + i] = dsect[i] ? (ehs::Byte)dsect[i] : 0;
-	for (ehs::UInt_32 i = 0; i < 16; ++i)
-		out[s + 16 + i] = dseg[i] ? (ehs::Byte)dseg[i] : 0;
+	WriteMachName16(&out[s], dsect);
+	WriteMachName16(&out[s + 16], dseg);
 	poke64(s + 32, dataVA);
 	poke64(s + 40, data.Size());
 	poke32(s + 48, dataFileOff);
@@ -1222,7 +1414,8 @@ bool Linker::LinkMachO64(const Compiler &compiler, const ehs::Str_8 &path)
 	// LC_DYLD_INFO_ONLY
 	poke32(cmdAt, 0x80000022);
 	poke32(cmdAt + 4, 48);
-	poke32(cmdAt + 8, 0); poke32(cmdAt + 12, 0); // rebase
+	poke32(cmdAt + 8, rebase.Size() ? rebaseFileOff : 0);
+	poke32(cmdAt + 12, (ehs::UInt_32)rebase.Size());
 	poke32(cmdAt + 16, bindFileOff);
 	poke32(cmdAt + 20, (ehs::UInt_32)bind.Size());
 	poke32(cmdAt + 24, 0); poke32(cmdAt + 28, 0); // weak
@@ -1239,6 +1432,45 @@ bool Linker::LinkMachO64(const Compiler &compiler, const ehs::Str_8 &path)
 	poke64(cmdAt + 16, 0);
 	cmdAt += 24;
 
+	if (haveDwarf)
+	{
+		auto pokeName = [&](ehs::UInt_32 at, const char *name)
+		{
+			WriteMachName16(&out[at], name);
+		};
+		const ehs::UInt_32 dwarfCmd = 72 + 80 * 4;
+		poke32(cmdAt, 0x19);
+		poke32(cmdAt + 4, dwarfCmd);
+		pokeName(cmdAt + 8, "__DWARF");
+		poke64(cmdAt + 24, 0);
+		poke64(cmdAt + 32, 0);
+		poke64(cmdAt + 40, dwarfFileOff);
+		poke64(cmdAt + 48, dwarfEnd - dwarfFileOff);
+		poke32(cmdAt + 56, 0);
+		poke32(cmdAt + 60, 0);
+		poke32(cmdAt + 64, 4);
+		poke32(cmdAt + 68, 0);
+		const char *dbgNames[4] = {"__debug_abbrev", "__debug_info", "__debug_str", "__debug_line"};
+		ehs::UInt_32 dbgOffs[4] = {dwarfAbbrevOff, dwarfInfoOff, dwarfStrOff, dwarfLineOff};
+		ehs::UInt_32 dbgSizes[4] = {
+			(ehs::UInt_32)dwarf.abbrev.Size(), (ehs::UInt_32)dwarf.info.Size(),
+			(ehs::UInt_32)dwarf.str.Size(), (ehs::UInt_32)dwarf.line.Size()};
+		for (ehs::UInt_32 di = 0; di < 4; ++di)
+		{
+			ehs::UInt_32 s = cmdAt + 72 + di * 80;
+			pokeName(s, dbgNames[di]);
+			pokeName(s + 16, "__DWARF");
+			poke64(s + 32, 0);
+			poke64(s + 40, dbgSizes[di]);
+			poke32(s + 48, dbgOffs[di]);
+			poke32(s + 52, 0);
+			poke32(s + 56, 0);
+			poke32(s + 60, 0);
+			poke32(s + 64, 0);
+		}
+		cmdAt += dwarfCmd;
+	}
+
 	if (cmdAt != 32 + sizeofcmds)
 	{
 		// sizeofcmds may mismatch; patch header
@@ -1249,8 +1481,21 @@ bool Linker::LinkMachO64(const Compiler &compiler, const ehs::Str_8 &path)
 		out[textFileOff + i] = text[i];
 	for (ehs::UInt_64 i = 0; i < data.Size(); ++i)
 		out[dataFileOff + i] = data[i];
+	for (ehs::UInt_64 i = 0; i < rebase.Size(); ++i)
+		out[rebaseFileOff + i] = rebase[i];
 	for (ehs::UInt_64 i = 0; i < bind.Size(); ++i)
 		out[bindFileOff + i] = bind[i];
+	if (haveDwarf)
+	{
+		for (ehs::UInt_64 i = 0; i < dwarf.abbrev.Size(); ++i)
+			out[dwarfAbbrevOff + i] = dwarf.abbrev[i];
+		for (ehs::UInt_64 i = 0; i < dwarf.info.Size(); ++i)
+			out[dwarfInfoOff + i] = dwarf.info[i];
+		for (ehs::UInt_64 i = 0; i < dwarf.str.Size(); ++i)
+			out[dwarfStrOff + i] = dwarf.str[i];
+		for (ehs::UInt_64 i = 0; i < dwarf.line.Size(); ++i)
+			out[dwarfLineOff + i] = dwarf.line[i];
+	}
 
 	ehs::File f(path, ehs::Mode::WRITE, ehs::Disposition::CREATE_PERSISTENT);
 	f.Write(out.Size() ? &out[0] : nullptr, out.Size());
@@ -2072,8 +2317,34 @@ bool Linker::LinkMachO64Shared(const Compiler &compiler, const ehs::Str_8 &path)
 	GroupByLibrary(importSyms, libNames, libIndices);
 
 	constexpr ehs::UInt_64 imageBase = 0x100000000ull;
-	constexpr ehs::UInt_64 textVA = imageBase + 0x1000;
-	constexpr ehs::UInt_64 dataVA = imageBase + 0x2000;
+	constexpr ehs::UInt_64 bakedDataVA = imageBase + 0x2000;
+	const ehs::UInt_64 userDataSize = data.Size();
+	ehs::Str_8 installEarly = ehs::Str_8("@rpath/") + SharedBaseName(path);
+	ehs::UInt_32 sizeofcmdsEarly = (72 + 80) * 3;
+	const bool haveDwarfEarly = compiler.IsDebugEnabled() && !compiler.GetDebugInfo().Empty();
+	if (haveDwarfEarly)
+		sizeofcmdsEarly += 72 + 80 * 4;
+	{
+		const char *dy = "/usr/lib/dyld";
+		ehs::UInt_32 dyLen = 0;
+		while (dy[dyLen])
+			++dyLen;
+		sizeofcmdsEarly += AlignUp32(12 + dyLen + 1, 8);
+		sizeofcmdsEarly += AlignUp32(24 + (ehs::UInt_32)installEarly.Size() + 1, 8);
+		sizeofcmdsEarly += 48;
+		const char *rp = "@loader_path";
+		ehs::UInt_32 rpLen = 0;
+		while (rp[rpLen])
+			++rpLen;
+		sizeofcmdsEarly += AlignUp32(12 + rpLen + 1, 8);
+		for (ehs::UInt_64 d = 0; d < libNames.Size(); ++d)
+		{
+			ehs::Str_8 loadName = MachDylibLoadName(libNames[d]);
+			sizeofcmdsEarly += AlignUp32(24 + (ehs::UInt_32)loadName.Size() + 1, 8);
+		}
+	}
+	ehs::UInt_32 textFileOffEarly = AlignUp32(32 + sizeofcmdsEarly, 0x1000);
+	ehs::UInt_64 textVA = imageBase + textFileOffEarly;
 
 	ehs::UInt_64 gotOff = AlignUp64(data.Size(), 8);
 	while (data.Size() < gotOff)
@@ -2083,6 +2354,8 @@ bool Linker::LinkMachO64Shared(const Compiler &compiler, const ehs::Str_8 &path)
 		AppendU64(data, 0);
 
 	const bool aarch64 = ArchIsAArch64(compiler);
+	const ehs::UInt_64 stubBytes = importSyms.Size() * ImportThunkSize(aarch64);
+	ehs::UInt_64 dataVA = AlignUp64(textVA + text.Size() + stubBytes, 0x1000);
 	ehs::Vector<ehs::UInt_64> stubOff;
 	stubOff.Resize(importSyms.Size());
 	for (ehs::UInt_64 i = 0; i < importSyms.Size(); ++i)
@@ -2109,6 +2382,23 @@ bool Linker::LinkMachO64Shared(const Compiler &compiler, const ehs::Str_8 &path)
 			RewriteA64AbsLoads(text, data, libTextBases[li], (*libraries)[li].GetRelocs(), linkedSymbols,
 				textVA, dataVA, nullptr, nullptr);
 	}
+	else
+	{
+		SlideBakedMacData(text, bakedDataVA, userDataSize, textVA, text.Size(), dataVA);
+		RewriteX64AbsToLea(text, mainTextBase, *compiler.GetRelocs(), textVA);
+		for (ehs::UInt_64 li = 0; libraries && li < libraries->Size(); ++li)
+			RewriteX64AbsToLea(text, libTextBases[li], (*libraries)[li].GetRelocs(), textVA);
+	}
+
+	ehs::Vector<ehs::UInt_64> rebaseOffs;
+	CollectAlignedImagePointers(data, 0, userDataSize, imageBase, dataVA + AlignUp64(data.Size() ? data.Size() : 1, 0x1000), rebaseOffs);
+	if (aarch64)
+	{
+		ehs::UInt_64 slotBegin = AlignUp64(gotBase + importSyms.Size() * 8, 8);
+		CollectAlignedImagePointers(data, slotBegin, data.Size(), imageBase,
+			dataVA + AlignUp64(data.Size() ? data.Size() : 1, 0x1000), rebaseOffs);
+	}
+	ehs::Vector<ehs::Byte> rebase = BuildMachRebase(rebaseOffs);
 
 	ehs::Vector<ehs::Byte> bind;
 	for (ehs::UInt_64 d = 0; d < libNames.Size(); ++d)
@@ -2199,15 +2489,30 @@ bool Linker::LinkMachO64Shared(const Compiler &compiler, const ehs::Str_8 &path)
 	ehs::UInt_32 sizeofcmds = cmdSegText + cmdSegData + cmdSegMeta + cmdDylinker + cmdId + cmdRpath + cmdDyldInfo;
 	for (ehs::UInt_64 d = 0; d < libNames.Size(); ++d)
 		sizeofcmds += cmdDylibSize[d];
+	DwarfSections dwarf;
+	const bool haveDwarf = compiler.IsDebugEnabled() && !compiler.GetDebugInfo().Empty();
+	if (haveDwarf)
+	{
+		dwarf = compiler.GetDebugInfo().EmitDwarf4(textVA);
+		ncmds += 1;
+		sizeofcmds += 72 + 80 * 4;
+	}
 
 	ehs::UInt_32 headerSize = 32 + sizeofcmds;
 	ehs::UInt_32 textFileOff = AlignUp32(headerSize, 0x1000);
 	ehs::UInt_32 dataFileOff = AlignUp32(textFileOff + (ehs::UInt_32)text.Size(), 0x1000);
 	ehs::UInt_32 dataFileSize = data.Size() ? (ehs::UInt_32)data.Size() : 1;
 	ehs::UInt_32 metaFileOff = AlignUp32(dataFileOff + dataFileSize, 0x1000);
-	ehs::UInt_32 bindFileOff = AlignUp32(metaFileOff + (ehs::UInt_32)metaBytes.Size(), 8);
+	ehs::UInt_32 rebaseFileOff = AlignUp32(metaFileOff + (ehs::UInt_32)metaBytes.Size(), 8);
+	ehs::UInt_32 bindFileOff = AlignUp32(rebaseFileOff + (ehs::UInt_32)rebase.Size(), 8);
 	ehs::UInt_32 exportFileOff = AlignUp32(bindFileOff + (ehs::UInt_32)bind.Size(), 8);
-	ehs::UInt_32 fileEnd = AlignUp32(exportFileOff + (ehs::UInt_32)exports.Size(), 0x1000);
+	ehs::UInt_32 dwarfFileOff = AlignUp32(exportFileOff + (ehs::UInt_32)exports.Size(), 8);
+	ehs::UInt_32 dwarfAbbrevOff = dwarfFileOff;
+	ehs::UInt_32 dwarfInfoOff = dwarfAbbrevOff + (ehs::UInt_32)dwarf.abbrev.Size();
+	ehs::UInt_32 dwarfStrOff = dwarfInfoOff + (ehs::UInt_32)dwarf.info.Size();
+	ehs::UInt_32 dwarfLineOff = dwarfStrOff + (ehs::UInt_32)dwarf.str.Size();
+	ehs::UInt_32 dwarfEnd = dwarfLineOff + (ehs::UInt_32)dwarf.line.Size();
+	ehs::UInt_32 fileEnd = AlignUp32(haveDwarf ? dwarfEnd : (exportFileOff + (ehs::UInt_32)exports.Size()), 0x1000);
 
 	ehs::Vector<ehs::Byte> out;
 	out.Resize(fileEnd);
@@ -2250,8 +2555,7 @@ bool Linker::LinkMachO64Shared(const Compiler &compiler, const ehs::Str_8 &path)
 	{
 		poke32(cmdAt, 0x19);
 		poke32(cmdAt + 4, 72 + 80);
-		for (ehs::UInt_32 i = 0; i < 16; ++i)
-			out[cmdAt + 8 + i] = seg[i] ? (ehs::Byte)seg[i] : 0;
+		WriteMachName16(&out[cmdAt + 8], seg);
 		poke64(cmdAt + 24, vmaddr);
 		poke64(cmdAt + 32, vmsize);
 		poke64(cmdAt + 40, fileoff);
@@ -2260,10 +2564,8 @@ bool Linker::LinkMachO64Shared(const Compiler &compiler, const ehs::Str_8 &path)
 		poke32(cmdAt + 60, initprot);
 		poke32(cmdAt + 64, 1);
 		ehs::UInt_32 s = cmdAt + 72;
-		for (ehs::UInt_32 i = 0; i < 16; ++i)
-			out[s + i] = sect[i] ? (ehs::Byte)sect[i] : 0;
-		for (ehs::UInt_32 i = 0; i < 16; ++i)
-			out[s + 16 + i] = seg[i] ? (ehs::Byte)seg[i] : 0;
+		WriteMachName16(&out[s], sect);
+		WriteMachName16(&out[s + 16], seg);
 		poke64(s + 32, sectAddr);
 		poke64(s + 40, sectSize);
 		poke32(s + 48, sectOff);
@@ -2319,11 +2621,52 @@ bool Linker::LinkMachO64Shared(const Compiler &compiler, const ehs::Str_8 &path)
 
 	poke32(cmdAt, 0x80000022);
 	poke32(cmdAt + 4, 48);
+	poke32(cmdAt + 8, rebase.Size() ? rebaseFileOff : 0);
+	poke32(cmdAt + 12, (ehs::UInt_32)rebase.Size());
 	poke32(cmdAt + 16, bind.Size() ? bindFileOff : 0);
 	poke32(cmdAt + 20, (ehs::UInt_32)bind.Size());
 	poke32(cmdAt + 40, exports.Size() ? exportFileOff : 0);
 	poke32(cmdAt + 44, (ehs::UInt_32)exports.Size());
 	cmdAt += 48;
+
+	if (haveDwarf)
+	{
+		auto pokeName = [&](ehs::UInt_32 at, const char *name)
+		{
+			WriteMachName16(&out[at], name);
+		};
+		const ehs::UInt_32 dwarfCmd = 72 + 80 * 4;
+		poke32(cmdAt, 0x19);
+		poke32(cmdAt + 4, dwarfCmd);
+		pokeName(cmdAt + 8, "__DWARF");
+		poke64(cmdAt + 24, 0);
+		poke64(cmdAt + 32, 0);
+		poke64(cmdAt + 40, dwarfFileOff);
+		poke64(cmdAt + 48, dwarfEnd - dwarfFileOff);
+		poke32(cmdAt + 56, 0);
+		poke32(cmdAt + 60, 0);
+		poke32(cmdAt + 64, 4);
+		poke32(cmdAt + 68, 0);
+		const char *dbgNames[4] = {"__debug_abbrev", "__debug_info", "__debug_str", "__debug_line"};
+		ehs::UInt_32 dbgOffs[4] = {dwarfAbbrevOff, dwarfInfoOff, dwarfStrOff, dwarfLineOff};
+		ehs::UInt_32 dbgSizes[4] = {
+			(ehs::UInt_32)dwarf.abbrev.Size(), (ehs::UInt_32)dwarf.info.Size(),
+			(ehs::UInt_32)dwarf.str.Size(), (ehs::UInt_32)dwarf.line.Size()};
+		for (ehs::UInt_32 di = 0; di < 4; ++di)
+		{
+			ehs::UInt_32 s = cmdAt + 72 + di * 80;
+			pokeName(s, dbgNames[di]);
+			pokeName(s + 16, "__DWARF");
+			poke64(s + 32, 0);
+			poke64(s + 40, dbgSizes[di]);
+			poke32(s + 48, dbgOffs[di]);
+			poke32(s + 52, 0);
+			poke32(s + 64, 0);
+		}
+		cmdAt += dwarfCmd;
+		poke32(16, ncmds);
+		poke32(20, cmdAt - 32);
+	}
 
 	for (ehs::UInt_64 i = 0; i < text.Size(); ++i)
 		out[textFileOff + i] = text[i];
@@ -2331,10 +2674,23 @@ bool Linker::LinkMachO64Shared(const Compiler &compiler, const ehs::Str_8 &path)
 		out[dataFileOff + i] = data[i];
 	for (ehs::UInt_64 i = 0; i < metaBytes.Size(); ++i)
 		out[metaFileOff + i] = metaBytes[i];
+	for (ehs::UInt_64 i = 0; i < rebase.Size(); ++i)
+		out[rebaseFileOff + i] = rebase[i];
 	for (ehs::UInt_64 i = 0; i < bind.Size(); ++i)
 		out[bindFileOff + i] = bind[i];
 	for (ehs::UInt_64 i = 0; i < exports.Size(); ++i)
 		out[exportFileOff + i] = exports[i];
+	if (haveDwarf)
+	{
+		for (ehs::UInt_64 i = 0; i < dwarf.abbrev.Size(); ++i)
+			out[dwarfAbbrevOff + i] = dwarf.abbrev[i];
+		for (ehs::UInt_64 i = 0; i < dwarf.info.Size(); ++i)
+			out[dwarfInfoOff + i] = dwarf.info[i];
+		for (ehs::UInt_64 i = 0; i < dwarf.str.Size(); ++i)
+			out[dwarfStrOff + i] = dwarf.str[i];
+		for (ehs::UInt_64 i = 0; i < dwarf.line.Size(); ++i)
+			out[dwarfLineOff + i] = dwarf.line[i];
+	}
 
 	ehs::File f(path, ehs::Mode::WRITE, ehs::Disposition::CREATE_PERSISTENT);
 	f.Write(out.Size() ? &out[0] : nullptr, out.Size());

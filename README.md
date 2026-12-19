@@ -6,11 +6,20 @@ ArctyxTools is the compiler and linker for the Arctyx language. It builds execut
 
 - CMake 3.18.4 or newer
 - A C++20 compiler
-- [Event Horizon Suite](https://gitea.eventhorizonstudio.io/SilverMoonStudio/EHS)
 
-On Linux, CMake looks for EHS under `~/.local`. The Linux build also links `xcb`, `xcb-cursor`, `xcb-xfixes`, `xcb-xinput`, `z`, and `asound`.
+The EHS sources used by the compiler are in `third_party/ehs`.
 
-On Windows, CMake looks for EHS under `%USERPROFILE%/EHS`.
+## Releases
+
+Tagged GitHub Releases contain prebuilt packages for Linux x64, Linux AArch64, Windows x64, macOS ARM64, and macOS x64. Each archive includes `ArctyxTools`, the compiler library, plugins, and `std/`.
+
+Extract the archive, then run the tool from that directory. Plugins load from the folder that contains `ArctyxTools`. Pass `--heap` with the packaged heap unit:
+
+```bash
+./ArctyxTools --heap "$PWD/std/Heap" path/to/Main.arc Main
+```
+
+A tag named `v*` publishes the packages. Pushes and pull requests to `main` build and test the same packages.
 
 ## Build
 
@@ -31,10 +40,12 @@ build/plugins/architectures/libaarch64Arch.so
 build/plugins/languages/libArctyxLang.so
 ```
 
-Plugins are loaded from the directory that contains `ArctyxTools`. On Linux, put that directory on `LD_LIBRARY_PATH`:
+Plugins are loaded from the directory that contains `ArctyxTools`. Linux and macOS builds look for the compiler library next to that executable.
+
+To assemble the same layout as a release package:
 
 ```bash
-export LD_LIBRARY_PATH="$PWD/build:$LD_LIBRARY_PATH"
+bash scripts/package-release.sh build dist/arctyx .
 ```
 
 ## Usage
@@ -100,7 +111,7 @@ The same rule applies to `#include` paths and to the heap unit. Pass an untagged
 
 ## Wiki
 
-Compiler usage and the language reference are in [wiki/Home.md](wiki/Home.md). The standard support library is under development and is omitted from the wiki.
+Compiler usage and the language reference are in the [GitHub wiki](https://github.com/Karutoh/Arctyx/wiki). The standard support library is under development and is omitted from the wiki.
 
 ## Directives
 

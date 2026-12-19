@@ -6,7 +6,7 @@
 #include "arctyx/compiler/StackParam.h"
 #include "arctyx/compiler/StackItem.h"
 
-class Stack
+class EHS_LIB_IO Stack
 {
 private:
     ehs::Array<StackParam> inputs;

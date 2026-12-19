@@ -2,7 +2,7 @@
 #include <ehs/Str.h>
 #include <ehs/Types.h>
 
-class Operator
+class EHS_LIB_IO Operator
 {
 private:
     bool unary;
