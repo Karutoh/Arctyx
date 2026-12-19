@@ -7,11 +7,21 @@ ArctyxTools is the compiler and linker for the Arctyx language. It builds execut
 - CMake 3.18.4 or newer
 - A C++20 compiler
 
+Linux and macOS builds use the system C++ compiler. Windows builds use MinGW-w64 UCRT64. MSVC is not supported.
+
 The EHS sources used by the compiler are in `third_party/ehs`.
 
 ## Releases
 
-Tagged GitHub Releases contain prebuilt packages for Linux x64, Linux AArch64, Windows x64, macOS ARM64, and macOS x64. Each archive includes `ArctyxTools`, the compiler library, plugins, and `std/`.
+[GitHub Releases](https://github.com/Karutoh/Arctyx/releases) contain prebuilt packages:
+
+- `arctyx-linux-x64.tar.gz`
+- `arctyx-linux-aarch64.tar.gz`
+- `arctyx-windows-x64.zip`
+- `arctyx-macos-arm64.tar.gz`
+- `arctyx-macos-x64.tar.gz`
+
+Each archive includes `ArctyxTools`, the compiler library, plugins, and `std/`. Windows packages also include the MinGW runtime DLLs those binaries need.
 
 Extract the archive, then run the tool from that directory. Plugins load from the folder that contains `ArctyxTools`. Pass `--heap` with the packaged heap unit:
 
@@ -30,7 +40,9 @@ cmake -S . -B build
 cmake --build build
 ```
 
-The binaries and plugins land next to each other:
+On Windows, configure and build from an MSYS2 UCRT64 shell.
+
+Linux outputs:
 
 ```
 build/ArctyxTools
@@ -39,6 +51,8 @@ build/plugins/architectures/libx64Arch.so
 build/plugins/architectures/libaarch64Arch.so
 build/plugins/languages/libArctyxLang.so
 ```
+
+Windows uses `ArctyxTools.exe`, `libArctyx.dll`, and `.dll` plugins. macOS uses `libArctyx.dylib` and `.dylib` plugins.
 
 Plugins are loaded from the directory that contains `ArctyxTools`. Linux and macOS builds look for the compiler library next to that executable.
 
@@ -58,9 +72,9 @@ ArctyxTools [options] <input> [output]
 
 | Option | Meaning |
 | --- | --- |
-| `--arch x64\|aarch64` | Target architecture. Default is `x64`. |
+| `--arch x64\|aarch64` | Target architecture. Default is the host architecture. |
 | `--target linux\|windows\|macos` | Target OS. Default is the host OS. |
-| `--heap <path>` | Heap unit used by `New`, `Del`, and `DelArr`. |
+| `--heap <path>` | Heap unit used by `New`, `Del`, and `DelArr`. Relative paths resolve from the source file. |
 | `--library` | Write a static `.arclib` library. Default output is `out.arclib`. |
 | `--shared` | Write a shared library. Default output is `out.so`, `out.dll`, or `out.dylib`. |
 | `-g`, `--debug` | Emit debug information. |
@@ -94,7 +108,9 @@ Shared library:
 ./build/ArctyxTools --shared --heap /path/to/Heap tests/shared_lib.arc shared_lib.so
 ```
 
-An executable must have a `Main` function. `New` needs a heap unit, so pass `--heap` with a path the compiler can open.
+An executable must have a `Main` function. `New` needs a heap unit, so pass `--heap` with a path the compiler can open. If `--heap` is omitted, the compiler looks for `std/Heap` relative to the source file.
+
+Linux and macOS executables are marked runnable after linking. macOS outputs linked on a Mac host are also ad-hoc signed.
 
 ## Source layout and target files
 
@@ -211,7 +227,7 @@ UInt_64 x, y = Pair(10, 20)
 
 `--library` writes `.arclib`. `--shared` writes a native shared library and embeds Arctyx metadata so another Arctyx program can `#library` it.
 
-`Extern "lib"` calls a C ABI export. `Syscall` is available on Linux and macOS.
+`Extern "lib"` calls a C ABI export. `Syscall` is available on Linux. macOS programs should call `/usr/lib/libSystem.B.dylib` through `Extern`; Darwin does not provide a stable syscall ABI.
 
 ## Tests
 
