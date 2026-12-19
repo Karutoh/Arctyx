@@ -31,6 +31,14 @@ Extract the archive, then run the tool from that directory. Plugins load from th
 
 A tag named `v*` publishes the packages. Pushes and pull requests to `main` build and test the same packages.
 
+On macOS and Linux, Homebrew can install the matching release package:
+
+```bash
+brew install karutoh/tap/arctyx
+```
+
+That install puts `ArctyxTools` on `PATH`. If `--heap` is omitted, the wrapper uses the packaged heap unit.
+
 ## Build
 
 From the repository root:
