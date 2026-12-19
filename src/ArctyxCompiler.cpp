@@ -2736,8 +2736,13 @@ bool EmitEffectiveAddressToRax(Compiler *compiler, Section *text, const Language
 		else if (local->typeName == "[]" || (local->size >= 1 && !local->typeName.Size()))
 		{
 			/* Stack buffer (incl. Char_8 name[] = "..." and empty ""). */
-			EmitU8(text, 0x48); EmitU8(text, 0x8D);
-			EmitRbpDisp(text, 0, local->offset);
+			if (EmitIsAArch64())
+				A64_EmitLeaLocal(text, 0, local->offset);
+			else
+			{
+				EmitU8(text, 0x48); EmitU8(text, 0x8D);
+				EmitRbpDisp(text, 0, local->offset);
+			}
 			elem = 1;
 		}
 		else
@@ -2757,22 +2762,52 @@ bool EmitEffectiveAddressToRax(Compiler *compiler, Section *text, const Language
 		ehs::UInt_64 byteOff = indexLit * elem;
 		if (byteOff)
 		{
-			EmitU8(text, 0x48); EmitU8(text, 0x05); EmitU32(text, (ehs::UInt_32)byteOff); // add rax, imm32
+			if (EmitIsAArch64())
+			{
+				if (byteOff <= 4095)
+					A64_EmitInsn(text, 0x91000000u | ((ehs::UInt_32)byteOff << 10)); // add x0, x0, #imm
+				else
+				{
+					A64_EmitMovXImm64(text, 1, byteOff);
+					A64_EmitInsn(text, 0x8B010000); // add x0, x0, x1
+				}
+			}
+			else
+			{
+				EmitU8(text, 0x48); EmitU8(text, 0x05); EmitU32(text, (ehs::UInt_32)byteOff); // add rax, imm32
+			}
 		}
 	}
 	else
 	{
-		EmitU8(text, 0x48); EmitU8(text, 0x89); EmitU8(text, 0xC1); // mov rcx, rax (base)
-		if (indexLocal)
-			EmitLoadLocalZx(text, indexLocal->offset, (ehs::UInt_8)indexLocal->size);
-		else if (!EmitLoadGlobalToRax(compiler, text, indexGlobal))
-			return false;
-		if (elem > 1)
+		if (EmitIsAArch64())
 		{
-			EmitU8(text, 0x69); EmitU8(text, 0xC0); EmitU32(text, elem); // imul eax, eax, elem
+			A64_EmitMovXnXm(text, 1, 0); // x1 = base
+			if (indexLocal)
+				EmitLoadLocalZx(text, indexLocal->offset, (ehs::UInt_8)indexLocal->size);
+			else if (!EmitLoadGlobalToRax(compiler, text, indexGlobal))
+				return false;
+			if (elem > 1)
+			{
+				A64_EmitMovXImm64(text, 2, elem);
+				A64_EmitInsn(text, 0x9B027C00); // mul x0, x0, x2
+			}
+			A64_EmitInsn(text, 0x8B010000); // add x0, x0, x1
 		}
-		EmitU8(text, 0x48); EmitU8(text, 0x01); EmitU8(text, 0xC1); // add rcx, rax
-		EmitU8(text, 0x48); EmitU8(text, 0x89); EmitU8(text, 0xC8); // mov rax, rcx
+		else
+		{
+			EmitU8(text, 0x48); EmitU8(text, 0x89); EmitU8(text, 0xC1); // mov rcx, rax (base)
+			if (indexLocal)
+				EmitLoadLocalZx(text, indexLocal->offset, (ehs::UInt_8)indexLocal->size);
+			else if (!EmitLoadGlobalToRax(compiler, text, indexGlobal))
+				return false;
+			if (elem > 1)
+			{
+				EmitU8(text, 0x69); EmitU8(text, 0xC0); EmitU32(text, elem); // imul eax, eax, elem
+			}
+			EmitU8(text, 0x48); EmitU8(text, 0x01); EmitU8(text, 0xC1); // add rcx, rax
+			EmitU8(text, 0x48); EmitU8(text, 0x89); EmitU8(text, 0xC8); // mov rax, rcx
+		}
 	}
 
 	return true;
@@ -2802,7 +2837,12 @@ bool EmitEffectiveAddressExprIndexToRax(Compiler *compiler, Section *text, const
 	/* Evaluate index into rax, spill to rcx. */
 	if (!CompileExpressionToRax(compiler, text, lang, locals, indexExpr))
 		return false;
-	EmitU8(text, 0x48); EmitU8(text, 0x89); EmitU8(text, 0xC1); // mov rcx, rax (index)
+	if (EmitIsAArch64())
+		A64_EmitMovXnXm(text, 1, 0); // x1 = index
+	else
+	{
+		EmitU8(text, 0x48); EmitU8(text, 0x89); EmitU8(text, 0xC1); // mov rcx, rax (index)
+	}
 
 	if (local && LocalIsPointerLike(local))
 	{
@@ -2817,8 +2857,13 @@ bool EmitEffectiveAddressExprIndexToRax(Compiler *compiler, Section *text, const
 	}
 	else if (local && (local->typeName == "[]" || (local->size >= 1 && !local->typeName.Size())))
 	{
-		EmitU8(text, 0x48); EmitU8(text, 0x8D);
-		EmitRbpDisp(text, 0, local->offset);
+		if (EmitIsAArch64())
+			A64_EmitLeaLocal(text, 0, local->offset);
+		else
+		{
+			EmitU8(text, 0x48); EmitU8(text, 0x8D);
+			EmitRbpDisp(text, 0, local->offset);
+		}
 	}
 	else if (global && GlobalIsByteArray(global))
 	{
@@ -2828,11 +2873,23 @@ bool EmitEffectiveAddressExprIndexToRax(Compiler *compiler, Section *text, const
 	else
 		return false;
 
-	if (elem > 1)
+	if (EmitIsAArch64())
 	{
-		EmitU8(text, 0x48); EmitU8(text, 0x69); EmitU8(text, 0xC9); EmitU32(text, elem); // imul rcx, rcx, elem
+		if (elem > 1)
+		{
+			A64_EmitMovXImm64(text, 2, elem);
+			A64_EmitInsn(text, 0x9B027C21); // mul x1, x1, x2
+		}
+		A64_EmitInsn(text, 0x8B010000); // add x0, x0, x1
 	}
-	EmitU8(text, 0x48); EmitU8(text, 0x01); EmitU8(text, 0xC8); // add rax, rcx
+	else
+	{
+		if (elem > 1)
+		{
+			EmitU8(text, 0x48); EmitU8(text, 0x69); EmitU8(text, 0xC9); EmitU32(text, elem); // imul rcx, rcx, elem
+		}
+		EmitU8(text, 0x48); EmitU8(text, 0x01); EmitU8(text, 0xC8); // add rax, rcx
+	}
 	return true;
 }
 
@@ -4154,8 +4211,13 @@ bool CompileExpressionToRax(Compiler *compiler, Section *text, const Language *l
 				}
 				if (local->typeName == "[]")
 				{
-					EmitU8(text, 0x48); EmitU8(text, 0x8D);
-					EmitRbpDisp(text, 0, local->offset);
+					if (EmitIsAArch64())
+						A64_EmitLeaLocal(text, 0, local->offset);
+					else
+					{
+						EmitU8(text, 0x48); EmitU8(text, 0x8D);
+						EmitRbpDisp(text, 0, local->offset);
+					}
 					return true;
 				}
 				EmitLoadLocalZx(text, local->offset, local->size);
@@ -5125,7 +5187,12 @@ bool EmitSyscallArgValue(Compiler *compiler, Section *text, ehs::Vector<LocalVar
 			return false;
 		if (lit > 0xFFFFFFFFull)
 		{
-			EmitU8(text, 0x48); EmitU8(text, 0xB8); EmitU64(text, lit);
+			if (EmitIsAArch64())
+				A64_EmitMovX0Imm64(text, lit);
+			else
+			{
+				EmitU8(text, 0x48); EmitU8(text, 0xB8); EmitU64(text, lit);
+			}
 		}
 		else
 			EmitMovEaxImm32(text, (ehs::UInt_32)lit);
@@ -5148,9 +5215,18 @@ bool EmitSyscallArgValue(Compiler *compiler, Section *text, ehs::Vector<LocalVar
 		lit.SetAddress(dataOff);
 		lit.SetSize(str.Size() + 1);
 		compiler->AddSymbol((Symbol &&)lit);
-		ehs::UInt_64 immAt = text->Size() + 2;
-		EmitU8(text, 0x48); EmitU8(text, 0xB8); EmitU64(text, 0);
-		compiler->AddReloc({immAt, litName, RelocType::ABS64});
+		if (EmitIsAArch64())
+		{
+			ehs::UInt_64 immAt = text->Size();
+			A64_EmitMovXImm64(text, 0, 0);
+			compiler->AddReloc({immAt, litName, RelocType::ABS64});
+		}
+		else
+		{
+			ehs::UInt_64 immAt = text->Size() + 2;
+			EmitU8(text, 0x48); EmitU8(text, 0xB8); EmitU64(text, 0);
+			compiler->AddReloc({immAt, litName, RelocType::ABS64});
+		}
 		return true;
 	}
 
@@ -5166,8 +5242,13 @@ bool EmitSyscallArgValue(Compiler *compiler, Section *text, ehs::Vector<LocalVar
 			}
 			if (local->typeName == "[]")
 			{
-				EmitU8(text, 0x48); EmitU8(text, 0x8D);
-				EmitRbpDisp(text, 0, local->offset);
+				if (EmitIsAArch64())
+					A64_EmitLeaLocal(text, 0, local->offset);
+				else
+				{
+					EmitU8(text, 0x48); EmitU8(text, 0x8D);
+					EmitRbpDisp(text, 0, local->offset);
+				}
 				return true;
 			}
 
@@ -5179,8 +5260,13 @@ bool EmitSyscallArgValue(Compiler *compiler, Section *text, ehs::Vector<LocalVar
 
 			if (local->size > 1 && !local->typeName.Size())
 			{
-				EmitU8(text, 0x48); EmitU8(text, 0x8D);
-				EmitRbpDisp(text, 0, local->offset);
+				if (EmitIsAArch64())
+					A64_EmitLeaLocal(text, 0, local->offset);
+				else
+				{
+					EmitU8(text, 0x48); EmitU8(text, 0x8D);
+					EmitRbpDisp(text, 0, local->offset);
+				}
 				return true;
 			}
 
@@ -9617,20 +9703,25 @@ ehs::Vector<ehs::Byte> CompileIntoMachineCode(Compiler *compiler, const Language
 	}
 	else if (executable && targetOs == TargetOS::MacOS)
 	{
+		Symbol *exitProc = compiler->GetSymbol(SymbolType::FUNCTION, "exit");
+		if (!exitProc)
+		{
+			Symbol exitSym(SymbolType::FUNCTION, ehs::Str_8("exit"), 0);
+			exitSym.SetExternal(true);
+			exitSym.SetParentName(ehs::Str_8("/usr/lib/libSystem.B.dylib"));
+			compiler->AddSymbol((Symbol &&)exitSym);
+		}
+
 		EmitXorEdi(text);
 		startCallAt = text->Size();
 		EmitCallRel32(text, 0);
-		EmitMovRdiRax(text);
 		if (EmitIsAArch64())
-		{
-			A64_EmitMovXImm64(text, 16, 1); // Darwin exit
-			A64_EmitDarwinSyscall(text);
-		}
+			A64_EmitMovXnXm(text, 0, 0);
 		else
-		{
-			EmitMovEaxImm32(text, 536870913); // 0x2000001 exit
-			EmitSyscall(text);
-		}
+			EmitMovRdiRax(text);
+		exitCallAt = text->Size();
+		EmitCallRel32(text, 0);
+		compiler->AddReloc({EmitCallRelocOffset(exitCallAt), ehs::Str_8("exit"), RelocType::CALL_REL32});
 	}
 	else if (executable)
 	{

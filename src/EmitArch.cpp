@@ -288,7 +288,14 @@ void A64_EmitAddW0W1(Section *sect)
 
 void A64_EmitTestX0(Section *sect)
 {
-	A64_EmitInsn(sect, 0xEA1F001F); // tst x0, x0  (ands xzr, x0, x0)
+	A64_EmitInsn(sect, 0xEA00001F); // tst x0, x0  (ands xzr, x0, x0)
+}
+
+static void A64_EmitCsetCond(Section *sect, ehs::UInt_8 cond)
+{
+	/* CSET Wd, cond is CSINC Wd, WZR, WZR, invert(cond). Invert is XOR 1. */
+	cond = (ehs::UInt_8)(cond ^ 1);
+	A64_EmitInsn(sect, 0x1A9F07E0u | ((ehs::UInt_32)cond << 12));
 }
 
 void A64_EmitSetccW0(Section *sect, ehs::UInt_8 x86SetOpcode)
@@ -306,7 +313,7 @@ void A64_EmitSetccW0(Section *sect, ehs::UInt_8 x86SetOpcode)
 	case 0x97: cond = 0x8; break; // HI
 	default: cond = 0x0; break;
 	}
-	A64_EmitInsn(sect, 0x1A9F07E0u | ((ehs::UInt_32)cond << 12)); // cset w0, cond
+	A64_EmitCsetCond(sect, cond);
 }
 
 void A64_EmitCmpX0Imm64(Section *sect, ehs::UInt_64 value)
@@ -488,7 +495,7 @@ void A64_EmitFloatCmp(Section *sect, ehs::UInt_8 width)
 
 void A64_EmitCsetW0(Section *sect, ehs::UInt_8 cond)
 {
-	A64_EmitInsn(sect, 0x1A9F07E0u | ((ehs::UInt_32)cond << 12));
+	A64_EmitCsetCond(sect, cond);
 }
 
 void A64_EmitIntToFloat(Section *sect, ehs::UInt_8 width, bool uns, bool int64)

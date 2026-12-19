@@ -1,3 +1,5 @@
+Extern "/usr/lib/libSystem.B.dylib" UInt_64 mmap(UInt_64 addr, UInt_64 size, UInt_64 prot, UInt_64 flags, UInt_64 fd, UInt_64 offset)
+
 Namespace ehs
 {
 	Namespace Heap
@@ -10,7 +12,7 @@ Namespace ehs
 			UInt_64 pages = size + 4095
 			pages = pages / 4096
 			pages = pages * 4096
-			Return Syscall(536871109, 0, pages, 3, 4098, none, 0)
+			Return mmap(0, pages, 3, 4098, none, 0)
 		}
 
 		Void OperatorDelete(UInt_64 ptr)

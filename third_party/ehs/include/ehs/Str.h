@@ -1115,47 +1115,35 @@ namespace ehs
 		Vector<Str> ParseArgs() const
         {
 	        Vector<Str> args;
-        	T *quoteStart = nullptr;
-        	T *spaceStart = nullptr;
+		if (!data || !size)
+			return args;
 
-        	for (T *i = data; i <= data + size; ++i)
-        	{
-        		if (*i == '\"' && !spaceStart)
-        		{
-        			if (quoteStart)
-        			{
-        				args.Push(Str(quoteStart, i - quoteStart));
-        				quoteStart = nullptr;
-        			}
-        			else
-        			{
-        				if (i + 1 < &data[size - 1])
-        					quoteStart = i + 1;
-        				else
-        					args.Push({});
-        			}
-        		}
-        		else if (*i == ' ' && !quoteStart)
-        		{
-        			if (spaceStart)
-        			{
-        				args.Push(Str(spaceStart, i - spaceStart));
-        				spaceStart = i + 1;
-        			}
-        			else
-        			{
-        				if (i + 1 < &data[size - 1])
-        					spaceStart = i + 1;
-        				else
-        					args.Push({});
-        			}
-        		}
-        	}
+		N i = 0;
+		while (i < size)
+		{
+			while (i < size && (data[i] == (T)' ' || data[i] == (T)'\t'))
+				++i;
+			if (i >= size)
+				break;
 
-        	if (quoteStart)
-        		args.Push(Str(quoteStart, &data[size - 1] - (quoteStart - 1)));
-        	else if (spaceStart)
-        		args.Push(Str(spaceStart, &data[size - 1] - (spaceStart - 1)));
+			if (data[i] == (T)'"')
+			{
+				++i;
+				N start = i;
+				while (i < size && data[i] != (T)'"')
+					++i;
+				args.Push(Str(&data[start], i - start));
+				if (i < size)
+					++i;
+			}
+			else
+			{
+				N start = i;
+				while (i < size && data[i] != (T)' ' && data[i] != (T)'\t')
+					++i;
+				args.Push(Str(&data[start], i - start));
+			}
+		}
 
         	return args;
         }
