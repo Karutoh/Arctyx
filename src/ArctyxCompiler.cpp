@@ -149,6 +149,8 @@ ehs::Str_8 ResolveIncludePath(const ehs::Str_8 &fromFile, const ehs::Str_8 &incl
 	return dir + path;
 }
 
+bool LoadLibraryPath(Compiler *compiler, const ehs::Str_8 &libraryPath, const ehs::Str_8 &errFile, ehs::UInt_64 errLine);
+
 ehs::Str_8 ResolveLibraryPath(const ehs::Str_8 &fromFile, const ehs::Str_8 &libraryPath)
 {
 	ehs::Str_8 path = libraryPath;
@@ -319,7 +321,7 @@ bool LineEmitsTokens(const ehs::Str_8 &line, bool &inBlockComment)
 	return emitted;
 }
 
-/* Expand #include/#library into out. Maps each emitted line to filePath:origLine for DWARF. */
+/* Expand #include into out. Maps each emitted line to filePath:origLine for DWARF. */
 bool AppendIncludes(Compiler *compiler, const ehs::Str_8 &filePath, const ehs::Str_8 &code, SourceBuf &out)
 {
 	if (!compiler->AddIncluded(filePath))
@@ -347,53 +349,8 @@ bool AppendIncludes(Compiler *compiler, const ehs::Str_8 &filePath, const ehs::S
 
 		if (MatchDirective(line, trim, libraryDir))
 		{
-			ehs::Str_8 libraryName;
-			if (!ParseDirectivePath(line, trim, libraryDir, filePath, origLine, libraryName))
-				return false;
-
-			ehs::Str_8 libraryPath = ResolveLibraryPath(filePath, libraryName);
-			TargetOS libOs = Target::DetectFromPath(libraryPath);
-			if (!Target::RequireTargetMatch(libOs, compiler->GetTargetOS(), libraryPath))
-				return false;
-
-			if (!compiler->HasIncluded(libraryPath))
-			{
-				compiler->AddIncluded(libraryPath);
-				ehs::Console::Write_8("  Loading library " + libraryPath + "...");
-
-				ehs::Str_8 lower = libraryPath.GetLower();
-				bool sharedLib = false;
-				if (lower.Size() >= 3 && ehs::Str_8(&lower[lower.Size() - 3], 3) == ".so")
-					sharedLib = true;
-				if (lower.Size() >= 4 && ehs::Str_8(&lower[lower.Size() - 4], 4) == ".dll")
-					sharedLib = true;
-				if (lower.Size() >= 6 && ehs::Str_8(&lower[lower.Size() - 6], 6) == ".dylib")
-					sharedLib = true;
-
-				ArctyxLib lib;
-				if (sharedLib)
-				{
-					if (!Linker::ReadSharedMetadata(libraryPath, lib))
-					{
-						LangErrAt(filePath, origLine, "Could not read shared library \"" + libraryPath + "\".");
-						return false;
-					}
-					ehs::Str_8 soname = libraryPath;
-					for (ehs::UInt_64 s = 0; s < libraryPath.Size(); ++s)
-						if (libraryPath[s] == '/' || libraryPath[s] == '\\')
-							soname = ehs::Str_8(&libraryPath[s + 1], libraryPath.Size() - s - 1);
-					compiler->AddSharedLibrary((ArctyxLib &&)lib, (ehs::Str_8 &&)soname);
-				}
-				else
-				{
-					if (!lib.ReadFile(libraryPath))
-					{
-						LangErrAt(filePath, origLine, "Could not open library \"" + libraryPath + "\".");
-						return false;
-					}
-					compiler->AddLibrary((ArctyxLib &&)lib);
-				}
-			}
+			LangErrAt(filePath, origLine, "#library was removed; pass the library on the command line or list library= in the project file.");
+			return false;
 		}
 		else if (MatchDirective(line, trim, includeDir))
 		{
@@ -419,6 +376,53 @@ bool AppendIncludes(Compiler *compiler, const ehs::Str_8 &filePath, const ehs::S
 		lineStart = i + 1;
 	}
 
+	return true;
+}
+
+bool LoadLibraryPath(Compiler *compiler, const ehs::Str_8 &libraryPath, const ehs::Str_8 &errFile, ehs::UInt_64 errLine)
+{
+	TargetOS libOs = Target::DetectFromPath(libraryPath);
+	if (!Target::RequireTargetMatch(libOs, compiler->GetTargetOS(), libraryPath))
+		return false;
+
+	if (compiler->HasIncluded(libraryPath))
+		return true;
+
+	compiler->AddIncluded(libraryPath);
+	ehs::Console::Write_8("  Loading library " + libraryPath + "...");
+
+	ehs::Str_8 lower = libraryPath.GetLower();
+	bool sharedLib = false;
+	if (lower.Size() >= 3 && ehs::Str_8(&lower[lower.Size() - 3], 3) == ".so")
+		sharedLib = true;
+	if (lower.Size() >= 4 && ehs::Str_8(&lower[lower.Size() - 4], 4) == ".dll")
+		sharedLib = true;
+	if (lower.Size() >= 6 && ehs::Str_8(&lower[lower.Size() - 6], 6) == ".dylib")
+		sharedLib = true;
+
+	ArctyxLib lib;
+	if (sharedLib)
+	{
+		if (!Linker::ReadSharedMetadata(libraryPath, lib))
+		{
+			LangErrAt(errFile, errLine, "Could not read shared library \"" + libraryPath + "\".");
+			return false;
+		}
+		ehs::Str_8 soname = libraryPath;
+		for (ehs::UInt_64 s = 0; s < libraryPath.Size(); ++s)
+			if (libraryPath[s] == '/' || libraryPath[s] == '\\')
+				soname = ehs::Str_8(&libraryPath[s + 1], libraryPath.Size() - s - 1);
+		compiler->AddSharedLibrary((ArctyxLib &&)lib, (ehs::Str_8 &&)soname);
+	}
+	else
+	{
+		if (!lib.ReadFile(libraryPath))
+		{
+			LangErrAt(errFile, errLine, "Could not open library \"" + libraryPath + "\".");
+			return false;
+		}
+		compiler->AddLibrary((ArctyxLib &&)lib);
+	}
 	return true;
 }
 
@@ -783,6 +787,16 @@ ehs::Vector<Token> CompileIntoTokens(Compiler *compiler, const Language *lang, c
 	}
 
 	ehs::Console::Write_8("  Processing includes...");
+	const ehs::Array<ehs::Str_8> &linkLibraries = compiler->GetLinkLibraries();
+	for (ehs::UInt_64 li = 0; li < linkLibraries.Size(); ++li)
+	{
+		ehs::Str_8 libraryPath = ResolveLibraryPath(sourcePath, linkLibraries[li]);
+		if (!LoadLibraryPath(compiler, libraryPath, sourcePath, 0))
+		{
+			LangErr("Library link failed.");
+			return {};
+		}
+	}
 	ehs::Str_8 mainUnit = ProcessIncludes(compiler, sourcePath, code);
 	if (!mainUnit.Size() && code.Size())
 	{

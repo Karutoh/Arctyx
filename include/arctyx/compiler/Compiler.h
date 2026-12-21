@@ -41,6 +41,7 @@ private:
 	ehs::Array<Section> sections;
 	ehs::Array<ehs::UInt_64> includedIds;
 	ehs::Array<ArctyxLib> libraries;
+	ehs::Array<ehs::Str_8> linkLibraries;
 	ehs::Array<Relocation> relocs;
 	ehs::UInt_64 libraryTextSize;
 	ehs::UInt_64 libraryDataSize;
@@ -125,6 +126,10 @@ public:
 	/// Symbols whose final name component matches `shortName`.
 	void CollectByShortName(const SymbolType &type, const ehs::Str_8 &shortName,
 		ehs::Array<ehs::UInt_32> &out) const;
+
+	void AddLinkLibrary(ehs::Str_8 path);
+
+	const ehs::Array<ehs::Str_8> &GetLinkLibraries() const;
 
 	bool AddLibrary(ArctyxLib lib);
 

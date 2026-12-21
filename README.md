@@ -64,23 +64,29 @@ bash scripts/package-release.sh build dist/arctyx .
 
 ## Usage
 
-Flags come before the input path. The output path is positional.
+Flags come before the input path. Libraries are listed before the source. `-o` names the output.
 
 ```text
-ArctyxTools [options] <input> [output]
+ArctyxTools [options] [-o output] [library ...] <input>
 ```
 
-`<input>` may be an `.arc` source file or an `.arctyx` project file. A project file supplies `entry`, `output`, `arch`, `target`, and `mode`. `mode=debug` enables debug information. Optional `gui=1` selects the Windows GUI subsystem, and optional `heap=` names a heap unit relative to the project file. Flags on the command line override the matching project values.
+`<input>` may be an `.arc` source file or an `.arctyx` project file. A project file supplies `entry`, `output`, `arch`, `target`, `mode`, and `kind`. `mode=debug` enables debug information. `kind=library` writes a static library and `kind=shared` writes a shared library. Optional `gui=1` selects the Windows GUI subsystem, optional `heap=` names a heap unit relative to the project file, and `library=` lists link libraries. Flags on the command line override the matching project values.
 
 | Option | Meaning |
 | --- | --- |
 | `--arch x64\|aarch64` | Target architecture. Default is the host architecture. |
 | `--target linux\|windows\|macos` | Target OS. Default is the host OS. |
 | `--heap <path>` | Heap unit used by `New`, `Del`, and `DelArr`. Relative paths resolve from the source file. Omit this flag to load `Heap` next to `ArctyxTools`. A project build copies the `Heap_*.arc` units into the build directory. |
+| `--entry <path>` | Project entry source. Relative paths resolve from the project file. |
+| `--executable` | Write an executable. Overrides a project `kind`. |
 | `--library` | Write a static `.arclib` library. Default output is `out.arclib`. |
 | `--shared` | Write a shared library. Default output is `out.so`, `out.dll`, or `out.dylib`. |
-| `-g`, `--debug` | Emit debug information. |
-| `--gui` | Windows GUI subsystem. The process does not inherit or allocate a console. |
+| `-o <path>`, `--output <path>` | Output path. |
+| `--link <path>` | Link against a compiled `.arclib`, `.so`, `.dll`, or `.dylib`. Repeat for each library. A library may also be listed as an input before the source. CLI libraries replace a project's `library=` list. |
+| `-g`, `--debug` | Emit debug information. Overrides project `mode=release`. |
+| `--release` | Omit debug information. Overrides project `mode=debug`. |
+| `--gui` | Windows GUI subsystem. The process does not inherit or allocate a console. Overrides project `gui=0`. |
+| `--console` | Windows console subsystem. Overrides project `gui=1`. |
 
 With no arguments, the tool compiles `../Main.arc` to `Main`.
 
@@ -102,6 +108,7 @@ Project file:
 
 ```bash
 ./build/ArctyxTools path/to/ASL.arctyx
+./build/ArctyxTools --target linux --release -o /tmp/ASL path/to/ASL.arctyx
 ```
 
 Windows executables use the console subsystem with a detached allocation policy, so launching them does not create a console window and Command Prompt waits for them to finish. `ehs::Console` writes to inherited console handles, attaches to a parent terminal, or calls `AllocConsole` when the process has no console. `--gui` selects the GUI subsystem; those programs use the same attach and allocate path. Shared libraries keep the console subsystem.
@@ -110,7 +117,7 @@ Static library, then a program that consumes it:
 
 ```bash
 ./build/ArctyxTools --library tests/templates_lib.arc templates_slot.arclib
-./build/ArctyxTools tests/templates_use.arc templates_use
+./build/ArctyxTools -o templates_use templates_slot.arclib tests/templates_use.arc
 ```
 
 Shared library:
@@ -144,11 +151,16 @@ Compiler usage and the language reference are in the [GitHub wiki](https://githu
 
 ```text
 #include "path/to/unit.arc"
-#library "path/to/unit"
-#library "path/to/unit.so"
 ```
 
-`#include` splices source. `#library` loads a compiled `.arclib`, `.so`, `.dll`, or `.dylib`. Paths are resolved relative to the file that contains the directive. `.arc` and `.arclib` extensions may be omitted.
+`#include` splices source. The path is resolved relative to the file that contains the directive. The `.arc` extension may be omitted.
+
+Link a compiled `.arclib`, `.so`, `.dll`, or `.dylib` on the command line:
+
+```bash
+./build/ArctyxTools -g -o ./app.exe ./math.arclib ./app.arc
+./build/ArctyxTools -g -o ./app.exe ./math.dll ./app.arc
+```
 
 ## Language
 
@@ -241,7 +253,7 @@ UInt_64 x, y = Pair(10, 20)
 
 ### Libraries and FFI
 
-`--library` writes `.arclib`. `--shared` writes a native shared library and embeds Arctyx metadata so another Arctyx program can `#library` it.
+`--library` writes `.arclib`. `--shared` writes a native shared library and embeds Arctyx metadata so another Arctyx program can link it.
 
 `Extern "lib"` calls a C ABI export. `Syscall` is available on Linux. macOS programs should call `/usr/lib/libSystem.B.dylib` through `Extern`; Darwin does not provide a stable syscall ABI.
 

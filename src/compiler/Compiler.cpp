@@ -84,7 +84,8 @@ Compiler::Compiler(Compiler &&other) noexcept
 	globalSymbols((ehs::Array<Symbol> &&)other.globalSymbols),
 	symbolIndex(other.symbolIndex), shortNameIndex(other.shortNameIndex),
 	sections((ehs::Array<Section> &&)other.sections), includedIds((ehs::Array<ehs::UInt_64> &&)other.includedIds),
-	libraries((ehs::Array<ArctyxLib> &&)other.libraries), relocs((ehs::Array<Relocation> &&)other.relocs),
+	libraries((ehs::Array<ArctyxLib> &&)other.libraries),
+	linkLibraries((ehs::Array<ehs::Str_8> &&)other.linkLibraries), relocs((ehs::Array<Relocation> &&)other.relocs),
 	libraryTextSize(other.libraryTextSize), libraryDataSize(other.libraryDataSize),
 	templateSource((ehs::Str_8 &&)other.templateSource)
 {
@@ -104,7 +105,7 @@ Compiler::Compiler(const Compiler &other)
 	targetOs(other.targetOs), mode(other.mode), debugEnabled(other.debugEnabled), guiSubsystem(other.guiSubsystem), debugInfo(other.debugInfo),
 	globalSymbols(other.globalSymbols), symbolIndex(other.symbolIndex), shortNameIndex(other.shortNameIndex),
 	sections(other.sections), includedIds(other.includedIds),
-	libraries(other.libraries), relocs(other.relocs), libraryTextSize(other.libraryTextSize),
+	libraries(other.libraries), linkLibraries(other.linkLibraries), relocs(other.relocs), libraryTextSize(other.libraryTextSize),
 	libraryDataSize(other.libraryDataSize), templateSource(other.templateSource)
 {
 }
@@ -132,6 +133,7 @@ Compiler &Compiler::operator=(Compiler &&other) noexcept
 	sections = (ehs::Array<Section> &&)other.sections;
 	includedIds = (ehs::Array<ehs::UInt_64> &&)other.includedIds;
 	libraries = (ehs::Array<ArctyxLib> &&)other.libraries;
+	linkLibraries = (ehs::Array<ehs::Str_8> &&)other.linkLibraries;
 	relocs = (ehs::Array<Relocation> &&)other.relocs;
 	libraryTextSize = other.libraryTextSize;
 	libraryDataSize = other.libraryDataSize;
@@ -171,6 +173,7 @@ Compiler &Compiler::operator=(const Compiler &other)
 	sections = other.sections;
 	includedIds = other.includedIds;
 	libraries = other.libraries;
+	linkLibraries = other.linkLibraries;
 	relocs = other.relocs;
 	libraryTextSize = other.libraryTextSize;
 	libraryDataSize = other.libraryDataSize;
@@ -402,6 +405,17 @@ void Compiler::CollectByShortName(const SymbolType &type, const ehs::Str_8 &shor
 		if (match)
 			out.Push((*ids)[i]);
 	}
+}
+
+void Compiler::AddLinkLibrary(ehs::Str_8 path)
+{
+	if (path.Size())
+		linkLibraries.Push((ehs::Str_8 &&)path);
+}
+
+const ehs::Array<ehs::Str_8> &Compiler::GetLinkLibraries() const
+{
+	return linkLibraries;
 }
 
 bool Compiler::AddLibrary(ArctyxLib lib)

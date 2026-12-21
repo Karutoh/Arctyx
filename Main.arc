@@ -1,4 +1,4 @@
-#library "std/Console"
+#include "std/Console.arc"
 
 Namespace ehs
 {

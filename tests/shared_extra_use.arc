@@ -1,5 +1,3 @@
-#library "shared_extra.so"
-
 #include "../std/Console.arc"
 
 UInt_8 Main(Const Char_8 *args)

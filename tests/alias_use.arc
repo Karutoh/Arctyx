@@ -1,5 +1,3 @@
-#library "alias_slot"
-
 #include "../std/Console.arc"
 
 UInt_8 Main(Const Char_8 *args)

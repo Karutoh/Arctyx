@@ -12,6 +12,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 #else
+#include <direct.h>
 #include <io.h>
 #endif
 #if defined(__APPLE__)
@@ -109,6 +110,12 @@ static bool PathExists(const ehs::Str_8 &path)
 #endif
 }
 
+static bool IsLibraryFile(const ehs::Str_8 &path)
+{
+	return EndsWithIgnoreCase(path, ".arclib") || EndsWithIgnoreCase(path, ".so") ||
+		EndsWithIgnoreCase(path, ".dll") || EndsWithIgnoreCase(path, ".dylib");
+}
+
 static ehs::Str_8 DirectoryOf(const ehs::Str_8 &path)
 {
 	ehs::UInt_64 slash = 0;
@@ -139,6 +146,35 @@ static bool IsAbsolutePath(const ehs::Str_8 &path)
 	return false;
 }
 
+static ehs::Str_8 CurrentDir()
+{
+	char buf[4096];
+#if defined(_WIN32)
+	if (!_getcwd(buf, 4096))
+		return {};
+#else
+	if (!getcwd(buf, 4096))
+		return {};
+#endif
+	ehs::Str_8 dir = buf;
+	if (!dir.Size())
+		return dir;
+	char last = dir[dir.Size() - 1];
+	if (last != '/' && last != '\\')
+		dir += "/";
+	return dir;
+}
+
+static ehs::Str_8 ResolveCwdPath(const ehs::Str_8 &path)
+{
+	if (!path.Size() || IsAbsolutePath(path))
+		return path;
+	ehs::Str_8 dir = CurrentDir();
+	if (!dir.Size())
+		return path;
+	return dir + path;
+}
+
 static ehs::Str_8 JoinPath(const ehs::Str_8 &dir, const ehs::Str_8 &rel)
 {
 	if (!rel.Size())
@@ -159,6 +195,44 @@ static bool TruthyValue(const ehs::Str_8 &value)
 		EqualsIgnoreCase(value, "yes") || EqualsIgnoreCase(value, "gui");
 }
 
+static bool ParseKindValue(const ehs::Str_8 &value, bool &libraryMode, bool &sharedMode)
+{
+	if (EqualsIgnoreCase(value, "executable") || EqualsIgnoreCase(value, "exe"))
+	{
+		libraryMode = false;
+		sharedMode = false;
+		return true;
+	}
+	if (EqualsIgnoreCase(value, "library") || EqualsIgnoreCase(value, "static"))
+	{
+		libraryMode = true;
+		sharedMode = false;
+		return true;
+	}
+	if (EqualsIgnoreCase(value, "shared"))
+	{
+		libraryMode = false;
+		sharedMode = true;
+		return true;
+	}
+	return false;
+}
+
+static bool EndsWithKnownOutputExt(const ehs::Str_8 &path)
+{
+	return EndsWithIgnoreCase(path, ".exe") || EndsWithIgnoreCase(path, ".arclib") ||
+		EndsWithIgnoreCase(path, ".dll") || EndsWithIgnoreCase(path, ".so") ||
+		EndsWithIgnoreCase(path, ".dylib");
+}
+
+static int FailCli(const ehs::Str_8 &message)
+{
+	ehs::Console::Write_8(message);
+	Arctyx::Uninitialize();
+	ehs::Uninitialize();
+	return 1;
+}
+
 struct ProjectBuild
 {
 	ehs::Str_8 name;
@@ -168,6 +242,8 @@ struct ProjectBuild
 	ehs::Str_8 target;
 	ehs::Str_8 mode;
 	ehs::Str_8 heap;
+	ehs::Str_8 kind;
+	ehs::Vector<ehs::Str_8> libraries;
 	bool gui = false;
 	bool sawGui = false;
 };
@@ -229,6 +305,10 @@ static bool LoadProjectFile(const ehs::Str_8 &path, ProjectBuild &project, ehs::
 			project.mode = value;
 		else if (EqualsIgnoreCase(key, "heap"))
 			project.heap = value;
+		else if (EqualsIgnoreCase(key, "kind"))
+			project.kind = value;
+		else if (EqualsIgnoreCase(key, "library"))
+			project.libraries.Push(value);
 		else if (EqualsIgnoreCase(key, "gui"))
 		{
 			project.sawGui = true;
@@ -259,18 +339,36 @@ int main()
 	TargetOS targetOs = Target::Host();
 	bool libraryMode = false;
 	bool sharedMode = false;
+	ehs::Vector<ehs::Str_8> linkLibraries;
 	bool targetSet = false;
 	bool archSet = false;
 	bool debugEnabled = false;
+	bool debugSet = false;
 	bool guiSubsystem = false;
+	bool guiSet = false;
+	bool kindSet = false;
+	bool outputSet = false;
+	bool linksSet = false;
+	bool heapSet = false;
+	ehs::Str_8 entryOverride;
 
 	ehs::Vector<ehs::Str_8> args = ehs::Console::GetArgs_8();
+	ehs::Vector<ehs::Str_8> files;
 	ehs::UInt_64 argi = 1;
 	while (argi < args.Size())
 	{
 		if (args[argi] == "-g" || args[argi] == "--debug")
 		{
 			debugEnabled = true;
+			debugSet = true;
+			++argi;
+			continue;
+		}
+
+		if (args[argi] == "--release")
+		{
+			debugEnabled = false;
+			debugSet = true;
 			++argi;
 			continue;
 		}
@@ -278,6 +376,24 @@ int main()
 		if (args[argi] == "--gui")
 		{
 			guiSubsystem = true;
+			guiSet = true;
+			++argi;
+			continue;
+		}
+
+		if (args[argi] == "--console")
+		{
+			guiSubsystem = false;
+			guiSet = true;
+			++argi;
+			continue;
+		}
+
+		if (args[argi] == "--executable")
+		{
+			libraryMode = false;
+			sharedMode = false;
+			kindSet = true;
 			++argi;
 			continue;
 		}
@@ -285,13 +401,17 @@ int main()
 		if (args[argi] == "--library")
 		{
 			libraryMode = true;
+			sharedMode = false;
+			kindSet = true;
 			++argi;
 			continue;
 		}
 
 		if (args[argi] == "--shared")
 		{
+			libraryMode = false;
 			sharedMode = true;
+			kindSet = true;
 			++argi;
 			continue;
 		}
@@ -300,12 +420,7 @@ int main()
 		{
 			++argi;
 			if (argi >= args.Size())
-			{
-				ehs::Console::Write_8("Missing name after --arch (e.g. x64, aarch64).");
-				Arctyx::Uninitialize();
-				ehs::Uninitialize();
-				return 1;
-			}
+				return FailCli("Missing name after --arch (e.g. x64, aarch64).");
 
 			archName = args[argi++].RemoveAll("\"");
 			archSet = true;
@@ -316,22 +431,23 @@ int main()
 		{
 			++argi;
 			if (argi >= args.Size())
-			{
-				ehs::Console::Write_8("Missing OS after --target (linux|windows|macos).");
-				Arctyx::Uninitialize();
-				ehs::Uninitialize();
-				return 1;
-			}
+				return FailCli("Missing OS after --target (linux|windows|macos).");
 
 			targetOs = Target::Parse(args[argi++].RemoveAll("\""));
 			if (targetOs == TargetOS::Unknown)
-			{
-				ehs::Console::Write_8("Unknown --target; use linux, windows, or macos.");
-				Arctyx::Uninitialize();
-				ehs::Uninitialize();
-				return 1;
-			}
+				return FailCli("Unknown --target; use linux, windows, or macos.");
 			targetSet = true;
+			continue;
+		}
+
+		if (args[argi] == "--link")
+		{
+			++argi;
+			if (argi >= args.Size())
+				return FailCli("Missing path after --link.");
+
+			linkLibraries.Push(args[argi++].RemoveAll("\""));
+			linksSet = true;
 			continue;
 		}
 
@@ -339,28 +455,76 @@ int main()
 		{
 			++argi;
 			if (argi >= args.Size())
-			{
-				ehs::Console::Write_8("Missing path after --heap.");
-				Arctyx::Uninitialize();
-				ehs::Uninitialize();
-				return 1;
-			}
+				return FailCli("Missing path after --heap.");
 
 			heapPath = args[argi++].RemoveAll("\"");
+			heapSet = true;
+			continue;
+		}
+
+		if (args[argi] == "--entry")
+		{
+			++argi;
+			if (argi >= args.Size())
+				return FailCli("Missing path after --entry.");
+
+			entryOverride = args[argi++].RemoveAll("\"");
+			continue;
+		}
+
+		if (args[argi] == "-o" || args[argi] == "--output")
+		{
+			++argi;
+			if (argi >= args.Size())
+				return FailCli("Missing path after -o.");
+
+			outputPath = args[argi++].RemoveAll("\"");
+			outputSet = true;
 			continue;
 		}
 
 		break;
 	}
 
-	bool outputSet = false;
+	while (argi < args.Size())
+		files.Push(args[argi++].RemoveAll("\""));
+
 	bool projectBuild = false;
-	if (args.Size() > argi)
-		inputPath = args[argi++].RemoveAll("\"");
-	if (args.Size() > argi)
+
+	if (outputSet)
 	{
-		outputPath = args[argi].RemoveAll("\"");
-		outputSet = true;
+		if (!files.Size())
+			return FailCli("Missing input after -o.");
+
+		inputPath = files[files.Size() - 1];
+		for (ehs::UInt_64 fi = 0; fi + 1 < files.Size(); ++fi)
+		{
+			if (!IsLibraryFile(files[fi]))
+				return FailCli("Expected a library before the source: " + files[fi]);
+			linkLibraries.Push(ResolveCwdPath(files[fi]));
+			linksSet = true;
+		}
+	}
+	else if (files.Size())
+	{
+		ehs::UInt_64 fi = 0;
+		while (fi < files.Size() && IsLibraryFile(files[fi]))
+		{
+			linkLibraries.Push(ResolveCwdPath(files[fi]));
+			linksSet = true;
+			++fi;
+		}
+		if (fi >= files.Size())
+			return FailCli("Missing source after library inputs.");
+
+		inputPath = files[fi++];
+		if (fi < files.Size())
+		{
+			outputPath = files[fi++];
+			outputSet = true;
+		}
+		if (fi < files.Size())
+			return FailCli("Unexpected argument: " + files[fi]);
 	}
 
 	if (EndsWithIgnoreCase(inputPath, ".arctyx"))
@@ -393,14 +557,32 @@ int main()
 			}
 			targetSet = true;
 		}
-		if (!debugEnabled && EqualsIgnoreCase(project.mode, "debug"))
+		if (!debugSet && EqualsIgnoreCase(project.mode, "debug"))
 			debugEnabled = true;
-		if (!guiSubsystem && project.sawGui)
+		if (!guiSet && project.sawGui)
 			guiSubsystem = project.gui;
-		if (!heapPath.Size() && project.heap.Size())
+		if (!kindSet && project.kind.Size())
+		{
+			if (!ParseKindValue(project.kind, libraryMode, sharedMode))
+			{
+				ehs::Console::Write_8("Unknown project kind \"" + project.kind + "\"; use executable, library, or shared.");
+				Arctyx::Uninitialize();
+				ehs::Uninitialize();
+				return 1;
+			}
+		}
+		if (!heapSet && project.heap.Size())
 			heapPath = JoinPath(projectDir, project.heap);
+		if (!linksSet)
+		{
+			for (ehs::UInt_64 li = 0; li < project.libraries.Size(); ++li)
+				linkLibraries.Push(JoinPath(projectDir, project.libraries[li]));
+		}
 
-		inputPath = JoinPath(projectDir, project.entry);
+		ehs::Str_8 entryPath = project.entry;
+		if (entryOverride.Size())
+			entryPath = entryOverride;
+		inputPath = JoinPath(projectDir, entryPath);
 		if (!outputSet)
 		{
 			if (project.output.Size())
@@ -418,15 +600,32 @@ int main()
 	if (!outputSet)
 	{
 		if (libraryMode)
-			outputPath = "out.arclib";
+		{
+			if (projectBuild && !EndsWithKnownOutputExt(outputPath))
+				outputPath += ".arclib";
+			else if (!projectBuild)
+				outputPath = "out.arclib";
+		}
 		else if (sharedMode)
 		{
-			if (targetOs == TargetOS::Windows)
-				outputPath = "out.dll";
-			else if (targetOs == TargetOS::MacOS)
-				outputPath = "out.dylib";
-			else
-				outputPath = "out.so";
+			if (!projectBuild)
+			{
+				if (targetOs == TargetOS::Windows)
+					outputPath = "out.dll";
+				else if (targetOs == TargetOS::MacOS)
+					outputPath = "out.dylib";
+				else
+					outputPath = "out.so";
+			}
+			else if (!EndsWithKnownOutputExt(outputPath))
+			{
+				if (targetOs == TargetOS::Windows)
+					outputPath += ".dll";
+				else if (targetOs == TargetOS::MacOS)
+					outputPath += ".dylib";
+				else
+					outputPath += ".so";
+			}
 		}
 		else if (projectBuild && targetOs == TargetOS::Windows &&
 			!EndsWithIgnoreCase(outputPath, ".exe"))
@@ -446,6 +645,7 @@ int main()
 		return 1;
 	}
 	(void)archSet;
+	(void)heapSet;
 
 	ehs::Str_8 sourceRequest = inputPath;
 	ehs::Str_8 selectError;
@@ -485,6 +685,8 @@ int main()
 		arctyxCompiler.SetMode(CompileMode::Shared);
 	if (heapPath.Size())
 		arctyxCompiler.SetHeapPath((ehs::Str_8 &&)heapPath);
+	for (ehs::UInt_64 li = 0; li < linkLibraries.Size(); ++li)
+		arctyxCompiler.AddLinkLibrary(linkLibraries[li]);
 
 	ehs::Console::Write_8("Compiling " + inputPath + " → " + outputPath +
 		" (arch " + archName + ", target " + Target::Name(targetOs) +
