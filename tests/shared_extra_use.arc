@@ -26,6 +26,6 @@ UInt_8 Main(const Char_8 *args)
 		Return 5
 
 	Char_8 msg[] = "shared extra ok"
-	Console.WriteLn(msg, 15)
+	ehs::Console::WriteLn(msg, 15)
 	Return 0
 }

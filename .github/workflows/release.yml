@@ -48,25 +48,13 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y cmake g++ ninja-build
 
-      - name: Install MSYS2 MinGW
-        if: matrix.windows
-        uses: msys2/setup-msys2@v2
-        with:
-          msystem: UCRT64
-          update: true
-          install: >-
-            mingw-w64-ucrt-x86_64-gcc
-            mingw-w64-ucrt-x86_64-cmake
-            mingw-w64-ucrt-x86_64-ninja
-
       - name: Configure
         if: matrix.windows == false
         run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 
       - name: Configure Windows
         if: matrix.windows
-        shell: msys2 {0}
-        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+        run: cmake -S . -B build -A x64
 
       - name: Build
         if: matrix.windows == false
@@ -74,15 +62,14 @@ jobs:
 
       - name: Build Windows
         if: matrix.windows
-        shell: msys2 {0}
-        run: cmake --build build --parallel
+        run: cmake --build build --config Release --parallel
 
       - name: Smoke test
         if: matrix.windows == false
         run: |
           set -euo pipefail
           cd build
-          ./ArctyxTools --heap "$PWD/../std/Heap" ../tests/dialect_limits.arc dialect_limits > smoke-build.txt 2>&1
+          ./ArctyxTools ../tests/dialect_limits.arc dialect_limits > smoke-build.txt 2>&1
           cat smoke-build.txt
           chmod +x dialect_limits
           if [[ "$(uname -s)" == "Darwin" ]]; then
@@ -102,29 +89,23 @@ jobs:
 
       - name: Smoke test Windows
         if: matrix.windows
-        shell: msys2 {0}
+        shell: pwsh
         run: |
-          set -euo pipefail
-          cd build
-          ls -la
-          cp -f /ucrt64/bin/libstdc++-6.dll /ucrt64/bin/libgcc_s_seh-1.dll /ucrt64/bin/libwinpthread-1.dll . || true
-          set +e
-          heap=$(cygpath -m "$PWD/../std/Heap")
-          ./ArctyxTools.exe --heap "$heap" ../tests/dialect_limits.arc dialect_limits.exe > smoke-build.txt 2>&1
-          compile_status=$?
-          set -e
-          cat smoke-build.txt
-          test "$compile_status" -eq 0
-          chmod +x dialect_limits.exe || true
-          set +e
-          ./dialect_limits.exe > smoke-run.txt 2>&1
-          run_status=$?
-          set -e
-          echo "dialect_limits.exe exit: $run_status"
-          tr -d '\r' < smoke-run.txt | tee smoke-run.normalized.txt
-          test "$run_status" -eq 0
-          grep -qx "{ ok }" smoke-run.normalized.txt
-          grep -qx "dialect ok" smoke-run.normalized.txt
+          $ErrorActionPreference = 'Stop'
+          Set-Location build/Release
+          Get-ChildItem
+          & .\ArctyxTools.exe ..\..\tests\dialect_limits.arc .\dialect_limits.exe *> smoke-build.txt
+          if ($LASTEXITCODE -ne 0) { Get-Content smoke-build.txt; exit $LASTEXITCODE }
+          Get-Content smoke-build.txt
+          & .\dialect_limits.exe *> smoke-run.txt
+          $runStatus = $LASTEXITCODE
+          Write-Output "dialect_limits.exe exit: $runStatus"
+          $normalized = (Get-Content smoke-run.txt) | ForEach-Object { $_.TrimEnd("`r") }
+          $normalized | Set-Content smoke-run.normalized.txt
+          $normalized
+          if ($runStatus -ne 0) { exit $runStatus }
+          if ($normalized -notcontains '{ ok }') { throw 'missing { ok }' }
+          if ($normalized -notcontains 'dialect ok') { throw 'missing dialect ok' }
 
       - name: Package
         if: matrix.windows == false
@@ -136,14 +117,12 @@ jobs:
 
       - name: Package Windows
         if: matrix.windows
-        shell: msys2 {0}
+        shell: bash
         run: |
           set -euo pipefail
-          bash scripts/package-release.sh build dist/arctyx "$GITHUB_WORKSPACE"
+          bash scripts/package-release.sh build/Release dist/arctyx "$GITHUB_WORKSPACE"
           mkdir -p out
-          stage=$(cygpath -w "$PWD/dist/arctyx")
-          archive=$(cygpath -w "$PWD/out/${{ matrix.archive }}")
-          powershell.exe -NoProfile -Command "Compress-Archive -Path '$stage' -DestinationPath '$archive' -Force"
+          powershell.exe -NoProfile -Command "Compress-Archive -Path 'dist/arctyx' -DestinationPath 'out/${{ matrix.archive }}' -Force"
 
       - name: Upload package
         uses: actions/upload-artifact@v7

@@ -82,6 +82,11 @@ static ehs::Str_8 PluginsRoot()
 	return dir + "plugins";
 }
 
+static void *RetrievePluginSymbol(ehs::Open &plugin, const char *name)
+{
+	return plugin.Retrieve(name);
+}
+
 static void LoadPluginsFromDir(ehs::Array<ehs::Open> &out, const ehs::Str_8 &dir, const ehs::Str_8 &kindLabel)
 {
 	#if defined(EHS_OS_MACOS)
@@ -99,9 +104,12 @@ static void LoadPluginsFromDir(ehs::Array<ehs::Open> &out, const ehs::Str_8 &dir
 			continue;
 
 		ehs::Open plugin(dir + "/" + files[i]);
-		InitializePlugin initFunc = (InitializePlugin)plugin.Retrieve("_Z16InitializePluginv");
-		GetPluginName nameFunc = (GetPluginName)plugin.Retrieve("_Z13GetPluginNamev");
-		GetPluginVersion verFunc = (GetPluginVersion)plugin.Retrieve("_Z16GetPluginVersionv");
+		if (!plugin.IsInitialize())
+			continue;
+
+		InitializePlugin initFunc = (InitializePlugin)RetrievePluginSymbol(plugin, "InitializePlugin");
+		GetPluginName nameFunc = (GetPluginName)RetrievePluginSymbol(plugin, "GetPluginName");
+		GetPluginVersion verFunc = (GetPluginVersion)RetrievePluginSymbol(plugin, "GetPluginVersion");
 
 		if (!initFunc || !nameFunc || !verFunc)
 		{
@@ -163,9 +171,9 @@ void Arctyx::Uninitialize()
 
 	for (ehs::UInt_64 i = 0; i < plugins.Size(); ++i)
 	{
-		GetPluginName nameFunc = (GetPluginName)plugins[i].Retrieve("_Z13GetPluginNamev");
-		GetPluginVersion verFunc = (GetPluginVersion)plugins[i].Retrieve("_Z16GetPluginVersionv");
-		ShutdownPlugin shutFunc = (ShutdownPlugin)plugins[i].Retrieve("_Z14ShutdownPluginv");
+		GetPluginName nameFunc = (GetPluginName)RetrievePluginSymbol(plugins[i], "GetPluginName");
+		GetPluginVersion verFunc = (GetPluginVersion)RetrievePluginSymbol(plugins[i], "GetPluginVersion");
+		ShutdownPlugin shutFunc = (ShutdownPlugin)RetrievePluginSymbol(plugins[i], "ShutdownPlugin");
 
 		ehs::Str_8 pluginName = nameFunc();
 		ehs::Version pluginVersion = verFunc();

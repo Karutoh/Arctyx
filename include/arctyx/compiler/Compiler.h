@@ -10,6 +10,7 @@
 #include "Stack.h"
 #include "Symbol.h"
 #include "Target.h"
+#include "UIntMap.h"
 #include "arctyx/linker/ArctyxLib.h"
 
 enum class CompileMode : ehs::UInt_8
@@ -32,8 +33,11 @@ private:
 	TargetOS targetOs;
 	CompileMode mode;
 	bool debugEnabled;
+	bool guiSubsystem;
 	DebugInfo debugInfo;
 	ehs::Array<Symbol> globalSymbols;
+	UIntMap<ehs::UInt_32> symbolIndex;
+	UIntMap<ehs::Array<ehs::UInt_32>> shortNameIndex;
 	ehs::Array<Section> sections;
 	ehs::Array<ehs::UInt_64> includedIds;
 	ehs::Array<ArctyxLib> libraries;
@@ -72,7 +76,7 @@ public:
 
 	ehs::Str_8 GetSourceRequest() const;
 
-	/// Override default heap unit. Empty = use std/Heap, then filename tags.
+	/// Override default heap unit. Empty = use Heap at the Arctyx root, then filename tags.
 	void SetHeapPath(ehs::Str_8 path);
 
 	ehs::Str_8 GetHeapPath() const;
@@ -88,6 +92,10 @@ public:
 	void SetDebugEnabled(bool enabled);
 
 	bool IsDebugEnabled() const;
+
+	void SetGuiSubsystem(bool enabled);
+
+	bool IsGuiSubsystem() const;
 
 	DebugInfo &GetDebugInfo();
 
@@ -113,6 +121,10 @@ public:
 	Symbol *GetSymbol(const SymbolType &type, const ehs::Str_8 &name) const;
 
 	const ehs::Array<Symbol> *GetSymbols() const;
+
+	/// Symbols whose final name component matches `shortName`.
+	void CollectByShortName(const SymbolType &type, const ehs::Str_8 &shortName,
+		ehs::Array<ehs::UInt_32> &out) const;
 
 	bool AddLibrary(ArctyxLib lib);
 

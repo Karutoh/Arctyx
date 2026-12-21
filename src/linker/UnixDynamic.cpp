@@ -98,6 +98,7 @@ static bool FindLinkedSymbol(const ehs::Array<Symbol> &syms, const ehs::Str_8 &n
 	{
 		const Symbol &sym = syms[i];
 		if (sym.GetType() != SymbolType::FUNCTION && sym.GetType() != SymbolType::CONSTRUCTOR &&
+			sym.GetType() != SymbolType::DESTRUCTOR &&
 			sym.GetType() != SymbolType::VARIABLE && sym.GetType() != SymbolType::METHOD)
 			continue;
 		ehs::Str_8 full = sym.GetName();
@@ -483,6 +484,7 @@ static void CollectImage(const Compiler &compiler, ehs::Vector<ehs::Byte> &text,
 			const Symbol &local = (*localSyms)[i];
 			if (!local.IsExternal() && local.GetName() == sym.GetName() &&
 				(local.GetType() == SymbolType::FUNCTION || local.GetType() == SymbolType::CONSTRUCTOR ||
+					local.GetType() == SymbolType::DESTRUCTOR ||
 					local.GetType() == SymbolType::VARIABLE || local.GetType() == SymbolType::METHOD))
 				return;
 		}
@@ -503,6 +505,7 @@ static void CollectImage(const Compiler &compiler, ehs::Vector<ehs::Byte> &text,
 			if (IsExternImportSymbol(sym))
 				continue;
 			if (sym.GetType() == SymbolType::FUNCTION || sym.GetType() == SymbolType::CONSTRUCTOR ||
+				sym.GetType() == SymbolType::DESTRUCTOR ||
 				sym.GetType() == SymbolType::METHOD)
 				sym.SetAddress(libTextBases[li] + sym.GetAddress());
 			else if (sym.GetType() == SymbolType::VARIABLE)
@@ -521,6 +524,7 @@ static void CollectImage(const Compiler &compiler, ehs::Vector<ehs::Byte> &text,
 		if (sym.IsExternal() || IsExternImportSymbol(sym))
 			continue;
 		if (sym.GetType() == SymbolType::FUNCTION || sym.GetType() == SymbolType::CONSTRUCTOR ||
+			sym.GetType() == SymbolType::DESTRUCTOR ||
 			sym.GetType() == SymbolType::METHOD)
 			sym.SetAddress(mainTextBase + sym.GetAddress());
 		else if (sym.GetType() == SymbolType::VARIABLE)
@@ -1580,7 +1584,8 @@ static void CollectSharedMetadata(const Compiler &compiler, ArctyxLib &meta)
 		if (sym.IsExternal() || IsLiteralSymbolName(sym.GetName()))
 			continue;
 		if (sym.GetType() != SymbolType::FUNCTION && sym.GetType() != SymbolType::VARIABLE &&
-			sym.GetType() != SymbolType::CONSTRUCTOR && sym.GetType() != SymbolType::CLASS &&
+			sym.GetType() != SymbolType::CONSTRUCTOR && sym.GetType() != SymbolType::DESTRUCTOR &&
+			sym.GetType() != SymbolType::CLASS &&
 			sym.GetType() != SymbolType::STRUCTURE && sym.GetType() != SymbolType::MEMBER &&
 			sym.GetType() != SymbolType::METHOD)
 			continue;
@@ -1951,6 +1956,7 @@ bool Linker::LinkElf64Shared(const Compiler &compiler, const ehs::Str_8 &path)
 	{
 		const Symbol &sym = linkedSymbols[i];
 		if (sym.GetType() != SymbolType::FUNCTION && sym.GetType() != SymbolType::CONSTRUCTOR &&
+			sym.GetType() != SymbolType::DESTRUCTOR &&
 			sym.GetType() != SymbolType::VARIABLE && sym.GetType() != SymbolType::METHOD)
 			continue;
 		if (IsLiteralSymbolName(sym.GetName()) || HideSharedExport(sym))
@@ -2482,6 +2488,7 @@ bool Linker::LinkMachO64Shared(const Compiler &compiler, const ehs::Str_8 &path)
 	{
 		const Symbol &sym = linkedSymbols[i];
 		if (sym.GetType() != SymbolType::FUNCTION && sym.GetType() != SymbolType::CONSTRUCTOR &&
+			sym.GetType() != SymbolType::DESTRUCTOR &&
 			sym.GetType() != SymbolType::METHOD)
 			continue;
 		if (IsLiteralSymbolName(sym.GetName()) || HideSharedExport(sym))

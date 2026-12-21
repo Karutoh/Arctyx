@@ -114,6 +114,28 @@ Namespace ehs
 			Return Four() * 12 + 24 + 24
 		}
 
+		/* Parenthesized multiply/divide must not be parsed as a pointer cast. */
+		UInt_64 ParenMulDiv()
+		{
+			UInt_64 hi = 2
+			UInt_64 v = 1
+			v = v | (hi * 4294967296)
+			UInt_64 trackH = 100
+			UInt_64 view = 4
+			UInt_64 rows = 10
+			UInt_64 th = (trackH * view) / rows
+			UInt_64 s = 8
+			UInt_64 lx = 16
+			lx = lx / (s * 8)
+			if (v != 8589934593)
+				Return 0
+			if (th != 40)
+				Return 0
+			if (lx != 0)
+				Return 0
+			Return 1
+		}
+
 		Void FillPair(UInt_64 *outA, UInt_64 *outB, UInt_64 a, UInt_64 b)
 		{
 			*outA = a
@@ -236,6 +258,33 @@ Namespace ehs
 				Return 0
 			Return 1
 		}
+
+		UInt_64 g_u64[3]
+
+		/* UInt_64 arrays must keep values above 255. */
+		UInt_64 UInt64Array()
+		{
+			g_u64[0] = 592
+			g_u64[2] = 700
+			if (g_u64[0] != 592)
+				Return 0
+			if (g_u64[1] != 0)
+				Return 0
+			if (g_u64[2] != 700)
+				Return 0
+			UInt_64 loc[3]
+			loc[1] = 592
+			if (loc[0] != 0)
+				Return 0
+			if (loc[1] != 592)
+				Return 0
+			UInt_64 idx = 1
+			if (loc[idx] != 592)
+				Return 0
+			if (g_u64[idx + 1] != 700)
+				Return 0
+			Return 1
+		}
 	}
 }
 
@@ -248,39 +297,39 @@ UInt_8 Main(const Char_8 *args)
 	if (a < b + c)
 	{
 		Char_8 ok1[] = "cmp ok"
-		Console.WriteLn(ok1, 6)
+		ehs::Console::WriteLn(ok1, 6)
 	}
 	else
 	{
 		Char_8 bad1[] = "cmp fail"
-		Console.WriteLn(bad1, 8)
+		ehs::Console::WriteLn(bad1, 8)
 		Return 1
 	}
 
-	UInt_64 h = Codegen.Hit(110, 5)
+	UInt_64 h = ehs::Codegen::Hit(110, 5)
 	if (h != 1)
 	{
 		Char_8 bad2[] = "hit fail"
-		Console.WriteLn(bad2, 8)
+		ehs::Console::WriteLn(bad2, 8)
 		Return 2
 	}
 
-	UInt_64 n = Codegen.NestedHit()
+	UInt_64 n = ehs::Codegen::NestedHit()
 	if (n != 1)
 	{
 		Char_8 bad3[] = "nest fail"
-		Console.WriteLn(bad3, 9)
+		ehs::Console::WriteLn(bad3, 9)
 		Return 3
 	}
 
-	if (Codegen.Opcode() != 9)
+	if (ehs::Codegen::Opcode() != 9)
 	{
 		Char_8 bad4[] = "const fail"
-		Console.WriteLn(bad4, 10)
+		ehs::Console::WriteLn(bad4, 10)
 		Return 4
 	}
 
-	Char_8 *name = Codegen.ArchName(0)
+	Char_8 *name = ehs::Codegen::ArchName(0)
 	UInt_64 c0 = name[0]
 	c0 = c0 & 255
 	UInt_64 c1 = name[1]
@@ -288,80 +337,94 @@ UInt_8 Main(const Char_8 *args)
 	if (c0 != 120)
 	{
 		Char_8 bad5[] = "strret fail"
-		Console.WriteLn(bad5, 11)
+		ehs::Console::WriteLn(bad5, 11)
 		Return 5
 	}
 	if (c1 != 54)
 	{
 		Char_8 bad6[] = "strret2 fail"
-		Console.WriteLn(bad6, 12)
+		ehs::Console::WriteLn(bad6, 12)
 		Return 6
 	}
 
-	if (Codegen.FwdCaller() != 42)
+	if (ehs::Codegen::FwdCaller() != 42)
 	{
 		Char_8 bad7[] = "fwdcall fail"
-		Console.WriteLn(bad7, 12)
+		ehs::Console::WriteLn(bad7, 12)
 		Return 7
 	}
 
-	if (Codegen.ShadowClick(0, 3, 4) != 7)
+	if (ehs::Codegen::ShadowClick(0, 3, 4) != 7)
 	{
 		Char_8 bad8[] = "shadow fail"
-		Console.WriteLn(bad8, 11)
+		ehs::Console::WriteLn(bad8, 11)
 		Return 8
 	}
 
-	if (Codegen.CallPlus(3) != 14)
+	if (ehs::Codegen::CallPlus(3) != 14)
 	{
 		Char_8 bad9[] = "callplus fail"
-		Console.WriteLn(bad9, 12)
+		ehs::Console::WriteLn(bad9, 12)
 		Return 9
 	}
 
-	if (Codegen.ReturnCallMul() != 96)
+	if (ehs::Codegen::ReturnCallMul() != 96)
 	{
 		Char_8 bad9b[] = "retcallmul fail"
-		Console.WriteLn(bad9b, 14)
+		ehs::Console::WriteLn(bad9b, 14)
 		Return 11
 	}
 
-	if (Codegen.AddrOut() != 340)
+	if (ehs::Codegen::ParenMulDiv() != 1)
+	{
+		Char_8 bad9c[] = "parenmul fail"
+		ehs::Console::WriteLn(bad9c, 12)
+		Return 17
+	}
+
+	if (ehs::Codegen::AddrOut() != 340)
 	{
 		Char_8 bad10[] = "addrout fail"
-		Console.WriteLn(bad10, 12)
+		ehs::Console::WriteLn(bad10, 12)
 		Return 10
 	}
 
-	if (Codegen.StrLitCall() != 1)
+	if (ehs::Codegen::StrLitCall() != 1)
 	{
 		Char_8 bad11[] = "strlitcall fail"
-		Console.WriteLn(bad11, 14)
+		ehs::Console::WriteLn(bad11, 14)
 		Return 12
 	}
 
-	if (Codegen.StackArgs() != 36)
+	if (ehs::Codegen::StackArgs() != 36)
 	{
 		Char_8 bad12[] = "stackargs fail"
-		Console.WriteLn(bad12, 14)
+		ehs::Console::WriteLn(bad12, 14)
 		Return 13
 	}
 
-	if (Codegen.CtorStackArgs() != 28)
+	if (ehs::Codegen::CtorStackArgs() != 28)
 	{
 		Char_8 bad13[] = "ctorstack fail"
-		Console.WriteLn(bad13, 14)
+		ehs::Console::WriteLn(bad13, 14)
 		Return 14
 	}
 
-	if (Codegen.BraceInit() != 1)
+	if (ehs::Codegen::BraceInit() != 1)
 	{
 		Char_8 bad14[] = "braceinit fail"
-		Console.WriteLn(bad14, 14)
+		ehs::Console::WriteLn(bad14, 14)
 		Return 15
 	}
 
+	if (ehs::Codegen::UInt64Array() != 1)
+	{
+		Char_8 bad15[] = "u64array fail"
+		ehs::Console::WriteLn(bad15, 13)
+		Return 16
+	}
+
 	Char_8 done[] = "codegen ok"
-	Console.WriteLn(done, 10)
+	ehs::Console::WriteLn(done, 10)
 	Return 0
 }

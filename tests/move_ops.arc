@@ -126,6 +126,6 @@ UInt_8 Main(const Char_8 *args)
 		Return 17
 
 	Char_8 ok[] = "move ok"
-	Console.WriteLn(ok, 7)
+	ehs::Console::WriteLn(ok, 7)
 	Return 0
 }

@@ -22,6 +22,8 @@ struct TemplateDef
 	ehs::UInt_32 sourceFile = 0;
 	bool fromLibrary = false;
 	ehs::Str_8 sourceText;
+	ehs::Vector<ehs::UInt_32> bodyFiles;
+	ehs::Vector<ehs::UInt_32> bodyLines;
 };
 
 struct TypeAlias
@@ -37,6 +39,25 @@ struct TemplateUse
 	ehs::Str_8 name;
 	ehs::Vector<ehs::Str_8> args;
 };
+
+static bool TplTokEqI(const Token &tok, const char *lowerLit)
+{
+	const ehs::Str_8 &value = tok.GetValue();
+	ehs::UInt_64 n = 0;
+	while (lowerLit[n])
+		++n;
+	if (value.Size() != n)
+		return false;
+	for (ehs::UInt_64 i = 0; i < n; ++i)
+	{
+		ehs::Char_8 c = value[i];
+		if (c >= 'A' && c <= 'Z')
+			c = (ehs::Char_8)(c + 32);
+		if (c != (ehs::Char_8)lowerLit[i])
+			return false;
+	}
+	return true;
+}
 
 static ehs::UInt_64 FindTemplateBodyEnd(const ehs::Vector<ehs::Array<Token>> &lines, ehs::UInt_64 startLine)
 {
@@ -177,6 +198,7 @@ static bool CollectTemplatesFromLines(Compiler *compiler, const ehs::Vector<ehs:
 {
 	for (ehs::UInt_64 i = 0; i < lines.Size(); ++i)
 	{
+		SetErrorLine(i);
 		const ehs::Array<Token> &line = lines[i];
 		if (line.Size() < 4)
 			continue;
@@ -222,7 +244,7 @@ static bool CollectTemplatesFromLines(Compiler *compiler, const ehs::Vector<ehs:
 		ehs::UInt_64 closeAt = 0;
 		if (!ParseTemplateParams(line, openAt, def.params, closeAt))
 		{
-			EHS_LOG(ehs::LogType::ERR, 0, "Invalid template parameter list for " + def.name + ".");
+			LangErr("Invalid template parameter list for " + def.name + ".");
 			return false;
 		}
 
@@ -236,13 +258,13 @@ static bool CollectTemplatesFromLines(Compiler *compiler, const ehs::Vector<ehs:
 		ehs::UInt_64 bodyEnd = FindTemplateBodyEnd(lines, bodyStart);
 		if (bodyEnd >= lines.Size() || bodyEnd < i)
 		{
-			EHS_LOG(ehs::LogType::ERR, 0, "Template " + def.name + " has no body.");
+			LangErr("Template " + def.name + " has no body.");
 			return false;
 		}
 
 		if (FindTemplate(defs, def.name))
 		{
-			EHS_LOG(ehs::LogType::ERR, 0, "Template " + def.name + " is already defined.");
+			LangErr("Template " + def.name + " is already defined.");
 			return false;
 		}
 
@@ -250,6 +272,12 @@ static bool CollectTemplatesFromLines(Compiler *compiler, const ehs::Vector<ehs:
 		{
 			def.body.Push(lines[b]);
 			AppendSourceLine(def.sourceText, lines[b]);
+			ehs::UInt_32 bodyFile = 0;
+			ehs::UInt_32 bodyLine = 0;
+			if (compiler && !fromLibrary)
+				compiler->GetDebugInfo().ResolveConcatLine((ehs::UInt_32)(b + 1), bodyFile, bodyLine);
+			def.bodyFiles.Push(bodyFile);
+			def.bodyLines.Push(bodyLine);
 			if (!fromLibrary && b < blank.Size())
 				blank[b] = 1;
 		}
@@ -416,7 +444,7 @@ static bool RewriteTemplateUses(ehs::Vector<TemplateDef> &defs, const ehs::Array
 			ehs::Vector<TemplateUse> found;
 			if (!ParseTypeSpelling(defs, parsedLine, at, spelling, found))
 			{
-				EHS_LOG(ehs::LogType::ERR, 0, "Invalid template arguments for " + line[i].GetValue() + ".");
+				LangErr("Invalid template arguments for " + line[i].GetValue() + ".");
 				return false;
 			}
 			for (ehs::UInt_64 u = 0; u < found.Size(); ++u)
@@ -424,7 +452,7 @@ static bool RewriteTemplateUses(ehs::Vector<TemplateDef> &defs, const ehs::Array
 			ehs::Array<Token> typed;
 			PushTypeTokens(typed, spelling);
 			bool declName = i > 0 && line[i - 1].GetType() == TokenT::KEYWORD &&
-				(line[i - 1].GetValue().GetLower() == "class" || line[i - 1].GetValue().GetLower() == "struct");
+				(TplTokEqI(line[i - 1], "class") || TplTokEqI(line[i - 1], "struct"));
 			if (typed.Size() && ((at < parsedLine.Size() && parsedLine[at].GetValue() == "(") || declName))
 				typed[0].SetType(TokenT::IDENTIFIER);
 			for (ehs::UInt_64 t = 0; t < typed.Size(); ++t)
@@ -516,34 +544,35 @@ static bool CollectAliasesFromLines(Compiler *compiler, const ehs::Vector<ehs::A
 {
 	for (ehs::UInt_64 i = 0; i < lines.Size(); ++i)
 	{
+		SetErrorLine(i);
 		const ehs::Array<Token> &line = lines[i];
 		if (line.Size() < 4 || line[0].GetType() != TokenT::KEYWORD ||
-			line[0].GetValue().GetLower() != "alias")
+			!TplTokEqI(line[0], "alias"))
 			continue;
 
 		if (!IsNameToken(line[1]) || line[2].GetValue() != "=")
 		{
-			EHS_LOG(ehs::LogType::ERR, 0, "Alias must be written as Alias Name = Template<Args>.");
+			LangErr("Alias must be written as Alias Name = Template<Args>.");
 			return false;
 		}
 
 		ehs::Str_8 aliasName = line[1].GetValue();
 		if (FindAlias(aliases, aliasName) || FindTemplate(defs, aliasName))
 		{
-			EHS_LOG(ehs::LogType::ERR, 0, "Alias " + aliasName + " is already defined.");
+			LangErr("Alias " + aliasName + " is already defined.");
 			return false;
 		}
 
 		if (!IsNameToken(line[3]) || line.Size() < 5 || !IsOpenAngle(line[4]))
 		{
-			EHS_LOG(ehs::LogType::ERR, 0, "Alias " + aliasName + " must name a class template instance.");
+			LangErr("Alias " + aliasName + " must name a class template instance.");
 			return false;
 		}
 
 		TemplateDef *target = FindTemplate(defs, line[3].GetValue());
 		if (!target || target->isFunction)
 		{
-			EHS_LOG(ehs::LogType::ERR, 0, "Alias " + aliasName + " must name a class template instance.");
+			LangErr("Alias " + aliasName + " must name a class template instance.");
 			return false;
 		}
 
@@ -551,14 +580,14 @@ static bool CollectAliasesFromLines(Compiler *compiler, const ehs::Vector<ehs::A
 		{
 			if (target->fromLibrary)
 			{
-				EHS_LOG(ehs::LogType::ERR, 0, "Alias " + aliasName +
+				LangErr("Alias " + aliasName +
 					" must be declared with the template that owns it.");
 				return false;
 			}
 			ehs::UInt_32 aliasFile = LineSourceFile(compiler, i);
 			if (aliasFile && target->sourceFile && aliasFile != target->sourceFile)
 			{
-				EHS_LOG(ehs::LogType::ERR, 0, "Alias " + aliasName +
+				LangErr("Alias " + aliasName +
 					" must be declared in the same source as " + target->name + ".");
 				return false;
 			}
@@ -591,7 +620,7 @@ static bool CollectAliasesFromLines(Compiler *compiler, const ehs::Vector<ehs::A
 		ehs::Vector<TemplateUse> uses;
 		if (!ParseTypeSpelling(defs, parsed, at, spelling, uses) || !uses.Size() || at != parsed.Size())
 		{
-			EHS_LOG(ehs::LogType::ERR, 0, "Alias " + aliasName + " must name a class template instance.");
+			LangErr("Alias " + aliasName + " must name a class template instance.");
 			return false;
 		}
 		for (ehs::UInt_64 u = 0; u < uses.Size(); ++u)
@@ -624,7 +653,7 @@ static bool RewriteAliasUses(ehs::Vector<TypeAlias> &aliases, const ehs::Array<T
 		ehs::Array<Token> typed;
 		PushTypeTokens(typed, alias->spelling);
 		bool declName = i > 0 && line[i - 1].GetType() == TokenT::KEYWORD &&
-			(line[i - 1].GetValue().GetLower() == "class" || line[i - 1].GetValue().GetLower() == "struct");
+			(TplTokEqI(line[i - 1], "class") || TplTokEqI(line[i - 1], "struct"));
 		if (typed.Size() && ((i + 1 < line.Size() && line[i + 1].GetValue() == "(") || declName))
 			typed[0].SetType(TokenT::IDENTIFIER);
 		for (ehs::UInt_64 t = 0; t < typed.Size(); ++t)
@@ -646,10 +675,18 @@ static bool AlreadyUsed(const ehs::Vector<ehs::Str_8> &done, const ehs::Str_8 &m
 	return false;
 }
 
-static void MapAppendedLine(Compiler *compiler, const TemplateDef &def)
+static void MapAppendedLine(Compiler *compiler, const TemplateDef &def, ehs::UInt_64 bodyIndex)
 {
-	if (compiler && compiler->IsDebugEnabled())
-		compiler->GetDebugInfo().MapConcatLine(def.debugFile, def.debugLine);
+	if (!compiler)
+		return;
+	ehs::UInt_32 fileIndex = def.debugFile;
+	ehs::UInt_32 origLine = def.debugLine;
+	if (bodyIndex < def.bodyFiles.Size() && def.bodyFiles[bodyIndex] && def.bodyLines[bodyIndex])
+	{
+		fileIndex = def.bodyFiles[bodyIndex];
+		origLine = def.bodyLines[bodyIndex];
+	}
+	compiler->GetDebugInfo().MapConcatLine(fileIndex, origLine);
 }
 
 bool ExpandTemplates(Compiler *compiler, const Language *lang, const ehs::Vector<ehs::Array<Token>> &lines,
@@ -681,6 +718,7 @@ bool ExpandTemplates(Compiler *compiler, const Language *lang, const ehs::Vector
 			ehs::Vector<ehs::Array<Token>> libLines;
 			if (src.Size())
 			{
+				ClearErrorLine();
 				ehs::Vector<Token> tokens = TokenizeArctyx(lang, src);
 				libLines = SplitArctyxLines(tokens);
 				ehs::Vector<ehs::UInt_8> ignored;
@@ -735,7 +773,7 @@ bool ExpandTemplates(Compiler *compiler, const Language *lang, const ehs::Vector
 		TemplateDef *def = FindTemplate(defs, pending[p].name);
 		if (!def || pending[p].args.Size() != def->params.Size())
 		{
-			EHS_LOG(ehs::LogType::ERR, 0, "Template argument count does not match " + pending[p].name + ".");
+			LangErr("Template argument count does not match " + pending[p].name + ".");
 			return false;
 		}
 
@@ -752,7 +790,7 @@ bool ExpandTemplates(Compiler *compiler, const Language *lang, const ehs::Vector
 				return false;
 			RenameTemplateSelf(*def, pending[p].mangled, rewritten);
 			out.Push((ehs::Array<Token> &&)rewritten);
-			MapAppendedLine(compiler, *def);
+			MapAppendedLine(compiler, *def, b);
 		}
 	}
 

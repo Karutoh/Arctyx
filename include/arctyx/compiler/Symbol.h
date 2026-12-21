@@ -13,7 +13,8 @@ enum class SymbolType : ehs::UInt_8
 	MEMBER = 4,
 	METHOD = 5,
 	CONSTRUCTOR = 6,
-	STRUCTURE = 7
+	STRUCTURE = 7,
+	DESTRUCTOR = 8
 };
 
 struct EHS_LIB_IO SymbolParam
@@ -60,7 +61,7 @@ public:
 
 	SymbolType GetType() const;
 
-	ehs::Str_8 GetName() const;
+	const ehs::Str_8 &GetName() const;
 
 	ehs::UInt_64 GetId() const;
 
@@ -76,11 +77,11 @@ public:
 
 	void SetValueType(ehs::Str_8 typeName);
 
-	ehs::Str_8 GetValueType() const;
+	const ehs::Str_8 &GetValueType() const;
 
 	void SetParentName(ehs::Str_8 name);
 
-	ehs::Str_8 GetParentName() const;
+	const ehs::Str_8 &GetParentName() const;
 
 	void AddParam(SymbolParam param);
 

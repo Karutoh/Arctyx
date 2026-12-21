@@ -91,6 +91,6 @@ UInt_8 Main(const Char_8 *args)
 		Return 18
 
 	Char_8 done[] = "multiret ok"
-	Console.WriteLn(done, 11)
+	ehs::Console::WriteLn(done, 11)
 	Return 0
 }

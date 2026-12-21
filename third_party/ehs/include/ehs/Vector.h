@@ -21,6 +21,34 @@ namespace ehs
 		N stride;
 		T* data;
 
+		void EnsureCapacity(const N needed)
+		{
+			if (needed <= rawSize)
+				return;
+
+			N newCap = rawSize ? rawSize : (stride ? stride : (N)8);
+			if (newCap < (N)8)
+				newCap = (N)8;
+			while (newCap < needed)
+			{
+				N doubled = newCap * (N)2;
+				if (doubled < newCap)
+				{
+					newCap = needed;
+					break;
+				}
+				newCap = doubled;
+			}
+
+			T* result = new T[newCap];
+			for (N i = 0; i < size; ++i)
+				result[i] = std::move(data[i]);
+
+			delete[] data;
+			data = result;
+			rawSize = newCap;
+		}
+
 	public:
         /// Frees any data created on the heap.
         ~Vector()
@@ -168,27 +196,7 @@ namespace ehs
         /// @param [in] value The given initializer list to push to the end of the vector.
         Vector& operator+=(std::initializer_list<T> value)
         {
-			if (size + value.size() >= rawSize)
-			{
-				if (stride)
-				{
-					rawSize = (size + value.size()) / stride * stride;
-					if ((size + value.size()) % stride)
-						rawSize += stride;
-				}
-				else
-				{
-					rawSize = size + value.size();
-				}
-
-				T* result = new T[rawSize];
-
-				for (N i = 0; i < size; ++i)
-					result[i] = std::move(std::move(data[i]));
-
-				delete[] data;
-				data = result;
-			}
+			EnsureCapacity(size + (N)value.size());
 
 			for (auto v = value.begin(); v != value.end(); ++v)
 				data[size++] = std::move(*v);
@@ -200,22 +208,7 @@ namespace ehs
         /// @param [in] value The given value to push to the end of the vector.
         Vector& operator+=(const T value)
         {
-			if (size + 1 >= rawSize)
-			{
-				if (stride)
-					rawSize = size + stride;
-				else
-					rawSize = size + 1;
-
-				T* result = new T[rawSize];
-
-				for (N i = 0; i < size; ++i)
-					result[i] = std::move(data[i]);
-
-				delete[] data;
-				data = result;
-			}
-
+			EnsureCapacity(size + 1);
 			data[size++] = std::move(value);
 
 			return *this;
@@ -300,25 +293,14 @@ namespace ehs
 			else
 				newSize = size + 1;
 
-			if (newSize >= rawSize)
+			if (newSize > rawSize)
 			{
-				if (stride)
-					rawSize += newSize + stride;
-				else
-					rawSize = newSize;
+				EnsureCapacity(newSize);
 
-				T* result = new T[rawSize];
+				for (N i = size; i > index; --i)
+					data[i] = std::move(data[i - 1]);
 
-				for (N i = 0; i < index; ++i)
-					result[i] = std::move(data[i]);
-
-				result[index] = std::move(value);
-
-				for (N i = index; i < size; ++i)
-					result[i + 1] = std::move(data[i]);
-
-				delete[] data;
-				data = result;
+				data[index] = std::move(value);
 			}
 			else
 			{
@@ -343,39 +325,8 @@ namespace ehs
 
 			popped = std::move(data[index]);
 
-			if (!stride)
-			{
-				rawSize = size - 1;
-				T* result = new T[rawSize];
-
-				for (N i = 0; i < index; ++i)
-					result[i] = std::move(data[i]);
-
-				for (N i = index + 1; i < size; ++i)
-					result[i - 1] = std::move(data[i]);
-
-				delete[] data;
-				data = result;
-			}
-			else if (rawSize - stride && size - 1 <= rawSize - stride)
-			{
-				rawSize -= stride;
-				T* result = new T[rawSize];
-
-				for (N i = 0; i < index; ++i)
-					result[i] = std::move(data[i]);
-
-				for (N i = index + 1; i < size; ++i)
-					result[i - 1] = std::move(data[i]);
-
-				delete[] data;
-				data = result;
-			}
-			else
-			{
-				for (N i = index + 1; i < size; ++i)
-					data[i - 1] = std::move(data[i]);
-			}
+			for (N i = index + 1; i < size; ++i)
+				data[i - 1] = std::move(data[i]);
 
 			--size;
 
@@ -387,27 +338,7 @@ namespace ehs
         /// @param [in] size The size of the given C-style array.
 		void Push(const T* const value, const N size)
 		{
-			if (this->size + size >= rawSize)
-			{
-				if (stride)
-				{
-					rawSize = (this->size + size) / stride * stride;
-					if ((this->size + size) % stride)
-						rawSize += stride;
-				}
-				else
-				{
-					rawSize = this->size + size;
-				}
-
-				T* result = new T[rawSize];
-
-				for (N i = 0; i < this->size; ++i)
-					result[i] = std::move(data[i]);
-
-				delete[] data;
-				data = result;
-			}
+			EnsureCapacity(this->size + size);
 
 			for (N i = 0; i < size; ++i)
 				data[this->size + i] = value[i];
@@ -419,27 +350,7 @@ namespace ehs
         /// @param [in] value The given vector object to push to the end of the vector.
 		void Push(Vector<T> value)
 		{
-			if (size + value.size >= rawSize)
-			{
-				if (stride)
-				{
-					rawSize = (size + value.size) / stride * stride;
-					if ((size + value.size) % stride)
-						rawSize += stride;
-				}
-				else
-				{
-					rawSize = size + value.size;
-				}
-
-				T* result = new T[rawSize];
-
-				for (N i = 0; i < size; ++i)
-					result[i] = std::move(data[i]);
-
-				delete[] data;
-				data = result;
-			}
+			EnsureCapacity(size + value.size);
 
 			for (N i = 0; i < value.size; ++i)
 				data[size + i] = std::move(value.data[i]);
@@ -451,27 +362,7 @@ namespace ehs
         /// @param [in] value The given initializer list to push to the end of the vector.
         void Push(std::initializer_list<T> value)
         {
-			if (size + value.size() >= rawSize)
-			{
-				if (stride)
-				{
-					rawSize = (size + value.size()) / stride * stride;
-					if ((size + value.size()) % stride)
-						rawSize += stride;
-				}
-				else
-				{
-					rawSize = size + value.size();
-				}
-
-				T* result = new T[rawSize];
-
-				for (N i = 0; i < size; ++i)
-					result[i] = std::move(data[i]);
-
-				delete[] data;
-				data = result;
-			}
+			EnsureCapacity(size + (N)value.size());
 
             for (auto v = value.begin(); v != value.end(); ++v)
                 data[size++] = std::move(*v);
@@ -481,23 +372,14 @@ namespace ehs
         /// @param [in] value The given value to push to the end of the vector.
 		void Push(T value)
 		{
-			if (size + 1 >= rawSize)
-			{
-				if (stride)
-					rawSize += stride;
-				else
-					rawSize = size + 1;
-
-				T* result = new T[rawSize];
-
-				for (N i = 0; i < size; ++i)
-					result[i] = std::move(data[i]);
-
-				delete[] data;
-				data = result;
-			}
-
+			EnsureCapacity(size + 1);
 			data[size++] = std::move(value);
+		}
+
+		/// Pre-allocates capacity without changing size.
+		void Reserve(const N newCapacity)
+		{
+			EnsureCapacity(newCapacity);
 		}
 
         /// Much like the stack it pops a value at the end of the vector.
@@ -510,29 +392,6 @@ namespace ehs
 				return popped;
 
 			popped = std::move(data[--size]);
-
-			if (!stride)
-			{
-				rawSize = size;
-				T* result = new T[rawSize];
-
-				for (N i = 0; i < size; ++i)
-					result[i] = std::move(data[i]);
-
-				delete[] data;
-				data = result;
-			}
-			else if (rawSize - stride && size < rawSize - stride)
-			{
-				rawSize -= stride;
-				T* result = new T[rawSize];
-
-				for (N i = 0; i < size; ++i)
-					result[i] = std::move(data[i]);
-
-				delete[] data;
-				data = result;
-			}
 
 			return popped;
 		}
@@ -560,24 +419,15 @@ namespace ehs
 			if (newSize == size)
 				return;
 
-			if (stride)
+			if (newSize > rawSize)
+				EnsureCapacity(newSize);
+
+			if (newSize > size)
 			{
-				rawSize = newSize / stride * stride;
-				if (newSize % stride)
-					rawSize += stride;
-			}
-			else
-			{
-				rawSize = newSize;
+				for (N i = size; i < newSize; ++i)
+					data[i] = T{};
 			}
 
-			T* result = new T[rawSize];
-
-			for (N i = 0; i < size && i < newSize; ++i)
-				result[i] = std::move(data[i]);
-
-            delete[] data;
-			data = result;
 			size = newSize;
 		}
 
@@ -614,15 +464,7 @@ namespace ehs
 			if (!size)
 				return;
 
-			rawSize = stride;
 			size = 0;
-
-			delete[] data;
-
-			if (rawSize)
-				data = new T[rawSize];
-			else
-				data = nullptr;
 		}
 	};
 }

@@ -11,14 +11,14 @@ UInt_8 Main(const Char_8 *args)
 {
 	/* Braces inside strings must not break parsing. */
 	Char_8 brace[] = "{ ok }"
-	Console.WriteLn(brace, 6)
+	ehs::Console::WriteLn(brace, 6)
 
 	/* Empty string literal + buffer. */
 	Char_8 empty[] = ""
 	if (empty[0] == 0)
 	{
 		Char_8 msg[] = "empty ok"
-		Console.WriteLn(msg, 8)
+		ehs::Console::WriteLn(msg, 8)
 	}
 
 	/* Else / Elif */
@@ -26,17 +26,17 @@ UInt_8 Main(const Char_8 *args)
 	if (n == 1)
 	{
 		Char_8 a[] = "one"
-		Console.WriteLn(a, 3)
+		ehs::Console::WriteLn(a, 3)
 	}
 	elif (n == 2)
 	{
 		Char_8 b[] = "two"
-		Console.WriteLn(b, 3)
+		ehs::Console::WriteLn(b, 3)
 	}
 	else
 	{
 		Char_8 c[] = "other"
-		Console.WriteLn(c, 5)
+		ehs::Console::WriteLn(c, 5)
 	}
 
 	/* For + Break / Continue */
@@ -58,7 +58,7 @@ UInt_8 Main(const Char_8 *args)
 			if (sum > 15)
 			{
 				Char_8 deep[] = "nested ok"
-				Console.WriteLn(deep, 9)
+				ehs::Console::WriteLn(deep, 9)
 			}
 		}
 	}
@@ -83,6 +83,6 @@ UInt_8 Main(const Char_8 *args)
 	sum = sum + c
 
 	Char_8 done[] = "dialect ok"
-	Console.WriteLn(done, 10)
+	ehs::Console::WriteLn(done, 10)
 	Return 0
 }

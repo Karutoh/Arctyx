@@ -78,6 +78,6 @@ UInt_64 Main()
 	Del k
 	Del b
 	Char_8 ok[] = "vis ok"
-	Console.WriteLn(ok, 6)
+	ehs::Console::WriteLn(ok, 6)
 	Return 0
 }

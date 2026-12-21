@@ -22,7 +22,7 @@ namespace Target
 
 	EHS_LIB_IO ehs::Str_8 Name(TargetOS os);
 
-	/// Default relative heap unit. Filename tags pick the arch/OS source.
+	/// Heap unit at the Arctyx root. Filename tags pick the arch/OS source.
 	EHS_LIB_IO ehs::Str_8 DefaultHeapPath(TargetOS os);
 
 	/// System V AMD64 (Linux/macOS x64) vs Microsoft x64.

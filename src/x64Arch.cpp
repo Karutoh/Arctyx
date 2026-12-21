@@ -6,6 +6,7 @@
 #include "arctyx/Arctyx.h"
 #include "arctyx/compiler/Architecture.h"
 #include "arctyx/compiler/Language.h"
+#include "arctyx/PluginApi.h"
 
 bool StrContainsNum(const ehs::Str_8 &str)
 {
@@ -86,9 +87,9 @@ ehs::Serializer<ehs::UInt_64> Assign(const Instruction *ins, const ehs::Byte *da
     return result;
 }
 
-ehs::Version GetPluginVersion();
+ARCTYX_PLUGIN_API ehs::Version GetPluginVersion();
 
-bool InitializePlugin()
+ARCTYX_PLUGIN_API bool InitializePlugin()
 {
     Architecture x64("x64");
 
@@ -189,17 +190,17 @@ bool InitializePlugin()
     return true;
 }
 
-ehs::Str_8 GetPluginName()
+ARCTYX_PLUGIN_API ehs::Str_8 GetPluginName()
 {
     return "x64 Architecture";
 }
 
-ehs::Version GetPluginVersion()
+ARCTYX_PLUGIN_API ehs::Version GetPluginVersion()
 {
     return {1, 0, 0};
 }
 
-bool ShutdownPlugin()
+ARCTYX_PLUGIN_API bool ShutdownPlugin()
 {
     return true;
 }

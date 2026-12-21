@@ -22,6 +22,6 @@ UInt_64 Main()
 		Return 1
 	Del b
 	Char_8 ok[] = "iconst ok"
-	Console.WriteLn(ok, 9)
+	ehs::Console::WriteLn(ok, 9)
 	Return 0
 }

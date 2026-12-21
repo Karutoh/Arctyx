@@ -56,7 +56,7 @@ Namespace ehs
 UInt_8 Main(const Char_8 *args)
 {
 	Char_8 hello[] = "Hello, fucking world!"
-	Console.WriteLn(hello, 21)
+	ehs::Console::WriteLn(hello, 21)
 
 	Dog *dog = New Dog(true)
 	Animal *animal = dog
@@ -119,14 +119,14 @@ UInt_8 Main(const Char_8 *args)
 	test = test + castOk
 
 	Char_8 prompt[] = "Enter text: "
-	Console.Write(prompt, 12)
+	ehs::Console::Write(prompt, 12)
 
 	Char_8 input[32]
-	UInt_64 n = Console.Read(input, 31)
+	UInt_64 n = ehs::Console::Read(input, 31)
 
 	Char_8 prefix[] = "You wrote: "
-	Console.Write(prefix, 11)
-	Console.WriteLn(input, n)
+	ehs::Console::Write(prefix, 11)
+	ehs::Console::WriteLn(input, n)
 
 	Return test
 }

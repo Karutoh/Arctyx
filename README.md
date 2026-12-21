@@ -7,7 +7,7 @@ ArctyxTools is the compiler and linker for the Arctyx language. It builds execut
 - CMake 3.18.4 or newer
 - A C++20 compiler
 
-Linux and macOS builds use the system C++ compiler. Windows builds use MinGW-w64 UCRT64. MSVC is not supported.
+Linux and macOS builds use the system C++ compiler. Windows builds use MSVC.
 
 The EHS sources used by the compiler are in `third_party/ehs`.
 
@@ -21,12 +21,12 @@ The EHS sources used by the compiler are in `third_party/ehs`.
 - `arctyx-macos-arm64.tar.gz`
 - `arctyx-macos-x64.tar.gz`
 
-Each archive includes `ArctyxTools`, the compiler library, plugins, and `std/`. Windows packages also include the MinGW runtime DLLs those binaries need.
+Each archive includes `ArctyxTools`, the compiler library, plugins, the heap units, and `std/`. Windows packages also include the MSVC runtime DLLs those binaries need.
 
-Extract the archive, then run the tool from that directory. Plugins load from the folder that contains `ArctyxTools`. Pass `--heap` with the packaged heap unit:
+Extract the archive, then run the tool from that directory. Plugins load from the folder that contains `ArctyxTools`. The heap unit loads from that same Arctyx root when `--heap` is omitted:
 
 ```bash
-./ArctyxTools --heap "$PWD/std/Heap" path/to/Main.arc Main
+./ArctyxTools path/to/Main.arc Main
 ```
 
 A tag named `v*` publishes the packages. Pushes and pull requests to `main` build and test the same packages.
@@ -40,7 +40,7 @@ cmake -S . -B build
 cmake --build build
 ```
 
-On Windows, configure and build from an MSYS2 UCRT64 shell.
+On Windows, configure and build from a Visual Studio x64 developer shell, or from CLion with the Visual Studio toolchain.
 
 Linux outputs:
 
@@ -52,7 +52,7 @@ build/plugins/architectures/libaarch64Arch.so
 build/plugins/languages/libArctyxLang.so
 ```
 
-Windows uses `ArctyxTools.exe`, `libArctyx.dll`, and `.dll` plugins. macOS uses `libArctyx.dylib` and `.dylib` plugins.
+Windows uses `ArctyxTools.exe`, `Arctyx.dll`, and `.dll` plugins. macOS uses `libArctyx.dylib` and `.dylib` plugins.
 
 Plugins are loaded from the directory that contains `ArctyxTools`. Linux and macOS builds look for the compiler library next to that executable.
 
@@ -70,14 +70,17 @@ Flags come before the input path. The output path is positional.
 ArctyxTools [options] <input> [output]
 ```
 
+`<input>` may be an `.arc` source file or an `.arctyx` project file. A project file supplies `entry`, `output`, `arch`, `target`, and `mode`. `mode=debug` enables debug information. Optional `gui=1` selects the Windows GUI subsystem, and optional `heap=` names a heap unit relative to the project file. Flags on the command line override the matching project values.
+
 | Option | Meaning |
 | --- | --- |
 | `--arch x64\|aarch64` | Target architecture. Default is the host architecture. |
 | `--target linux\|windows\|macos` | Target OS. Default is the host OS. |
-| `--heap <path>` | Heap unit used by `New`, `Del`, and `DelArr`. Relative paths resolve from the source file. |
+| `--heap <path>` | Heap unit used by `New`, `Del`, and `DelArr`. Relative paths resolve from the source file. Omit this flag to load `Heap` next to `ArctyxTools`. A project build copies the `Heap_*.arc` units into the build directory. |
 | `--library` | Write a static `.arclib` library. Default output is `out.arclib`. |
 | `--shared` | Write a shared library. Default output is `out.so`, `out.dll`, or `out.dylib`. |
 | `-g`, `--debug` | Emit debug information. |
+| `--gui` | Windows GUI subsystem. The process does not inherit or allocate a console. |
 
 With no arguments, the tool compiles `../Main.arc` to `Main`.
 
@@ -86,29 +89,37 @@ With no arguments, the tool compiles `../Main.arc` to `Main`.
 Linux x64 executable:
 
 ```bash
-./build/ArctyxTools --heap /path/to/Heap tests/dialect_limits.arc dialect_limits
+./build/ArctyxTools tests/dialect_limits.arc dialect_limits
 ```
 
 Windows x64 executable:
 
 ```bash
-./build/ArctyxTools --arch x64 --target windows --heap /path/to/Heap tests/dialect_limits.arc dialect_limits.exe
+./build/ArctyxTools --arch x64 --target windows tests/dialect_limits.arc dialect_limits.exe
 ```
+
+Project file:
+
+```bash
+./build/ArctyxTools path/to/ASL.arctyx
+```
+
+Windows executables use the console subsystem with a detached allocation policy, so launching them does not create a console window and Command Prompt waits for them to finish. `ehs::Console` writes to inherited console handles, attaches to a parent terminal, or calls `AllocConsole` when the process has no console. `--gui` selects the GUI subsystem; those programs use the same attach and allocate path. Shared libraries keep the console subsystem.
 
 Static library, then a program that consumes it:
 
 ```bash
-./build/ArctyxTools --library --heap /path/to/Heap tests/templates_lib.arc templates_slot.arclib
-./build/ArctyxTools --heap /path/to/Heap tests/templates_use.arc templates_use
+./build/ArctyxTools --library tests/templates_lib.arc templates_slot.arclib
+./build/ArctyxTools tests/templates_use.arc templates_use
 ```
 
 Shared library:
 
 ```bash
-./build/ArctyxTools --shared --heap /path/to/Heap tests/shared_lib.arc shared_lib.so
+./build/ArctyxTools --shared tests/shared_lib.arc shared_lib.so
 ```
 
-An executable must have a `Main` function. `New` needs a heap unit, so pass `--heap` with a path the compiler can open. If `--heap` is omitted, the compiler looks for `std/Heap` relative to the source file.
+An executable must have a `Main` function. `New` needs a heap unit. If `--heap` is omitted, the compiler loads `Heap` from the folder that contains `ArctyxTools`. A project build copies the `Heap_*.arc` units into that build directory. The compiler also checks the parent folder when the tool sits in a `build` directory. Pass `--heap` to use a different unit.
 
 Linux and macOS executables are marked runnable after linking. macOS outputs linked on a Mac host are also ad-hoc signed.
 
@@ -168,6 +179,8 @@ Pointers use `T *`. Arrays use `T name[N]` or `New T[N]`.
 
 Statements end at a newline or `;`. Comments are `//` and `/* */`.
 
+Namespace members use the full path with `::`, as in `ehs::Console::Write`. Class and struct members use `.` and `->`. Enum members use `Color::Green`.
+
 ### Classes, heap, and move
 
 ```text
@@ -186,11 +199,12 @@ Class Box
 	}
 }
 
+Box empty
 Box *box = New Box(4)
 Del box
 ```
 
-`Move` marks a move constructor or move-assignment source. Classes may overload operators. `Static` locals persist across calls. `Static` members belong to the class. `Const` values cannot be assigned after initialization. Instance `Const` fields may be set in a constructor.
+A destructor is written `~Box()` and takes no parameters. The compiler calls it when a stack object leaves scope and when `Del` releases a heap object. `Move` marks a move constructor or move-assignment source. Classes may overload operators. A cast overload is written as the destination type and empty `()`, as in `UInt_64()`. `Static` locals persist across calls. `Static` members belong to the class. `Const` values cannot be assigned after initialization. Instance `Const` fields may be set in a constructor. A method marked `Const` is written `Get() Const`. It may be called on a `Const` object and cannot modify `this`.
 
 ### Templates and aliases
 
@@ -231,10 +245,10 @@ UInt_64 x, y = Pair(10, 20)
 
 ## Tests
 
-`tests/` contains language and library programs. Compile them from the repository root so `#include` and `--heap` resolve:
+`tests/` contains language and library programs. Compile them from the repository root so `#include` paths resolve:
 
 ```bash
-./build/ArctyxTools --heap "$PWD/std/Heap" tests/vis_static_const.arc vis_static_const
+./build/ArctyxTools tests/vis_static_const.arc vis_static_const
 ./vis_static_const
 ```
 
@@ -247,6 +261,7 @@ The tests currently include repository units under `std/`. The wiki omits that l
 ```text
 include/     Public headers
 src/         Compiler, linker, architecture plugins, language plugin
+Heap_*.arc   Heap units copied into the build directory and loaded when `--heap` is omitted
 std/         Standard library sources
 tests/       Language and library tests
 Main.arc     Sample program

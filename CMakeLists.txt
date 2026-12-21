@@ -27,6 +27,11 @@ endif ()
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 
+if (MSVC)
+    add_compile_options(/utf-8 /Zc:__cplusplus /EHsc /permissive-)
+    add_compile_definitions(_CRT_SECURE_NO_WARNINGS NOMINMAX)
+endif ()
+
 if (WIN32)
     set(CMAKE_WINDOWS_EXPORT_ALL_SYMBOLS ON)
 elseif (APPLE)
@@ -167,3 +172,19 @@ target_link_libraries(x64Arch PRIVATE Arctyx)
 target_link_libraries(aarch64Arch PRIVATE Arctyx)
 target_link_libraries(ArctyxLang PRIVATE Arctyx)
 target_link_libraries(ArctyxTools PRIVATE Arctyx)
+
+file(GLOB ARCTYX_HEAP_UNITS CONFIGURE_DEPENDS "${PROJECT_SOURCE_DIR}/Heap*.arc")
+set(ARCTYX_HEAP_COPIES)
+foreach (heap_src ${ARCTYX_HEAP_UNITS})
+    get_filename_component(heap_name "${heap_src}" NAME)
+    set(heap_dst "${CMAKE_BINARY_DIR}/${heap_name}")
+    add_custom_command(
+            OUTPUT "${heap_dst}"
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different "${heap_src}" "${heap_dst}"
+            DEPENDS "${heap_src}"
+            COMMENT "Copying ${heap_name} to the build directory"
+    )
+    list(APPEND ARCTYX_HEAP_COPIES "${heap_dst}")
+endforeach ()
+add_custom_target(ArctyxHeapUnits ALL DEPENDS ${ARCTYX_HEAP_COPIES})
+add_dependencies(ArctyxTools ArctyxHeapUnits)

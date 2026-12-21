@@ -97,7 +97,6 @@ namespace ehs
 		if (!func)
 		{
 			EHS_LOG_INT(LogType::ERR, 0, "Undefined symbol, \"" + symbol + "\".");
-			Release();
 			return nullptr;
 		}
 

@@ -8,6 +8,6 @@ UInt_8 Main(const Char_8 *args)
 	if (s.Get() != 11)
 		Return 1
 	Char_8 msg[] = "template lib ok"
-	Console.WriteLn(msg, 15)
+	ehs::Console::WriteLn(msg, 15)
 	Return 0
 }

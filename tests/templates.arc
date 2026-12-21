@@ -46,6 +46,6 @@ UInt_8 Main(const Char_8 *args)
 		Return 4
 
 	Char_8 msg[] = "templates ok"
-	Console.WriteLn(msg, 12)
+	ehs::Console::WriteLn(msg, 12)
 	Return 0
 }

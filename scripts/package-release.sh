@@ -49,6 +49,11 @@ done
 shopt -u nullglob
 
 cp -a "$source_dir/std/." "$stage_dir/std/"
+shopt -s nullglob
+for heap in "$source_dir"/Heap*.arc; do
+	cp -a "$heap" "$stage_dir/"
+done
+shopt -u nullglob
 copy_if_exists "$source_dir/README.md" "$stage_dir/"
 copy_if_exists "$source_dir/LICENSE" "$stage_dir/"
 
@@ -93,21 +98,36 @@ find_runtime_dll() {
 }
 
 if [[ -f $stage_dir/ArctyxTools.exe ]]; then
-	cxx=$(find_windows_cxx) || {
-		echo "Could not find a MinGW C++ compiler to locate runtime DLLs." >&2
-		exit 1
-	}
-
-	copied=0
-	for dll in libstdc++-6.dll libgcc_s_seh-1.dll libwinpthread-1.dll libssp-0.dll libc++.dll libunwind.dll libatomic-1.dll; do
-		if dll_path=$(find_runtime_dll "$cxx" "$dll"); then
-			cp -a "$dll_path" "$stage_dir/"
-			copied=1
+	if [[ -f $build_dir/libArctyx.dll ]] && cxx=$(find_windows_cxx); then
+		copied=0
+		for dll in libstdc++-6.dll libgcc_s_seh-1.dll libwinpthread-1.dll libssp-0.dll libc++.dll libunwind.dll libatomic-1.dll; do
+			if dll_path=$(find_runtime_dll "$cxx" "$dll"); then
+				cp -a "$dll_path" "$stage_dir/"
+				copied=1
+			fi
+		done
+		if [[ $copied -eq 0 ]]; then
+			echo "MinGW runtime DLLs were not found for $cxx." >&2
+			exit 1
 		fi
-	done
-	if [[ $copied -eq 0 ]]; then
-		echo "MinGW runtime DLLs were not found for $cxx." >&2
-		exit 1
+	else
+		copied=0
+		for dll in vcruntime140.dll vcruntime140_1.dll msvcp140.dll; do
+			if [[ -f /c/Windows/System32/$dll ]]; then
+				cp -a "/c/Windows/System32/$dll" "$stage_dir/"
+				copied=1
+			elif [[ -f /mnt/c/Windows/System32/$dll ]]; then
+				cp -a "/mnt/c/Windows/System32/$dll" "$stage_dir/"
+				copied=1
+			elif command -v cygpath >/dev/null 2>&1 && [[ -f $(cygpath -u "$SYSTEMROOT")/System32/$dll ]]; then
+				cp -a "$(cygpath -u "$SYSTEMROOT")/System32/$dll" "$stage_dir/"
+				copied=1
+			fi
+		done
+		if [[ $copied -eq 0 ]]; then
+			echo "MSVC runtime DLLs were not found." >&2
+			exit 1
+		fi
 	fi
 fi
 

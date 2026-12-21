@@ -55,7 +55,7 @@ TokenT Token::GetType() const
 	return type;
 }
 
-ehs::Str_8 Token::GetValue() const
+const ehs::Str_8 &Token::GetValue() const
 {
 	return value;
 }

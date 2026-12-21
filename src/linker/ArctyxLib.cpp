@@ -252,6 +252,11 @@ bool ArctyxLib::Deserialize(ehs::Serializer<ehs::UInt_64> &in)
 bool ArctyxLib::WriteFile(const ehs::Str_8 &path) const
 {
 	ehs::File file(path, ehs::Mode::WRITE, ehs::Disposition::CREATE_PERSISTENT);
+	if (!file.IsValid())
+	{
+		ehs::Console::Write_8("ArctyxLib: could not write \"" + path + "\".");
+		return false;
+	}
 	file.WriteSerializer_64(Serialize());
 	file.Release();
 	return true;

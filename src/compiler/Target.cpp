@@ -2,8 +2,15 @@
 
 #include <ehs/io/Console.h>
 
-#if defined(_WIN32)
+#if defined(__APPLE__)
+#include <mach-o/dyld.h>
+#include <limits.h>
+#elif defined(_WIN32)
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
 #include <io.h>
+#include <windows.h>
 #else
 #include <unistd.h>
 #endif
@@ -44,10 +51,113 @@ ehs::Str_8 Target::Name(TargetOS os)
 	}
 }
 
+static bool SourceExists(const ehs::Str_8 &path);
+
+static ehs::Str_8 ExecutableDir()
+{
+#if defined(__APPLE__)
+	char buf[PATH_MAX];
+	uint32_t size = sizeof(buf);
+	if (_NSGetExecutablePath(buf, &size) != 0)
+		return {};
+	ehs::UInt_64 n = 0;
+	while (buf[n])
+		++n;
+	while (n > 0 && buf[n - 1] != '/')
+		--n;
+	if (n <= 0)
+		return {};
+	buf[n] = 0;
+	return ehs::Str_8(buf);
+#elif defined(_WIN32)
+	char buf[MAX_PATH];
+	DWORD n = GetModuleFileNameA(nullptr, buf, MAX_PATH);
+	if (!n || n >= MAX_PATH)
+		return {};
+	while (n > 0 && buf[n - 1] != '\\' && buf[n - 1] != '/')
+		--n;
+	if (n <= 0)
+		return {};
+	buf[n] = 0;
+	return ehs::Str_8(buf);
+#else
+	char buf[4096];
+	ssize_t n = readlink("/proc/self/exe", buf, sizeof(buf) - 1);
+	if (n <= 0)
+		return {};
+	buf[n] = 0;
+	while (n > 0 && buf[n - 1] != '/')
+		--n;
+	if (n <= 0)
+		return {};
+	buf[n] = 0;
+	return ehs::Str_8(buf);
+#endif
+}
+
+static ehs::Str_8 ParentDir(const ehs::Str_8 &dir)
+{
+	if (dir.Size() < 2)
+		return {};
+
+	ehs::UInt_64 end = dir.Size();
+	while (end > 0 && (dir[end - 1] == '/' || dir[end - 1] == '\\'))
+		--end;
+	while (end > 0 && dir[end - 1] != '/' && dir[end - 1] != '\\')
+		--end;
+	if (!end)
+		return {};
+	return ehs::Str_8(&dir[0], end);
+}
+
+static bool HeapUnitPresent(const ehs::Str_8 &dir)
+{
+	if (!dir.Size())
+		return false;
+
+	static const char *kNames[] = {
+		"Heap.arc",
+		"Heap_Windows.arc",
+		"Heap_Linux.arc",
+		"Heap_MacOS.arc",
+		"Heap_X64.arc",
+		"Heap_AARCH64.arc",
+		"Heap_X64_Linux.arc",
+		"Heap_X64_Windows.arc",
+		"Heap_X64_MacOS.arc",
+		"Heap_AARCH64_Linux.arc",
+		"Heap_AARCH64_Windows.arc",
+		"Heap_AARCH64_MacOS.arc",
+	};
+
+	for (ehs::UInt_64 i = 0; i < sizeof(kNames) / sizeof(kNames[0]); ++i)
+	{
+		if (SourceExists(dir + kNames[i]))
+			return true;
+	}
+	return false;
+}
+
+static ehs::Str_8 ArctyxRootDir()
+{
+	ehs::Str_8 exeDir = ExecutableDir();
+	if (HeapUnitPresent(exeDir))
+		return exeDir;
+
+	ehs::Str_8 parent = ParentDir(exeDir);
+	if (HeapUnitPresent(parent))
+		return parent;
+
+	return exeDir;
+}
+
 ehs::Str_8 Target::DefaultHeapPath(TargetOS os)
 {
 	(void)os;
-	return "std/Heap";
+	ehs::Str_8 root = ArctyxRootDir();
+	if (!root.Size())
+		return "Heap";
+	return root + "Heap";
 }
 
 bool Target::UsesSysVAbi(TargetOS os)

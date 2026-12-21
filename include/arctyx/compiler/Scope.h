@@ -11,7 +11,8 @@ enum class ScopeType
 	METHOD,
 	NAMESPACE,
 	CONSTRUCTOR,
-	STRUCTURE
+	STRUCTURE,
+	DESTRUCTOR
 };
 
 class EHS_LIB_IO Scope

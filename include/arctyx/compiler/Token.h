@@ -42,5 +42,5 @@ public:
 
 	TokenT GetType() const;
 
-	ehs::Str_8 GetValue() const;
+	const ehs::Str_8 &GetValue() const;
 };

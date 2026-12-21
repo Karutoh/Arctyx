@@ -100,7 +100,7 @@ SymbolType Symbol::GetType() const
 	return type;
 }
 
-ehs::Str_8 Symbol::GetName() const
+const ehs::Str_8 &Symbol::GetName() const
 {
 	return name;
 }
@@ -140,7 +140,7 @@ void Symbol::SetValueType(ehs::Str_8 typeName)
 	valueType = (ehs::Str_8 &&)typeName;
 }
 
-ehs::Str_8 Symbol::GetValueType() const
+const ehs::Str_8 &Symbol::GetValueType() const
 {
 	return valueType;
 }
@@ -150,7 +150,7 @@ void Symbol::SetParentName(ehs::Str_8 name)
 	parentName = (ehs::Str_8 &&)name;
 }
 
-ehs::Str_8 Symbol::GetParentName() const
+const ehs::Str_8 &Symbol::GetParentName() const
 {
 	return parentName;
 }

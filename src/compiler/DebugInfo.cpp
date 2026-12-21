@@ -121,6 +121,22 @@ static bool TypeNameIsArray(const ehs::Str_8 &typeName)
 	return false;
 }
 
+static bool TypeNameIsPointer(const ehs::Str_8 &typeName)
+{
+	for (ehs::UInt_64 i = 0; i < typeName.Size(); ++i)
+		if (typeName[i] == '*')
+			return true;
+	return false;
+}
+
+static const DebugType *FindStructType(const ehs::Array<DebugType> &types, const ehs::Str_8 &name)
+{
+	for (ehs::UInt_64 i = 0; i < types.Size(); ++i)
+		if (types[i].isStruct && types[i].name == name)
+			return &types[i];
+	return nullptr;
+}
+
 static ehs::UInt_16 BaseTypeSize(const ehs::Str_8 &typeName, ehs::UInt_32 fallback)
 {
 	ehs::Str_8 lower = typeName.GetLower();
@@ -134,16 +150,17 @@ static ehs::UInt_16 BaseTypeSize(const ehs::Str_8 &typeName, ehs::UInt_32 fallba
 	/* Pointers are 8-byte addresses (UInt_8* must not shrink to 1). */
 	if (lower == "*" || lower.Contains("*"))
 		return 8;
-	if (lower.Contains("64"))
-		return 8;
-	if (lower.Contains("32"))
-		return 4;
-	if (lower.Contains("16"))
-		return 2;
-	if (lower.Contains("8") || lower == "bool" || lower.Contains("char"))
+	/* Primitive widths only — class names such as Str$Char_8 must keep object size. */
+	if (lower == "bool" || lower == "char_8" || lower == "uint_8" || lower == "sint_8")
 		return 1;
-	if (fallback && fallback <= 8)
-		return (ehs::UInt_16)fallback;
+	if (lower == "char_16" || lower == "uint_16" || lower == "sint_16")
+		return 2;
+	if (lower == "char_32" || lower == "uint_32" || lower == "sint_32" || lower == "float_32")
+		return 4;
+	if (lower == "uint_64" || lower == "sint_64" || lower == "float_64")
+		return 8;
+	if (fallback)
+		return (ehs::UInt_16)(fallback > 65535u ? 65535u : fallback);
 	return 8;
 }
 
@@ -158,6 +175,7 @@ void DebugInfo::Clear()
 	lines.Clear();
 	functions.Clear();
 	sourceMap.Clear();
+	types.Clear();
 }
 
 void DebugInfo::SetCompileUnitPath(ehs::Str_8 path)
@@ -180,6 +198,13 @@ ehs::UInt_32 DebugInfo::AddFile(ehs::Str_8 path)
 
 	files.Push((ehs::Str_8 &&)path);
 	return (ehs::UInt_32)files.Size();
+}
+
+ehs::Str_8 DebugInfo::GetFilePath(ehs::UInt_32 fileIndex) const
+{
+	if (!fileIndex || fileIndex > files.Size())
+		return {};
+	return files[fileIndex - 1];
 }
 
 void DebugInfo::MapConcatLine(ehs::UInt_32 fileIndex, ehs::UInt_32 origLine)
@@ -215,6 +240,22 @@ void DebugInfo::AddFunction(DebugFunction fn)
 	functions.Push((DebugFunction &&)fn);
 }
 
+void DebugInfo::ClearTypes()
+{
+	types.Clear();
+}
+
+void DebugInfo::AddType(DebugType type)
+{
+	for (ehs::UInt_64 i = 0; i < types.Size(); ++i)
+		if (types[i].name == type.name)
+		{
+			types[i] = (DebugType &&)type;
+			return;
+		}
+	types.Push((DebugType &&)type);
+}
+
 const ehs::Array<DebugLineEntry> &DebugInfo::GetLines() const
 {
 	return lines;
@@ -223,6 +264,11 @@ const ehs::Array<DebugLineEntry> &DebugInfo::GetLines() const
 const ehs::Array<DebugFunction> &DebugInfo::GetFunctions() const
 {
 	return functions;
+}
+
+const ehs::Array<DebugType> &DebugInfo::GetTypes() const
+{
+	return types;
 }
 
 bool DebugInfo::Empty() const
@@ -254,6 +300,17 @@ DwarfSections DebugInfo::EmitDwarf4(ehs::UInt_64 textVA) const
 		localNameOffs.Push((ehs::Array<ehs::UInt_32> &&)offs);
 	}
 
+	ehs::Array<ehs::UInt_32> structNameOffs;
+	ehs::Array<ehs::Array<ehs::UInt_32>> memberNameOffs;
+	for (ehs::UInt_64 ti = 0; ti < types.Size(); ++ti)
+	{
+		structNameOffs.Push(AddString(out.str, types[ti].name));
+		ehs::Array<ehs::UInt_32> offs;
+		for (ehs::UInt_64 mi = 0; mi < types[ti].members.Size(); ++mi)
+			offs.Push(AddString(out.str, types[ti].members[mi].name));
+		memberNameOffs.Push((ehs::Array<ehs::UInt_32> &&)offs);
+	}
+
 	ehs::Array<ehs::Str_8> typeNames;
 	ehs::Array<ehs::UInt_16> typeSizes;
 	ehs::Array<ehs::UInt_8> typeEnc;
@@ -273,9 +330,20 @@ DwarfSections DebugInfo::EmitDwarf4(ehs::UInt_64 textVA) const
 		return (ehs::UInt_32)typeNames.Size();
 	};
 
+	auto findOrAddValueType = [&](const ehs::Str_8 &tn, ehs::UInt_32 sz)
+	{
+		ehs::Str_8 key = tn.Size() ? tn : ehs::Str_8("UInt_64");
+		if (!TypeNameIsPointer(key) && !TypeNameIsArray(key) && FindStructType(types, key))
+			return;
+		findOrAddType(key, sz);
+	};
+
 	for (ehs::UInt_64 fi = 0; fi < functions.Size(); ++fi)
 		for (ehs::UInt_64 li = 0; li < functions[fi].locals.Size(); ++li)
-			findOrAddType(functions[fi].locals[li].typeName, functions[fi].locals[li].size);
+			findOrAddValueType(functions[fi].locals[li].typeName, functions[fi].locals[li].size);
+	for (ehs::UInt_64 ti = 0; ti < types.Size(); ++ti)
+		for (ehs::UInt_64 mi = 0; mi < types[ti].members.Size(); ++mi)
+			findOrAddValueType(types[ti].members[mi].typeName, types[ti].members[mi].size);
 	if (!typeNames.Size())
 		findOrAddType("UInt_64", 8);
 
@@ -340,6 +408,23 @@ DwarfSections DebugInfo::EmitDwarf4(ehs::UInt_64 textVA) const
 	AppendUleb(out.abbrev, 0x03); AppendUleb(out.abbrev, 0x0e);
 	AppendUleb(out.abbrev, 0x0b); AppendUleb(out.abbrev, 0x05); // byte_size data2 (arrays can exceed 255)
 	AppendUleb(out.abbrev, 0x3e); AppendUleb(out.abbrev, 0x0b);
+	AppendUleb(out.abbrev, 0); AppendUleb(out.abbrev, 0);
+
+	// Abbrev 7: structure_type with member children
+	AppendUleb(out.abbrev, 7);
+	AppendUleb(out.abbrev, 0x13);
+	AppendByte(out.abbrev, 1);
+	AppendUleb(out.abbrev, 0x03); AppendUleb(out.abbrev, 0x0e);
+	AppendUleb(out.abbrev, 0x0b); AppendUleb(out.abbrev, 0x05);
+	AppendUleb(out.abbrev, 0); AppendUleb(out.abbrev, 0);
+
+	// Abbrev 8: member
+	AppendUleb(out.abbrev, 8);
+	AppendUleb(out.abbrev, 0x0d);
+	AppendByte(out.abbrev, 0);
+	AppendUleb(out.abbrev, 0x03); AppendUleb(out.abbrev, 0x0e);
+	AppendUleb(out.abbrev, 0x49); AppendUleb(out.abbrev, 0x13);
+	AppendUleb(out.abbrev, 0x38); AppendUleb(out.abbrev, 0x0f); // data_member_location udata
 	AppendUleb(out.abbrev, 0); AppendUleb(out.abbrev, 0);
 
 	// abbrev 6 defined above (leaf subprogram)
@@ -487,15 +572,78 @@ DwarfSections DebugInfo::EmitDwarf4(ehs::UInt_64 textVA) const
 		AppendByte(infoBody, typeEnc[i]);
 	}
 
+	auto emitStructDies = [&](ehs::Vector<ehs::Byte> &dst, ehs::Array<ehs::UInt_32> *offsOut)
+	{
+		for (ehs::UInt_64 ti = 0; ti < types.Size(); ++ti)
+		{
+			if (!types[ti].isStruct)
+				continue;
+			if (offsOut)
+				offsOut->Push(infoHeaderSize + (ehs::UInt_32)infoBody.Size() + (ehs::UInt_32)dst.Size());
+			AppendUleb(dst, 7);
+			AppendU32(dst, structNameOffs[ti]);
+			ehs::UInt_16 sz = (ehs::UInt_16)(types[ti].size > 65535u ? 65535u : types[ti].size);
+			if (!sz)
+				sz = 8;
+			AppendU16(dst, sz);
+			for (ehs::UInt_64 mi = 0; mi < types[ti].members.Size(); ++mi)
+			{
+				const DebugMember &mem = types[ti].members[mi];
+				AppendUleb(dst, 8);
+				AppendU32(dst, memberNameOffs[ti][mi]);
+				AppendU32(dst, 0); // patched after struct offsets are known when dst is infoBody
+				AppendUleb(dst, mem.offset);
+			}
+			AppendUleb(dst, 0);
+		}
+	};
+
+	ehs::Vector<ehs::Byte> structProbe;
+	ehs::Array<ehs::UInt_32> structDieOff;
+	emitStructDies(structProbe, &structDieOff);
+
 	auto typeRefFor = [&](const ehs::Str_8 &tn, ehs::UInt_32 sz) -> ehs::UInt_32
 	{
 		ehs::Str_8 key = tn.Size() ? tn : ehs::Str_8("UInt_64");
+		if (!TypeNameIsPointer(key) && !TypeNameIsArray(key))
+		{
+			ehs::UInt_64 si = 0;
+			for (ehs::UInt_64 i = 0; i < types.Size(); ++i)
+			{
+				if (!types[i].isStruct)
+					continue;
+				if (types[i].name == key)
+					return structDieOff[si];
+				++si;
+			}
+		}
 		ehs::UInt_16 want = BaseTypeSize(key, sz);
 		for (ehs::UInt_64 i = 0; i < typeNames.Size(); ++i)
 			if (typeNames[i] == key && typeSizes[i] == want)
 				return typeDieOff[i];
 		return typeDieOff[0];
 	};
+
+	for (ehs::UInt_64 ti = 0; ti < types.Size(); ++ti)
+	{
+		if (!types[ti].isStruct)
+			continue;
+		AppendUleb(infoBody, 7);
+		AppendU32(infoBody, structNameOffs[ti]);
+		ehs::UInt_16 sz = (ehs::UInt_16)(types[ti].size > 65535u ? 65535u : types[ti].size);
+		if (!sz)
+			sz = 8;
+		AppendU16(infoBody, sz);
+		for (ehs::UInt_64 mi = 0; mi < types[ti].members.Size(); ++mi)
+		{
+			const DebugMember &mem = types[ti].members[mi];
+			AppendUleb(infoBody, 8);
+			AppendU32(infoBody, memberNameOffs[ti][mi]);
+			AppendU32(infoBody, typeRefFor(mem.typeName, mem.size));
+			AppendUleb(infoBody, mem.offset);
+		}
+		AppendUleb(infoBody, 0);
+	}
 
 	for (ehs::UInt_64 fi = 0; fi < functions.Size(); ++fi)
 	{

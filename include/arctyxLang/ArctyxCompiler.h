@@ -2,6 +2,13 @@
 
 #include "arctyx/compiler/Compiler.h"
 
+void SetErrorCompiler(Compiler *compiler);
+void SetErrorLine(ehs::UInt_64 lineIndex);
+void ClearErrorLine();
+void LangErr(const ehs::Str_8 &msg);
+void LangWarn(const ehs::Str_8 &msg);
+void LangErrAt(const ehs::Str_8 &filePath, ehs::UInt_32 line, const ehs::Str_8 &msg);
+
 ehs::Vector<Token> CompileIntoTokens(Compiler *compiler, const Language *lang, const ehs::Str_8 &code);
 
 ehs::Vector<Token> TokenizeArctyx(const Language *lang, const ehs::Str_8 &code);

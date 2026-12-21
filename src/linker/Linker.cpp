@@ -104,6 +104,7 @@ static bool FindLinkedSymbol(const ehs::Array<Symbol> &syms, const ehs::Str_8 &n
 	{
 		const Symbol &sym = syms[i];
 		if (sym.GetType() != SymbolType::FUNCTION && sym.GetType() != SymbolType::CONSTRUCTOR &&
+			sym.GetType() != SymbolType::DESTRUCTOR &&
 			sym.GetType() != SymbolType::VARIABLE)
 			continue;
 
@@ -228,7 +229,8 @@ bool Linker::WriteArclib(const Compiler &compiler, const ehs::Str_8 &path)
 	{
 		const Symbol &sym = (*symbols)[i];
 		if (sym.GetType() != SymbolType::FUNCTION && sym.GetType() != SymbolType::VARIABLE &&
-			sym.GetType() != SymbolType::CONSTRUCTOR && sym.GetType() != SymbolType::CLASS &&
+			sym.GetType() != SymbolType::CONSTRUCTOR && sym.GetType() != SymbolType::DESTRUCTOR &&
+			sym.GetType() != SymbolType::CLASS &&
 			sym.GetType() != SymbolType::STRUCTURE && sym.GetType() != SymbolType::MEMBER)
 			continue;
 		// Keep Extern imports (external + dll parent) and defined symbols.
@@ -347,7 +349,7 @@ bool Linker::LinkElf64(const Compiler &compiler, const ehs::Str_8 &path)
 			Symbol sym = syms[i];
 			if (sym.IsExternal() && sym.GetParentName().Size())
 				continue;
-			if (sym.GetType() == SymbolType::FUNCTION || sym.GetType() == SymbolType::CONSTRUCTOR)
+			if (sym.GetType() == SymbolType::FUNCTION || sym.GetType() == SymbolType::CONSTRUCTOR || sym.GetType() == SymbolType::DESTRUCTOR)
 				sym.SetAddress(libTextBases[li] + sym.GetAddress());
 			else if (sym.GetType() == SymbolType::VARIABLE)
 			{
@@ -369,7 +371,7 @@ bool Linker::LinkElf64(const Compiler &compiler, const ehs::Str_8 &path)
 		if (sym.IsExternal())
 			continue;
 
-		if (sym.GetType() == SymbolType::FUNCTION || sym.GetType() == SymbolType::CONSTRUCTOR)
+		if (sym.GetType() == SymbolType::FUNCTION || sym.GetType() == SymbolType::CONSTRUCTOR || sym.GetType() == SymbolType::DESTRUCTOR)
 			sym.SetAddress(mainTextBase + sym.GetAddress());
 		else if (sym.GetType() == SymbolType::VARIABLE)
 		{
@@ -466,6 +468,7 @@ bool Linker::LinkElf64(const Compiler &compiler, const ehs::Str_8 &path)
 	{
 		const Symbol &sym = linkedSymbols[i];
 		if (sym.GetType() != SymbolType::FUNCTION && sym.GetType() != SymbolType::CONSTRUCTOR &&
+			sym.GetType() != SymbolType::DESTRUCTOR &&
 			sym.GetType() != SymbolType::VARIABLE)
 			continue;
 
@@ -501,7 +504,7 @@ bool Linker::LinkElf64(const Compiler &compiler, const ehs::Str_8 &path)
 	for (ehs::UInt_64 i = 0; i < linkedSymbols.Size(); ++i)
 	{
 		const Symbol &sym = linkedSymbols[i];
-		if (sym.GetType() == SymbolType::FUNCTION || sym.GetType() == SymbolType::CONSTRUCTOR)
+		if (sym.GetType() == SymbolType::FUNCTION || sym.GetType() == SymbolType::CONSTRUCTOR || sym.GetType() == SymbolType::DESTRUCTOR)
 		{
 			ELF_Sym elfSym(nameOffsets[nameIdx++], SYM_INFO(SYM_BIND_GLOBAL, SYM_TYPE_FUNC), SYM_VIS_DEFAULT, textIndex,
 				textVA + sym.GetAddress(), sym.GetSize());
@@ -528,6 +531,11 @@ bool Linker::LinkElf64(const Compiler &compiler, const ehs::Str_8 &path)
 	executable.SetEntryPoint(1);
 
 	ehs::File out(path, ehs::Mode::WRITE, ehs::Disposition::CREATE_PERSISTENT);
+	if (!out.IsValid())
+	{
+		ehs::Console::Write_8("Linker Error: could not write \"" + path + "\".");
+		return false;
+	}
 	out.WriteSerializer_64(executable.Serialize());
 	out.Release();
 
@@ -559,6 +567,54 @@ static void AppendU64(ehs::Vector<ehs::Byte> &out, ehs::UInt_64 v)
 static ehs::UInt_32 AlignUp32(ehs::UInt_32 value, ehs::UInt_32 align)
 {
 	return (value + align - 1) & ~(align - 1);
+}
+
+/* Windows 11 24H2+: CUI image + detached allocation so Explorer does not
+   create a console, while cmd/PowerShell still wait for the process. */
+static ehs::Vector<ehs::Byte> PeBuildDetachedManifestResource(ehs::UInt_32 rsrcRva)
+{
+	static const char xml[] =
+		"<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>"
+		"<assembly xmlns=\"urn:schemas-microsoft-com:asm.v1\" manifestVersion=\"1.0\">"
+		"<application><windowsSettings>"
+		"<consoleAllocationPolicy xmlns=\"http://schemas.microsoft.com/SMI/2024/WindowsSettings\">detached</consoleAllocationPolicy>"
+		"</windowsSettings></application></assembly>";
+	const ehs::UInt_32 xmlSize = (ehs::UInt_32)(sizeof(xml) - 1);
+	const ehs::UInt_32 xmlOff = 0x58;
+	ehs::Vector<ehs::Byte> rsrc;
+	rsrc.Resize(xmlOff + xmlSize);
+	for (ehs::UInt_32 i = 0; i < rsrc.Size(); ++i)
+		rsrc[i] = 0;
+
+	auto poke16 = [&](ehs::UInt_32 at, ehs::UInt_16 v)
+	{
+		rsrc[at] = (ehs::Byte)(v & 0xFF);
+		rsrc[at + 1] = (ehs::Byte)((v >> 8) & 0xFF);
+	};
+	auto poke32 = [&](ehs::UInt_32 at, ehs::UInt_32 v)
+	{
+		for (ehs::UInt_32 b = 0; b < 4; ++b)
+			rsrc[at + b] = (ehs::Byte)((v >> (8 * b)) & 0xFF);
+	};
+
+	/* Type directory: RT_MANIFEST (24). */
+	poke16(14, 1);
+	poke32(16, 24);
+	poke32(20, 0x80000018);
+	/* Name directory: CREATEPROCESS_MANIFEST_RESOURCE_ID (1). */
+	poke16(0x18 + 14, 1);
+	poke32(0x18 + 16, 1);
+	poke32(0x18 + 20, 0x80000030);
+	/* Language directory: 0x409. */
+	poke16(0x30 + 14, 1);
+	poke32(0x30 + 16, 0x409);
+	poke32(0x30 + 20, 0x48);
+	/* Data entry. */
+	poke32(0x48, rsrcRva + xmlOff);
+	poke32(0x4C, xmlSize);
+	for (ehs::UInt_32 i = 0; i < xmlSize; ++i)
+		rsrc[xmlOff + i] = (ehs::Byte)xml[i];
+	return rsrc;
 }
 
 static ehs::Str_8 PeBaseName(const ehs::Str_8 &path)
@@ -738,7 +794,7 @@ bool Linker::LinkPe64(const Compiler &compiler, const ehs::Str_8 &path)
 			considerImport(sym);
 			if (IsDllImportSymbol(sym))
 				continue;
-			if (sym.GetType() == SymbolType::FUNCTION || sym.GetType() == SymbolType::CONSTRUCTOR)
+			if (sym.GetType() == SymbolType::FUNCTION || sym.GetType() == SymbolType::CONSTRUCTOR || sym.GetType() == SymbolType::DESTRUCTOR)
 				sym.SetAddress(libTextBases[li] + sym.GetAddress());
 			else if (sym.GetType() == SymbolType::VARIABLE)
 			{
@@ -759,7 +815,7 @@ bool Linker::LinkPe64(const Compiler &compiler, const ehs::Str_8 &path)
 		considerImport(sym);
 		if (sym.IsExternal() || IsDllImportSymbol(sym))
 			continue;
-		if (sym.GetType() == SymbolType::FUNCTION || sym.GetType() == SymbolType::CONSTRUCTOR)
+		if (sym.GetType() == SymbolType::FUNCTION || sym.GetType() == SymbolType::CONSTRUCTOR || sym.GetType() == SymbolType::DESTRUCTOR)
 			sym.SetAddress(mainTextBase + sym.GetAddress());
 		else if (sym.GetType() == SymbolType::VARIABLE)
 		{
@@ -873,6 +929,7 @@ bool Linker::LinkPe64(const Compiler &compiler, const ehs::Str_8 &path)
 		{
 			const Symbol &sym = linkedSymbols[i];
 			if (sym.GetType() != SymbolType::FUNCTION && sym.GetType() != SymbolType::CONSTRUCTOR &&
+				sym.GetType() != SymbolType::DESTRUCTOR &&
 				sym.GetType() != SymbolType::METHOD)
 				continue;
 			if (PeLiteralName(sym.GetName()) || HideSharedExport(sym))
@@ -965,7 +1022,8 @@ bool Linker::LinkPe64(const Compiler &compiler, const ehs::Str_8 &path)
 			if (sym.IsExternal() || PeLiteralName(sym.GetName()))
 				continue;
 			if (sym.GetType() != SymbolType::FUNCTION && sym.GetType() != SymbolType::VARIABLE &&
-				sym.GetType() != SymbolType::CONSTRUCTOR && sym.GetType() != SymbolType::CLASS &&
+				sym.GetType() != SymbolType::CONSTRUCTOR && sym.GetType() != SymbolType::DESTRUCTOR &&
+			sym.GetType() != SymbolType::CLASS &&
 				sym.GetType() != SymbolType::STRUCTURE && sym.GetType() != SymbolType::MEMBER &&
 				sym.GetType() != SymbolType::METHOD)
 				continue;
@@ -992,10 +1050,14 @@ bool Linker::LinkPe64(const Compiler &compiler, const ehs::Str_8 &path)
 		dwarf = compiler.GetDebugInfo().EmitDwarf4(textVAEarly);
 
 	const ehs::UInt_32 dataSizePreview = (ehs::UInt_32)data.Size();
+	const bool guiSubsystem = compiler.IsGuiSubsystem();
+	const bool wantDetachedManifest = !shared && !guiSubsystem;
 	ehs::UInt_16 sectionsPreview = dataSizePreview ? 3 : 2;
 	if (shared)
 		++sectionsPreview;
 	if (needReloc)
+		++sectionsPreview;
+	if (wantDetachedManifest)
 		++sectionsPreview;
 	if (haveDwarf)
 		sectionsPreview = (ehs::UInt_16)(sectionsPreview + 4);
@@ -1024,6 +1086,8 @@ bool Linker::LinkPe64(const Compiler &compiler, const ehs::Str_8 &path)
 	if (shared)
 		++sections;
 	if (needReloc)
+		++sections;
+	if (wantDetachedManifest)
 		++sections;
 	if (haveDwarf)
 		sections = (ehs::UInt_16)(sections + 4);
@@ -1126,6 +1190,23 @@ bool Linker::LinkPe64(const Compiler &compiler, const ehs::Str_8 &path)
 		sizeOfImage = relocRva + relocVirt;
 	}
 
+	ehs::UInt_32 rsrcRva = 0;
+	ehs::UInt_32 rsrcSize = 0;
+	ehs::UInt_32 rsrcVirt = 0;
+	ehs::UInt_32 rsrcRaw = 0;
+	ehs::UInt_32 rsrcFile = 0;
+	ehs::Vector<ehs::Byte> rsrcBytes;
+	if (wantDetachedManifest)
+	{
+		rsrcRva = sizeOfImage;
+		rsrcFile = (needReloc && relocSize) ? (relocFile + relocRaw) : (metaFile + (shared ? metaRaw : 0));
+		rsrcBytes = PeBuildDetachedManifestResource(rsrcRva);
+		rsrcSize = (ehs::UInt_32)rsrcBytes.Size();
+		rsrcVirt = AlignUp32(rsrcSize ? rsrcSize : 1, sectAlign);
+		rsrcRaw = AlignUp32(rsrcSize ? rsrcSize : 1, fileAlign);
+		sizeOfImage = rsrcRva + rsrcVirt;
+	}
+
 	struct PeDebugSect
 	{
 		const char *name;
@@ -1145,6 +1226,8 @@ bool Linker::LinkPe64(const Compiler &compiler, const ehs::Str_8 &path)
 	ehs::UInt_32 debugFile = relocFile + ((needReloc && relocSize) ? relocRaw : 0);
 	if (!(needReloc && relocSize))
 		debugFile = metaFile + (shared ? metaRaw : 0);
+	if (wantDetachedManifest)
+		debugFile = rsrcFile + rsrcRaw;
 	ehs::Vector<ehs::Byte> coffStrings;
 	coffStrings.Push(0);
 	coffStrings.Push(0);
@@ -1184,7 +1267,7 @@ bool Linker::LinkPe64(const Compiler &compiler, const ehs::Str_8 &path)
 			debugRawTotal += debugSects[di].raw;
 	}
 	ehs::Vector<ehs::Byte> file;
-	file.Resize(sizeOfHeaders + textRaw + rdataRaw + (dataSize ? dataRaw : 0) + metaRaw + relocRaw + debugRawTotal + (haveDwarf ? (ehs::UInt_32)coffStrings.Size() : 0));
+	file.Resize(sizeOfHeaders + textRaw + rdataRaw + (dataSize ? dataRaw : 0) + metaRaw + relocRaw + rsrcRaw + debugRawTotal + (haveDwarf ? (ehs::UInt_32)coffStrings.Size() : 0));
 	for (ehs::UInt_64 i = 0; i < file.Size(); ++i)
 		file[i] = 0;
 
@@ -1237,7 +1320,7 @@ bool Linker::LinkPe64(const Compiler &compiler, const ehs::Str_8 &path)
 	/* Windows 8+ / AppLocker can reject images whose linker version is below 2.50. */
 	file[opt + 2] = 14; file[opt + 3] = 0;
 	pokeU32(opt + 4, textRaw);
-	pokeU32(opt + 8, rdataRaw + dataRaw + relocRaw + debugRawTotal);
+	pokeU32(opt + 8, rdataRaw + dataRaw + relocRaw + rsrcRaw + debugRawTotal);
 	pokeU32(opt + 12, 0);
 	pokeU32(opt + 16, shared ? 0 : textRva); // AddressOfEntryPoint
 	pokeU32(opt + 20, textRva); // BaseOfCode
@@ -1254,7 +1337,10 @@ bool Linker::LinkPe64(const Compiler &compiler, const ehs::Str_8 &path)
 	pokeU32(opt + 56, sizeOfImage);
 	pokeU32(opt + 60, sizeOfHeaders);
 	pokeU32(opt + 64, 0); // checksum
-	pokeU16(opt + 68, 3); // IMAGE_SUBSYSTEM_WINDOWS_CUI
+	/* Default Windows executables are CUI so shells wait, with a detached
+	   allocation policy so launching them does not create a console window.
+	   --gui selects the GUI subsystem. DLLs keep CUI. */
+	pokeU16(opt + 68, (shared || !guiSubsystem) ? 3 : 2);
 	/* AArch64 PE keeps absolute MOVZ/MOVK addresses, so it loads at ImageBase.
 	   x64 PE records DIR64 base relocations and can use ASLR. */
 	pokeU16(opt + 70, aarch64Pe ? 0x100 : 0x160);
@@ -1283,6 +1369,11 @@ bool Linker::LinkPe64(const Compiler &compiler, const ehs::Str_8 &path)
 	{
 		pokeU32(dd + 40, relocRva); // Base Relocation Table
 		pokeU32(dd + 44, relocSize);
+	}
+	if (wantDetachedManifest && rsrcSize)
+	{
+		pokeU32(dd + 16, rsrcRva); // Resource Table
+		pokeU32(dd + 20, rsrcSize);
 	}
 
 	ehs::UInt_32 sec = opt + 112 + 16 * 8; // after data dirs
@@ -1367,6 +1458,11 @@ bool Linker::LinkPe64(const Compiler &compiler, const ehs::Str_8 &path)
 		writeSection(sec + nextSec, ".reloc", relocSize, relocRva, relocRaw, relocFile, 0x42000040);
 		nextSec += 40;
 	}
+	if (wantDetachedManifest && rsrcSize)
+	{
+		writeSection(sec + nextSec, ".rsrc", rsrcSize, rsrcRva, rsrcRaw, rsrcFile, 0x40000040);
+		nextSec += 40;
+	}
 	if (haveDwarf)
 	{
 		for (ehs::UInt_32 di = 0; di < 4; ++di)
@@ -1387,6 +1483,8 @@ bool Linker::LinkPe64(const Compiler &compiler, const ehs::Str_8 &path)
 		file[metaFile + i] = metaBytes[i];
 	for (ehs::UInt_32 i = 0; i < relocSize; ++i)
 		file[relocFile + i] = relocBytes[i];
+	for (ehs::UInt_32 i = 0; i < rsrcSize; ++i)
+		file[rsrcFile + i] = rsrcBytes[i];
 	if (haveDwarf)
 	{
 		for (ehs::UInt_32 di = 0; di < 4; ++di)
@@ -1400,7 +1498,17 @@ bool Linker::LinkPe64(const Compiler &compiler, const ehs::Str_8 &path)
 	}
 
 	ehs::File out(path, ehs::Mode::WRITE, ehs::Disposition::CREATE_PERSISTENT);
-	out.Write(file.Size() ? &file[0] : nullptr, file.Size());
+	if (!out.IsValid())
+	{
+		ehs::Console::Write_8("Linker Error: could not write \"" + path + "\".");
+		return false;
+	}
+	ehs::UInt_64 wrote = out.Write(file.Size() ? &file[0] : nullptr, file.Size());
 	out.Release();
+	if (wrote != file.Size())
+	{
+		ehs::Console::Write_8("Linker Error: short write to \"" + path + "\".");
+		return false;
+	}
 	return true;
 }

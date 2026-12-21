@@ -32,7 +32,7 @@ public:
 
     ehs::UInt_64 GetId() const;
 
-    ehs::Str_8 GetName() const;
+    const ehs::Str_8 &GetName() const;
 
     ehs::UInt_8 GetByteDepth() const;
 

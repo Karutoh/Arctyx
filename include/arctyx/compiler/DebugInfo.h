@@ -39,6 +39,22 @@ struct DebugFunction
 	ehs::Array<DebugLocal> locals;
 };
 
+struct DebugMember
+{
+	ehs::Str_8 name;
+	ehs::Str_8 typeName;
+	ehs::UInt_32 offset;
+	ehs::UInt_32 size;
+};
+
+struct DebugType
+{
+	ehs::Str_8 name;
+	ehs::UInt_32 size;
+	bool isStruct;
+	ehs::Array<DebugMember> members;
+};
+
 /// Emitted DWARF section payloads (absolute VAs already applied).
 struct DwarfSections
 {
@@ -56,6 +72,7 @@ private:
 	ehs::Array<DebugLineEntry> lines;
 	ehs::Array<DebugFunction> functions;
 	ehs::Array<DebugSourceMapEntry> sourceMap;
+	ehs::Array<DebugType> types;
 
 public:
 	DebugInfo();
@@ -69,6 +86,9 @@ public:
 	/// Registers a source file; returns 1-based DWARF file index.
 	ehs::UInt_32 AddFile(ehs::Str_8 path);
 
+	/// Path registered for a 1-based file index.
+	ehs::Str_8 GetFilePath(ehs::UInt_32 fileIndex) const;
+
 	/// Record one concatenated source line (call once per emitted `\n` line).
 	void MapConcatLine(ehs::UInt_32 fileIndex, ehs::UInt_32 origLine);
 
@@ -79,9 +99,15 @@ public:
 
 	void AddFunction(DebugFunction fn);
 
+	void ClearTypes();
+
+	void AddType(DebugType type);
+
 	const ehs::Array<DebugLineEntry> &GetLines() const;
 
 	const ehs::Array<DebugFunction> &GetFunctions() const;
+
+	const ehs::Array<DebugType> &GetTypes() const;
 
 	bool Empty() const;
 

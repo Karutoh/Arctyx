@@ -33,6 +33,6 @@ UInt_8 Main(const Char_8 *args)
 		Return 3
 
 	Char_8 msg[] = "alias ok"
-	Console.WriteLn(msg, 8)
+	ehs::Console::WriteLn(msg, 8)
 	Return 0
 }

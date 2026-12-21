@@ -58,7 +58,7 @@ ehs::UInt_64 Primitive::GetId() const
     return id;
 }
 
-ehs::Str_8 Primitive::GetName() const
+const ehs::Str_8 &Primitive::GetName() const
 {
     return name;
 }

@@ -2,14 +2,57 @@
 
 #include <ehs/io/Console.h>
 
+static ehs::UInt_64 SymbolKey(const SymbolType &type, ehs::UInt_64 id)
+{
+	return (((ehs::UInt_64)type) << 56) ^ id;
+}
+
+static ehs::UInt_64 ShortNameHash(const ehs::Str_8 &full)
+{
+	ehs::UInt_64 end = full.Size();
+	for (ehs::UInt_64 i = 0; i < full.Size(); ++i)
+	{
+		if (full[i] == '#')
+		{
+			end = i;
+			break;
+		}
+	}
+
+	ehs::UInt_64 start = 0;
+	for (ehs::UInt_64 i = 0; i < end; ++i)
+	{
+		if (full[i] == '.')
+			start = i + 1;
+		else if (full[i] == ':' && i + 1 < end && full[i + 1] == ':')
+		{
+			start = i + 2;
+			++i;
+		}
+	}
+
+	if (start >= end)
+		return 0;
+	if (!start && end == full.Size())
+		return full.Hash_64();
+
+	ehs::Str_8 shortName(&full[start], end - start);
+	return shortName.Hash_64();
+}
+
+static ehs::UInt_64 ShortKey(const SymbolType &type, ehs::UInt_64 shortHash)
+{
+	return (((ehs::UInt_64)type) << 56) ^ shortHash;
+}
+
 Compiler::Compiler()
 	: architecture(nullptr), language(nullptr), entryPointId(0), targetOs(Target::Host()),
-	mode(CompileMode::Executable), debugEnabled(false), libraryTextSize(0), libraryDataSize(0)
+	mode(CompileMode::Executable), debugEnabled(false), guiSubsystem(false), libraryTextSize(0), libraryDataSize(0)
 {
 }
 
 Compiler::Compiler(const ehs::Str_8 &arch, const ehs::Str_8 &lang, ehs::Str_8 entryPoint)
-	: targetOs(Target::Host()), mode(CompileMode::Executable), debugEnabled(false), libraryTextSize(0),
+	: targetOs(Target::Host()), mode(CompileMode::Executable), debugEnabled(false), guiSubsystem(false), libraryTextSize(0),
 	libraryDataSize(0)
 {
 	architecture = Architecture::Get(arch);
@@ -37,8 +80,9 @@ Compiler::Compiler(Compiler &&other) noexcept
 	entryPointName((ehs::Str_8 &&)other.entryPointName), sourcePath((ehs::Str_8 &&)other.sourcePath),
 	sourceRequest((ehs::Str_8 &&)other.sourceRequest),
 	heapPath((ehs::Str_8 &&)other.heapPath), targetOs(other.targetOs), mode(other.mode),
-	debugEnabled(other.debugEnabled), debugInfo((DebugInfo &&)other.debugInfo),
+	debugEnabled(other.debugEnabled), guiSubsystem(other.guiSubsystem), debugInfo((DebugInfo &&)other.debugInfo),
 	globalSymbols((ehs::Array<Symbol> &&)other.globalSymbols),
+	symbolIndex(other.symbolIndex), shortNameIndex(other.shortNameIndex),
 	sections((ehs::Array<Section> &&)other.sections), includedIds((ehs::Array<ehs::UInt_64> &&)other.includedIds),
 	libraries((ehs::Array<ArctyxLib> &&)other.libraries), relocs((ehs::Array<Relocation> &&)other.relocs),
 	libraryTextSize(other.libraryTextSize), libraryDataSize(other.libraryDataSize),
@@ -48,6 +92,7 @@ Compiler::Compiler(Compiler &&other) noexcept
 	other.language = nullptr;
 	other.entryPointId = 0;
 	other.debugEnabled = false;
+	other.guiSubsystem = false;
 	other.libraryTextSize = 0;
 	other.libraryDataSize = 0;
 }
@@ -56,8 +101,9 @@ Compiler::Compiler(const Compiler &other)
 	: architecture(other.architecture), language(other.language), entryPointId(other.entryPointId),
 	entryPointName(other.entryPointName), sourcePath(other.sourcePath), sourceRequest(other.sourceRequest),
 	heapPath(other.heapPath),
-	targetOs(other.targetOs), mode(other.mode), debugEnabled(other.debugEnabled), debugInfo(other.debugInfo),
-	globalSymbols(other.globalSymbols), sections(other.sections), includedIds(other.includedIds),
+	targetOs(other.targetOs), mode(other.mode), debugEnabled(other.debugEnabled), guiSubsystem(other.guiSubsystem), debugInfo(other.debugInfo),
+	globalSymbols(other.globalSymbols), symbolIndex(other.symbolIndex), shortNameIndex(other.shortNameIndex),
+	sections(other.sections), includedIds(other.includedIds),
 	libraries(other.libraries), relocs(other.relocs), libraryTextSize(other.libraryTextSize),
 	libraryDataSize(other.libraryDataSize), templateSource(other.templateSource)
 {
@@ -78,8 +124,11 @@ Compiler &Compiler::operator=(Compiler &&other) noexcept
 	targetOs = other.targetOs;
 	mode = other.mode;
 	debugEnabled = other.debugEnabled;
+	guiSubsystem = other.guiSubsystem;
 	debugInfo = (DebugInfo &&)other.debugInfo;
 	globalSymbols = (ehs::Array<Symbol> &&)other.globalSymbols;
+	symbolIndex = other.symbolIndex;
+	shortNameIndex = other.shortNameIndex;
 	sections = (ehs::Array<Section> &&)other.sections;
 	includedIds = (ehs::Array<ehs::UInt_64> &&)other.includedIds;
 	libraries = (ehs::Array<ArctyxLib> &&)other.libraries;
@@ -92,6 +141,7 @@ Compiler &Compiler::operator=(Compiler &&other) noexcept
 	other.language = nullptr;
 	other.entryPointId = 0;
 	other.debugEnabled = false;
+	other.guiSubsystem = false;
 	other.libraryTextSize = 0;
 	other.libraryDataSize = 0;
 
@@ -113,8 +163,11 @@ Compiler &Compiler::operator=(const Compiler &other)
 	targetOs = other.targetOs;
 	mode = other.mode;
 	debugEnabled = other.debugEnabled;
+	guiSubsystem = other.guiSubsystem;
 	debugInfo = other.debugInfo;
 	globalSymbols = other.globalSymbols;
+	symbolIndex = other.symbolIndex;
+	shortNameIndex = other.shortNameIndex;
 	sections = other.sections;
 	includedIds = other.includedIds;
 	libraries = other.libraries;
@@ -206,6 +259,16 @@ bool Compiler::IsDebugEnabled() const
 	return debugEnabled;
 }
 
+void Compiler::SetGuiSubsystem(bool enabled)
+{
+	guiSubsystem = enabled;
+}
+
+bool Compiler::IsGuiSubsystem() const
+{
+	return guiSubsystem;
+}
+
 DebugInfo &Compiler::GetDebugInfo()
 {
 	return debugInfo;
@@ -246,11 +309,7 @@ bool Compiler::AddIncluded(const ehs::Str_8 &path)
 
 bool Compiler::HasSymbol(const SymbolType &type, const ehs::UInt_64 &id) const
 {
-	for (ehs::UInt_64 i = 0; i < globalSymbols.Size(); ++i)
-		if (globalSymbols[i].GetType() == type && globalSymbols[i].GetId() == id)
-			return true;
-
-	return false;
+	return GetSymbol(type, id) != nullptr;
 }
 
 bool Compiler::HasSymbol(const SymbolType &type, const ehs::Str_8 &name) const
@@ -260,31 +319,33 @@ bool Compiler::HasSymbol(const SymbolType &type, const ehs::Str_8 &name) const
 
 bool Compiler::AddSymbol(Symbol symbol)
 {
-	for (ehs::UInt_64 i = 0; i < globalSymbols.Size(); ++i)
+	const ehs::UInt_64 key = SymbolKey(symbol.GetType(), symbol.GetId());
+	ehs::UInt_32 *existing = symbolIndex.Find(key);
+	if (existing)
 	{
-		if (globalSymbols[i].GetType() != symbol.GetType() || globalSymbols[i].GetId() != symbol.GetId())
-			continue;
 		/* A local definition replaces an earlier shared-library or Extern import. */
-		if (globalSymbols[i].IsExternal() && !symbol.IsExternal())
+		if (globalSymbols[*existing].IsExternal() && !symbol.IsExternal())
 		{
-			globalSymbols[i] = symbol;
+			globalSymbols[*existing] = symbol;
 			return true;
 		}
 		return false;
 	}
 
+	const ehs::UInt_32 index = (ehs::UInt_32)globalSymbols.Size();
+	const ehs::UInt_64 shortHash = ShortNameHash(symbol.GetName());
 	globalSymbols.Push((Symbol &&)symbol);
-
+	symbolIndex.Insert(key, index);
+	shortNameIndex.GetOrInsert(ShortKey(globalSymbols[index].GetType(), shortHash)).Push(index);
 	return true;
 }
 
 Symbol *Compiler::GetSymbol(const SymbolType &type, const ehs::UInt_64 &id) const
 {
-	for (ehs::UInt_64 i = 0; i < globalSymbols.Size(); ++i)
-		if (globalSymbols[i].GetType() == type && globalSymbols[i].GetId() == id)
-			return &globalSymbols[i];
-
-	return nullptr;
+	const ehs::UInt_32 *index = symbolIndex.Find(SymbolKey(type, id));
+	if (!index)
+		return nullptr;
+	return &globalSymbols[*index];
 }
 
 Symbol *Compiler::GetSymbol(const SymbolType &type, const ehs::Str_8 &name) const
@@ -297,6 +358,52 @@ const ehs::Array<Symbol> *Compiler::GetSymbols() const
 	return &globalSymbols;
 }
 
+void Compiler::CollectByShortName(const SymbolType &type, const ehs::Str_8 &shortName,
+	ehs::Array<ehs::UInt_32> &out) const
+{
+	out.Clear();
+	const ehs::Array<ehs::UInt_32> *ids = shortNameIndex.Find(ShortKey(type, shortName.Hash_64()));
+	if (!ids)
+		return;
+	for (ehs::UInt_64 i = 0; i < ids->Size(); ++i)
+	{
+		const ehs::Str_8 &full = globalSymbols[(*ids)[i]].GetName();
+		ehs::UInt_64 end = full.Size();
+		for (ehs::UInt_64 c = 0; c < full.Size(); ++c)
+		{
+			if (full[c] == '#')
+			{
+				end = c;
+				break;
+			}
+		}
+		ehs::UInt_64 start = 0;
+		for (ehs::UInt_64 c = 0; c < end; ++c)
+		{
+			if (full[c] == '.')
+				start = c + 1;
+			else if (full[c] == ':' && c + 1 < end && full[c + 1] == ':')
+			{
+				start = c + 2;
+				++c;
+			}
+		}
+		if (end - start != shortName.Size())
+			continue;
+		bool match = true;
+		for (ehs::UInt_64 c = 0; c < shortName.Size(); ++c)
+		{
+			if (full[start + c] != shortName[c])
+			{
+				match = false;
+				break;
+			}
+		}
+		if (match)
+			out.Push((*ids)[i]);
+	}
+}
+
 bool Compiler::AddLibrary(ArctyxLib lib)
 {
 	libraryTextSize += lib.GetText().Size();
@@ -307,7 +414,7 @@ bool Compiler::AddLibrary(ArctyxLib lib)
 	{
 		Symbol imported = syms[i];
 		if (imported.GetType() != SymbolType::FUNCTION && imported.GetType() != SymbolType::VARIABLE &&
-			imported.GetType() != SymbolType::CONSTRUCTOR)
+			imported.GetType() != SymbolType::CONSTRUCTOR && imported.GetType() != SymbolType::DESTRUCTOR)
 			continue;
 
 		imported.SetExternal(true);
@@ -325,7 +432,8 @@ bool Compiler::AddSharedLibrary(ArctyxLib lib, ehs::Str_8 soname)
 	{
 		Symbol imported = syms[i];
 		if (imported.GetType() != SymbolType::FUNCTION && imported.GetType() != SymbolType::VARIABLE &&
-			imported.GetType() != SymbolType::CONSTRUCTOR && imported.GetType() != SymbolType::CLASS &&
+			imported.GetType() != SymbolType::CONSTRUCTOR && imported.GetType() != SymbolType::DESTRUCTOR &&
+			imported.GetType() != SymbolType::CLASS &&
 			imported.GetType() != SymbolType::STRUCTURE && imported.GetType() != SymbolType::MEMBER &&
 			imported.GetType() != SymbolType::METHOD)
 			continue;
@@ -335,6 +443,7 @@ bool Compiler::AddSharedLibrary(ArctyxLib lib, ehs::Str_8 soname)
 			imported.GetName()[2] == 'i' && imported.GetName()[3] == 't' && imported.GetName()[4] == '.')
 			continue;
 		if ((imported.GetType() == SymbolType::FUNCTION || imported.GetType() == SymbolType::CONSTRUCTOR ||
+				imported.GetType() == SymbolType::DESTRUCTOR ||
 				imported.GetType() == SymbolType::VARIABLE || imported.GetType() == SymbolType::METHOD) &&
 			HasSymbol(imported.GetType(), imported.GetId()))
 		{
@@ -345,6 +454,7 @@ bool Compiler::AddSharedLibrary(ArctyxLib lib, ehs::Str_8 soname)
 
 		imported.SetExternal(true);
 		if (imported.GetType() == SymbolType::FUNCTION || imported.GetType() == SymbolType::CONSTRUCTOR ||
+			imported.GetType() == SymbolType::DESTRUCTOR ||
 			imported.GetType() == SymbolType::VARIABLE || imported.GetType() == SymbolType::METHOD)
 			imported.SetParentName(soname);
 		AddSymbol((Symbol &&)imported);
@@ -360,6 +470,7 @@ bool Compiler::AddSharedLibrary(ArctyxLib lib, ehs::Str_8 soname)
 		if (libSyms[i].IsExternal())
 			continue;
 		if (libSyms[i].GetType() != SymbolType::FUNCTION && libSyms[i].GetType() != SymbolType::CONSTRUCTOR &&
+			libSyms[i].GetType() != SymbolType::DESTRUCTOR &&
 			libSyms[i].GetType() != SymbolType::VARIABLE && libSyms[i].GetType() != SymbolType::METHOD)
 			continue;
 		if (libSyms[i].GetName().Size() >= 5 && libSyms[i].GetName()[0] == '$' && libSyms[i].GetName()[1] == 'l' &&
@@ -462,8 +573,10 @@ ehs::Vector<ehs::Byte> Compiler::Compile(const ehs::Str_8 &code)
 	sections.Clear();
 	includedIds.Clear();
 	globalSymbols.Clear();
+	symbolIndex.Clear();
+	shortNameIndex.Clear();
 	/* Pre-size so early AddSymbol bursts ($lit.*, decls) rarely move the buffer. */
-	globalSymbols.Reserve(256);
+	globalSymbols.Reserve(4096);
 	libraries.Clear();
 	relocs.Clear();
 	debugInfo.Clear();
