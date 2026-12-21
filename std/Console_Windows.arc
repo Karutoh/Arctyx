@@ -21,11 +21,11 @@ Namespace ehs
 
 		UInt_64 HandleOk(UInt_64 handle)
 		{
-			if (handle == 0)
+			If (handle == 0)
 				Return 0
-			if (handle == 18446744073709551615)
+			If (handle == 18446744073709551615)
 				Return 0
-			if (handle == 4294967295)
+			If (handle == 4294967295)
 				Return 0
 			Return 1
 		}
@@ -33,12 +33,12 @@ Namespace ehs
 		UInt_64 Redirected(UInt_64 handle)
 		{
 			UInt_32 kind = 0
-			if (HandleOk(handle) == 0)
+			If (HandleOk(handle) == 0)
 				Return 0
 			kind = GetFileType(handle)
-			if (kind == 1)
+			If (kind == 1)
 				Return 1
-			if (kind == 3)
+			If (kind == 3)
 				Return 1
 			Return 0
 		}
@@ -47,10 +47,10 @@ Namespace ehs
 		{
 			UInt_32 mode = 0
 			UInt_32 ok = 0
-			if (HandleOk(handle) == 0)
+			If (HandleOk(handle) == 0)
 				Return 0
 			ok = GetConsoleMode(handle, &mode)
-			if (ok != 0)
+			If (ok != 0)
 				Return 1
 			Return 0
 		}
@@ -59,7 +59,7 @@ Namespace ehs
 		UInt_64 GuiImage()
 		{
 			UInt_64 base = GetModuleHandleA(0)
-			if (base == 0)
+			If (base == 0)
 				Return 0
 			UInt_32 *dos = (UInt_32 *)base
 			UInt_64 lfanew = dos[15]
@@ -67,10 +67,10 @@ Namespace ehs
 			UInt_64 pe = base + lfanew
 			UInt_16 *opt = (UInt_16 *)(pe + 24)
 			UInt_64 magic = opt[0]
-			if (magic != 523)
+			If (magic != 523)
 				Return 0
 			UInt_64 sub = opt[34]
-			if (sub == 2)
+			If (sub == 2)
 				Return 1
 			Return 0
 		}
@@ -96,65 +96,65 @@ Namespace ehs
 			UInt_32 modeOk = 0
 			UInt_64 outh = 0
 			UInt_64 inh = 0
-			if (g_ready != 0)
+			If (g_ready != 0)
 				Return
 			g_ready = 1
 
 			outh = GetStdHandle(4294967285)
 			inh = GetStdHandle(4294967286)
-			if (Redirected(outh) != 0)
+			If (Redirected(outh) != 0)
 			{
 				g_out = outh
 				g_console = 0
 			}
-			elif (ConsoleHandle(outh) != 0)
+			Elif (ConsoleHandle(outh) != 0)
 			{
 				g_out = outh
 				g_console = 1
 			}
-			if (Redirected(inh) != 0)
+			If (Redirected(inh) != 0)
 				g_in = inh
-			elif (ConsoleHandle(inh) != 0)
+			Elif (ConsoleHandle(inh) != 0)
 				g_in = inh
-			if (g_out != 0)
+			If (g_out != 0)
 			{
-				if (g_in != 0)
+				If (g_in != 0)
 					Return
 			}
 
 			attached = AttachConsole(4294967295)
-			if (attached == 0)
+			If (attached == 0)
 			{
 				err = GetLastError()
-				if (err != 5)
+				If (err != 5)
 				{
-					if (GuiImage() == 0)
+					If (GuiImage() == 0)
 					{
 						allocated = AllocConsole()
-						if (allocated == 0)
+						If (allocated == 0)
 							err = GetLastError()
 					}
 				}
 			}
 
-			if (g_out == 0)
+			If (g_out == 0)
 			{
 				g_out = OpenConOut()
-				if (HandleOk(g_out) == 0)
+				If (HandleOk(g_out) == 0)
 					g_out = GetStdHandle(4294967285)
 			}
-			if (g_in == 0)
+			If (g_in == 0)
 			{
 				g_in = OpenConIn()
-				if (HandleOk(g_in) == 0)
+				If (HandleOk(g_in) == 0)
 					g_in = GetStdHandle(4294967286)
 			}
 
 			mode = 0
 			modeOk = GetConsoleMode(g_out, &mode)
-			if (modeOk != 0)
+			If (modeOk != 0)
 				g_console = 1
-			else
+			Else
 				g_console = 0
 			Return
 		}
@@ -164,17 +164,17 @@ Namespace ehs
 			UInt_8 written[4]
 			UInt_32 ok = 0
 			Attach()
-			if (HandleOk(g_out) == 0)
+			If (HandleOk(g_out) == 0)
 				Return 0
 			written[0] = 0
 			written[1] = 0
 			written[2] = 0
 			written[3] = 0
-			if (g_console != 0)
+			If (g_console != 0)
 				ok = WriteConsoleA(g_out, data, size, written, 0)
-			else
+			Else
 				ok = WriteFile(g_out, data, size, written, 0)
-			if (ok)
+			If (ok)
 				Return size
 			Return 0
 		}
@@ -184,14 +184,14 @@ Namespace ehs
 			UInt_8 got[4]
 			UInt_32 ok = 0
 			Attach()
-			if (HandleOk(g_in) == 0)
+			If (HandleOk(g_in) == 0)
 				Return 0
 			got[0] = 0
 			got[1] = 0
 			got[2] = 0
 			got[3] = 0
 			ok = ReadFile(g_in, data, size, got, 0)
-			if (ok)
+			If (ok)
 				Return size
 			Return 0
 		}

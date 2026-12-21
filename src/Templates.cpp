@@ -40,23 +40,9 @@ struct TemplateUse
 	ehs::Vector<ehs::Str_8> args;
 };
 
-static bool TplTokEqI(const Token &tok, const char *lowerLit)
+static bool TplTokEq(const Token &tok, const char *lit)
 {
-	const ehs::Str_8 &value = tok.GetValue();
-	ehs::UInt_64 n = 0;
-	while (lowerLit[n])
-		++n;
-	if (value.Size() != n)
-		return false;
-	for (ehs::UInt_64 i = 0; i < n; ++i)
-	{
-		ehs::Char_8 c = value[i];
-		if (c >= 'A' && c <= 'Z')
-			c = (ehs::Char_8)(c + 32);
-		if (c != (ehs::Char_8)lowerLit[i])
-			return false;
-	}
-	return true;
+	return tok.GetValue() == lit;
 }
 
 static ehs::UInt_64 FindTemplateBodyEnd(const ehs::Vector<ehs::Array<Token>> &lines, ehs::UInt_64 startLine)
@@ -209,11 +195,11 @@ static bool CollectTemplatesFromLines(Compiler *compiler, const ehs::Vector<ehs:
 
 		if (line[0].GetType() == TokenT::KEYWORD)
 		{
-			ehs::Str_8 kw = line[0].GetValue().GetLower();
-			if ((kw == "class" || kw == "struct") && IsNameToken(line[1]) && IsOpenAngle(line[2]))
+			const ehs::Str_8 &kw = line[0].GetValue();
+			if ((kw == "Class" || kw == "Struct") && IsNameToken(line[1]) && IsOpenAngle(line[2]))
 			{
-				def.isClass = kw == "class";
-				def.isStruct = kw == "struct";
+				def.isClass = kw == "Class";
+				def.isStruct = kw == "Struct";
 				def.name = line[1].GetValue();
 				nameAt = 1;
 				openAt = 2;
@@ -452,7 +438,7 @@ static bool RewriteTemplateUses(ehs::Vector<TemplateDef> &defs, const ehs::Array
 			ehs::Array<Token> typed;
 			PushTypeTokens(typed, spelling);
 			bool declName = i > 0 && line[i - 1].GetType() == TokenT::KEYWORD &&
-				(TplTokEqI(line[i - 1], "class") || TplTokEqI(line[i - 1], "struct"));
+				(TplTokEq(line[i - 1], "Class") || TplTokEq(line[i - 1], "Struct"));
 			if (typed.Size() && ((at < parsedLine.Size() && parsedLine[at].GetValue() == "(") || declName))
 				typed[0].SetType(TokenT::IDENTIFIER);
 			for (ehs::UInt_64 t = 0; t < typed.Size(); ++t)
@@ -547,7 +533,7 @@ static bool CollectAliasesFromLines(Compiler *compiler, const ehs::Vector<ehs::A
 		SetErrorLine(i);
 		const ehs::Array<Token> &line = lines[i];
 		if (line.Size() < 4 || line[0].GetType() != TokenT::KEYWORD ||
-			!TplTokEqI(line[0], "alias"))
+			!TplTokEq(line[0], "Alias"))
 			continue;
 
 		if (!IsNameToken(line[1]) || line[2].GetValue() != "=")
@@ -653,7 +639,7 @@ static bool RewriteAliasUses(ehs::Vector<TypeAlias> &aliases, const ehs::Array<T
 		ehs::Array<Token> typed;
 		PushTypeTokens(typed, alias->spelling);
 		bool declName = i > 0 && line[i - 1].GetType() == TokenT::KEYWORD &&
-			(TplTokEqI(line[i - 1], "class") || TplTokEqI(line[i - 1], "struct"));
+			(TplTokEq(line[i - 1], "Class") || TplTokEq(line[i - 1], "Struct"));
 		if (typed.Size() && ((i + 1 < line.Size() && line[i + 1].GetValue() == "(") || declName))
 			typed[0].SetType(TokenT::IDENTIFIER);
 		for (ehs::UInt_64 t = 0; t < typed.Size(); ++t)

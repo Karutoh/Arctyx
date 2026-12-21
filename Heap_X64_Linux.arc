@@ -12,7 +12,7 @@ Namespace ehs
 			pages = pages / 4096
 			pages = pages * 4096
 			UInt_64 raw = Syscall(9, 0, pages, 3, 34, none, 0)
-			if (raw > 18446744073709547520)
+			If (raw > 18446744073709547520)
 			{
 				Return 0
 			}
@@ -23,7 +23,7 @@ Namespace ehs
 
 		Void Release(UInt_64 ptr)
 		{
-			if (ptr == 0)
+			If (ptr == 0)
 			{
 				Return
 			}

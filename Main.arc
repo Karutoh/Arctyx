@@ -10,7 +10,7 @@ Namespace ehs
 		{
 			Bool alive
 
-			Animal(const Bool alive)
+			Animal(Const Bool alive)
 			{
 				this->alive = alive
 			}
@@ -20,7 +20,7 @@ Namespace ehs
 		{
 			Bool loyal
 
-			Dog(const Bool loyal)
+			Dog(Const Bool loyal)
 			{
 				this->loyal = loyal
 				this->alive = True
@@ -31,7 +31,7 @@ Namespace ehs
 		{
 			Bool enabled
 
-			Bar(const Bool enabled)
+			Bar(Const Bool enabled)
 			{
 				this->enabled = enabled
 			}
@@ -53,7 +53,7 @@ Namespace ehs
 	}
 }
 
-UInt_8 Main(const Char_8 *args)
+UInt_8 Main(Const Char_8 *args)
 {
 	Char_8 hello[] = "Hello, fucking world!"
 	ehs::Console::WriteLn(hello, 21)
@@ -66,11 +66,11 @@ UInt_8 Main(const Char_8 *args)
 	UInt_64 dogType = TypeOf(dog)
 
 	UInt_8 poly = 0
-	if (isAnimal)
+	If (isAnimal)
 		++poly
-	if (isDog)
+	If (isDog)
 		++poly
-	if (isBar)
+	If (isBar)
 		++poly
 
 	Del dog
@@ -90,9 +90,9 @@ UInt_8 Main(const Char_8 *args)
 	UInt_16 w0 = *words
 	UInt_16 w1 = words[1]
 	UInt_8 castOk = 0
-	if (w0 == 10)
+	If (w0 == 10)
 		++castOk
-	if (w1 == 20)
+	If (w1 == 20)
 		++castOk
 
 	UInt_8 i = 0
@@ -113,7 +113,7 @@ UInt_8 Main(const Char_8 *args)
 	++test
 	a++
 
-	if (test < a || cmp)
+	If (test < a || cmp)
 		++test
 
 	test = test + castOk

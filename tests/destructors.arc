@@ -129,7 +129,7 @@ Void UseBuf()
 	Raw r()
 }
 
-UInt_8 Main(const Char_8 *args)
+UInt_8 Main(Const Char_8 *args)
 {
 	UseStack()
 	If (hits != 2)

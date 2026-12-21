@@ -44,7 +44,7 @@ Class Buf
 
 	Bool ==(Buf *other)
 	{
-		if (this->len == other->len)
+		If (this->len == other->len)
 			Return True
 		Return False
 	}
@@ -68,61 +68,61 @@ Class Pair
 	}
 }
 
-UInt_8 Main(const Char_8 *args)
+UInt_8 Main(Const Char_8 *args)
 {
 	Buf a(4)
-	if (a.Len() != 4)
+	If (a.Len() != 4)
 		Return 1
-	if (a.Tag() != 5)
+	If (a.Tag() != 5)
 		Return 2
 
 	Buf b(Move a)
-	if (b.Len() != 4)
+	If (b.Len() != 4)
 		Return 3
-	if (a.Len() != 0)
+	If (a.Len() != 0)
 		Return 4
 
 	Buf c(1)
 	c = Move b
-	if (c.Len() != 4)
+	If (c.Len() != 4)
 		Return 5
-	if (b.Len() != 0)
+	If (b.Len() != 0)
 		Return 6
 
 	Buf d = Make(7)
-	if (d.Len() != 7)
+	If (d.Len() != 7)
 		Return 7
 
 	d = Make(9)
-	if (d.Len() != 9)
+	If (d.Len() != 9)
 		Return 8
 
-	if (c + d != 13)
+	If (c + d != 13)
 		Return 9
-	if (c == d)
+	If (c == d)
 		Return 10
 
 	Pair p(2, 3)
 	Pair q(Move p)
-	if (q.a != 2)
+	If (q.a != 2)
 		Return 11
-	if (q.b != 3)
+	If (q.b != 3)
 		Return 12
-	if (p.a != 0)
+	If (p.a != 0)
 		Return 13
 
 	Pair r(8, 9)
 	Pair s(1, 1)
 	s = Move r
-	if (s.a != 8)
+	If (s.a != 8)
 		Return 14
-	if (r.a != 0)
+	If (r.a != 0)
 		Return 15
 
 	Pair t = s
-	if (t.a != 8)
+	If (t.a != 8)
 		Return 16
-	if (s.a != 8)
+	If (s.a != 8)
 		Return 17
 
 	Char_8 ok[] = "move ok"

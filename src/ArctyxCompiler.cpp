@@ -550,21 +550,7 @@ bool IsKeyword(const ehs::Array<ehs::Str_8> &keywords, const ehs::Str_8 &value)
 {
 	for (ehs::UInt_64 i = 0; i < keywords.Size(); ++i)
 	{
-		if (value.Size() != keywords[i].Size())
-			continue;
-		bool match = true;
-		for (ehs::UInt_64 c = 0; c < value.Size(); ++c)
-		{
-			ehs::Char_8 ch = value[c];
-			if (ch >= 'A' && ch <= 'Z')
-				ch = (ehs::Char_8)(ch + 32);
-			if (ch != keywords[i][c])
-			{
-				match = false;
-				break;
-			}
-		}
-		if (match)
+		if (value == keywords[i])
 			return true;
 	}
 
@@ -1019,13 +1005,13 @@ ehs::Vector<ehs::Array<Token>> SplitLines(const ehs::Vector<Token>& tokens)
             continue;
 
         ehs::Array<Token> line(&tokens[start], i - start);
-        /* Alias is a declaration keyword, but lowercase/other uses such as the
-           identifier alias must remain names. */
+        /* Alias is a declaration keyword only at the start of a line.
+           Other uses remain names. */
         for (ehs::UInt_64 t = 0; t < line.Size(); ++t)
         {
             if (line[t].GetType() != TokenT::KEYWORD)
                 continue;
-            if (!TokEqI(line[t], "alias"))
+            if (line[t].GetValue() != "Alias")
                 continue;
             if (t == 0)
                 continue;
@@ -1205,7 +1191,7 @@ void FillFunctionSignature(Symbol &symbol, const ehs::Array<Token> &line)
 	for (ehs::UInt_64 i = open + 1; i < close; ++i)
 	{
 		bool isMove = false;
-		if (line[i].GetType() == TokenT::KEYWORD && TokEqI(line[i], "move"))
+		if (line[i].GetType() == TokenT::KEYWORD && line[i].GetValue() == "Move")
 		{
 			isMove = true;
 			++i;
@@ -1259,7 +1245,7 @@ bool ParseConversionHead(const ehs::Array<Token> &decl, const ehs::Str_8 &classN
 	destPtr = false;
 	ehs::UInt_64 at = 0;
 	while (at < decl.Size() && decl[at].GetType() == TokenT::KEYWORD &&
-		TokEqI(decl[at], "const"))
+		decl[at].GetValue() == "Const")
 		++at;
 	if (at >= decl.Size() || (decl[at].GetType() != TokenT::TYPE && decl[at].GetType() != TokenT::IDENTIFIER))
 		return false;
@@ -1308,15 +1294,15 @@ bool IsDeclModifier(const Token &tok)
 {
 	if (tok.GetType() != TokenT::KEYWORD)
 		return false;
-	ehs::Str_8 k = tok.GetValue().GetLower();
-	return k == "priv" || k == "prot" || k == "static" || k == "const" || k == "pub";
+	const ehs::Str_8 &k = tok.GetValue();
+	return k == "Priv" || k == "Prot" || k == "Static" || k == "Const" || k == "Pub";
 }
 
 bool ParseDeclMods(const ehs::Array<Token> &line, DeclMods &mods, ehs::Array<Token> &decl)
 {
 	mods = {};
 	ehs::UInt_64 i = 0;
-	if (line.Size() && TokEqI(line[0], "pub"))
+	if (line.Size() && line[0].GetValue() == "Pub")
 	{
 		LangErr("Pub is not a keyword. Declarations are public unless marked Priv or Prot.");
 		g_declParseFailed = true;
@@ -1324,14 +1310,14 @@ bool ParseDeclMods(const ehs::Array<Token> &line, DeclMods &mods, ehs::Array<Tok
 	}
 	while (i < line.Size() && IsDeclModifier(line[i]))
 	{
-		ehs::Str_8 k = line[i].GetValue().GetLower();
-		if (k == "pub")
+		const ehs::Str_8 &k = line[i].GetValue();
+		if (k == "Pub")
 		{
 			LangErr("Pub is not a keyword. Declarations are public unless marked Priv or Prot.");
 			g_declParseFailed = true;
 			return false;
 		}
-		if (k == "priv")
+		if (k == "Priv")
 		{
 			if (mods.isPriv)
 			{
@@ -1341,7 +1327,7 @@ bool ParseDeclMods(const ehs::Array<Token> &line, DeclMods &mods, ehs::Array<Tok
 			}
 			mods.isPriv = true;
 		}
-		else if (k == "prot")
+		else if (k == "Prot")
 		{
 			if (mods.isProt)
 			{
@@ -1351,7 +1337,7 @@ bool ParseDeclMods(const ehs::Array<Token> &line, DeclMods &mods, ehs::Array<Tok
 			}
 			mods.isProt = true;
 		}
-		else if (k == "static")
+		else if (k == "Static")
 		{
 			if (mods.isStatic)
 			{
@@ -1361,7 +1347,7 @@ bool ParseDeclMods(const ehs::Array<Token> &line, DeclMods &mods, ehs::Array<Tok
 			}
 			mods.isStatic = true;
 		}
-		else if (k == "const")
+		else if (k == "Const")
 		{
 			if (mods.isConst)
 			{
@@ -1395,7 +1381,7 @@ bool TakeTrailingMethodConst(ehs::Array<Token> &decl, bool &methodConst)
 	methodConst = false;
 	if (decl.Size() < 2)
 		return true;
-	if (decl[decl.End()].GetType() != TokenT::KEYWORD || !TokEqI(decl[decl.End()], "const"))
+	if (decl[decl.End()].GetType() != TokenT::KEYWORD || decl[decl.End()].GetValue() != "Const")
 		return true;
 	if (decl[decl.Size() - 2].GetValue() != ")")
 		return true;
@@ -1531,7 +1517,7 @@ void ParseGlobalSymbols(Compiler *compiler, const Language *lang, const ehs::Vec
 		}
 
 		// Extern "dll" Type Name(...)  /  Extern Type Name(...)
-		if (decl[0].GetType() == TokenT::KEYWORD && TokEqI(decl[0], "extern"))
+		if (decl[0].GetType() == TokenT::KEYWORD && decl[0].GetValue() == "Extern")
 		{
 			ehs::UInt_64 at = 1;
 			ehs::Str_8 dll;
@@ -1775,8 +1761,8 @@ void ParseGlobalSymbols(Compiler *compiler, const Language *lang, const ehs::Vec
 		}
 		else if (decl[0].GetType() == TokenT::KEYWORD && decl.Size() >= 2 && decl[1].GetType() == TokenT::IDENTIFIER)
 		{
-			ehs::Str_8 kw = decl[0].GetValue().GetLower();
-			if (kw == "namespace")
+			const ehs::Str_8 &kw = decl[0].GetValue();
+			if (kw == "Namespace")
 			{
 				if (!rootScope.IsValid())
 				{
@@ -1789,7 +1775,7 @@ void ParseGlobalSymbols(Compiler *compiler, const Language *lang, const ehs::Vec
 					pushDeclScope();
 				}
 			}
-			else if (kw == "class")
+			else if (kw == "Class")
 			{
 				ehs::Str_8 name = currentScope->IsValid() ? currentScope->ToStr() + decl[1].GetValue() : decl[1].GetValue();
 				Symbol cls(SymbolType::CLASS, (ehs::Str_8 &&)name, i);
@@ -1818,7 +1804,7 @@ void ParseGlobalSymbols(Compiler *compiler, const Language *lang, const ehs::Vec
 					pushDeclScope();
 				}
 			}
-			else if (kw == "struct")
+			else if (kw == "Struct")
 			{
 				if (currentScope->IsValid())
 					compiler->AddSymbol({SymbolType::STRUCTURE, currentScope->ToStr() + decl[1].GetValue(), i});
@@ -1836,7 +1822,7 @@ void ParseGlobalSymbols(Compiler *compiler, const Language *lang, const ehs::Vec
 					pushDeclScope();
 				}
 			}
-			else if (kw == "enum")
+			else if (kw == "Enum")
 			{
 				/* Enum Name { A  B = 5  C } → UInt_64 constants in .data */
 				ehs::Str_8 enumName = currentScope->IsValid() ? currentScope->ToStr() + decl[1].GetValue()
@@ -4364,7 +4350,7 @@ bool ParseCStyleCast(const Language *lang, const ehs::Array<Token> &expr, ehs::S
 		return false;
 	ehs::UInt_64 idx = 1;
 	while (idx < (ehs::UInt_64)close && expr[idx].GetType() == TokenT::KEYWORD &&
-		TokEqI(expr[idx], "const"))
+		expr[idx].GetValue() == "Const")
 		++idx;
 	if (idx >= (ehs::UInt_64)close)
 		return false;
@@ -4772,7 +4758,7 @@ bool CompileExpressionToRax(Compiler *compiler, Section *text, const Language *l
 	if (!expr.Size())
 		return false;
 
-	if (expr[0].GetType() == TokenT::KEYWORD && TokEqI(expr[0], "new"))
+	if (expr[0].GetType() == TokenT::KEYWORD && expr[0].GetValue() == "New")
 		return CompileNewToRax(compiler, text, lang, locals, expr);
 
 	// C-style cast: (Type)expr  /  (Type *)expr
@@ -6585,7 +6571,7 @@ bool EmitFunctionCall(Compiler *compiler, Section *text, const Language *lang, e
 		}
 		(void)paramMove;
 
-		bool moved = args[i].Size() >= 2 && TokEqI(args[i][0], "move") &&
+		bool moved = args[i].Size() >= 2 && args[i][0].GetValue() == "Move" &&
 			args[i][1].GetType() == TokenT::IDENTIFIER;
 		bool converted = false;
 		if (moved)
@@ -6868,7 +6854,7 @@ ehs::Str_8 SelectConstructorName(Compiler *compiler, const ehs::Str_8 &className
 	const ehs::Vector<ehs::Vector<Token>> &args)
 {
 	bool wantMove = args.Size() == 1 && args[0].Size() &&
-		TokEqI(args[0][0], "move");
+		args[0][0].GetValue() == "Move";
 	Symbol *cls = FindClassByName(compiler, className);
 	ehs::Str_8 owner = cls ? cls->GetName() : className;
 	const ehs::Array<Symbol> *symbols = compiler->GetSymbols();
@@ -7475,7 +7461,7 @@ bool MaterializeClassPtr(Compiler *compiler, Section *text, const Language *lang
 {
 	namedOut = false;
 	movedOut = false;
-	if (rhs.Size() >= 2 && rhs[0].GetType() == TokenT::KEYWORD && TokEqI(rhs[0], "move") &&
+	if (rhs.Size() >= 2 && rhs[0].GetType() == TokenT::KEYWORD && rhs[0].GetValue() == "Move" &&
 		rhs[1].GetType() == TokenT::IDENTIFIER)
 	{
 		movedOut = true;
@@ -7554,7 +7540,7 @@ bool EmitClassAssign(Compiler *compiler, Section *text, const Language *lang, eh
 	if (!dst)
 		return false;
 	ehs::Str_8 className = dst->typeName;
-	bool wantMove = rhs.Size() && rhs[0].GetType() == TokenT::KEYWORD && TokEqI(rhs[0], "move");
+	bool wantMove = rhs.Size() && rhs[0].GetType() == TokenT::KEYWORD && rhs[0].GetValue() == "Move";
 	bool named = rhs.Size() == 1 && rhs[0].GetType() == TokenT::IDENTIFIER &&
 		FindLocal(locals, rhs[0].GetValue()) && LocalIsClassObject(compiler, FindLocal(locals, rhs[0].GetValue()));
 
@@ -7856,7 +7842,7 @@ bool FindCloseBracket(const ehs::Array<Token> &toks, ehs::UInt_64 openAt, ehs::U
 bool CompileNewToRax(Compiler *compiler, Section *text, const Language *lang, ehs::Vector<LocalVar> &locals,
 	const ehs::Array<Token> &expr)
 {
-	if (expr.Size() < 2 || expr[0].GetType() != TokenT::KEYWORD || !TokEqI(expr[0], "new"))
+	if (expr.Size() < 2 || expr[0].GetType() != TokenT::KEYWORD || expr[0].GetValue() != "New")
 		return false;
 	if (expr[1].GetType() != TokenT::TYPE && expr[1].GetType() != TokenT::IDENTIFIER)
 		return false;
@@ -8752,7 +8738,7 @@ bool CompileStatement(Compiler *compiler, Section *text, const Language *lang, e
 		}
 	} constMark{&locals, localMark, mods.isConst};
 
-	if (line[0].GetType() == TokenT::KEYWORD && TokEqI(line[0], "return"))
+	if (line[0].GetType() == TokenT::KEYWORD && line[0].GetValue() == "Return")
 	{
 		bool multi = false;
 		ehs::SInt_64 depth = 0;
@@ -8790,8 +8776,8 @@ bool CompileStatement(Compiler *compiler, Section *text, const Language *lang, e
 	// Break / Continue — patch targets filled by enclosing loop in CompileLinesInRange.
 	if (line.Size() == 1 && line[0].GetType() == TokenT::KEYWORD)
 	{
-		ehs::Str_8 kw = line[0].GetValue().GetLower();
-		if (kw == "break")
+		const ehs::Str_8 &kw = line[0].GetValue();
+		if (kw == "Break")
 		{
 			if (!g_activeLoop)
 			{
@@ -8805,7 +8791,7 @@ bool CompileStatement(Compiler *compiler, Section *text, const Language *lang, e
 			g_activeLoop->breaks.Push(at);
 			return true;
 		}
-		if (kw == "continue")
+		if (kw == "Continue")
 		{
 			if (!g_activeLoop)
 			{
@@ -8932,7 +8918,7 @@ bool CompileStatement(Compiler *compiler, Section *text, const Language *lang, e
 	}
 
 	// Syscall(...) intrinsic — only low-level escape hatch for OS calls
-	if (line[0].GetType() == TokenT::KEYWORD && TokEqI(line[0], "syscall"))
+	if (line[0].GetType() == TokenT::KEYWORD && line[0].GetValue() == "Syscall")
 	{
 		ehs::UInt_64 open = 0, close = 0;
 		for (ehs::UInt_64 i = 0; i < line.Size(); ++i)
@@ -8953,10 +8939,10 @@ bool CompileStatement(Compiler *compiler, Section *text, const Language *lang, e
 	// Del ptr  /  DelArr ptr  /  Del this->ptr  /  DelArr this.ptr
 	if (line[0].GetType() == TokenT::KEYWORD)
 	{
-		ehs::Str_8 kw = line[0].GetValue().GetLower();
-		if (kw == "del" || kw == "delarr")
+		const ehs::Str_8 &kw = line[0].GetValue();
+		if (kw == "Del" || kw == "DelArr")
 		{
-			bool isArray = kw == "delarr";
+			bool isArray = kw == "DelArr";
 			if (line.Size() == 2 && line[1].GetType() == TokenT::IDENTIFIER)
 				return EmitOperatorDelete(compiler, text, lang, locals, line[1].GetValue(), isArray);
 			if (line.Size() == 4 && line[1].GetType() == TokenT::IDENTIFIER &&
@@ -9004,7 +8990,7 @@ bool CompileStatement(Compiler *compiler, Section *text, const Language *lang, e
 	}
 
 	// FnAddr(FuncName) — load absolute address of a function into rax (for Wayland listeners, etc.)
-	if (line.Size() >= 4 && line[0].GetType() == TokenT::KEYWORD && TokEqI(line[0], "fnaddr") &&
+	if (line.Size() >= 4 && line[0].GetType() == TokenT::KEYWORD && line[0].GetValue() == "FnAddr" &&
 		line[1].GetValue() == "(" && line[2].GetType() == TokenT::IDENTIFIER)
 	{
 		Symbol *fn = FindFunctionByCallName(compiler, line[2].GetValue());
@@ -9018,7 +9004,7 @@ bool CompileStatement(Compiler *compiler, Section *text, const Language *lang, e
 
 	// ident = FnAddr(Func)  /  Type ident = FnAddr(Func)
 	if (line.Size() >= 6 && line[0].GetType() == TokenT::IDENTIFIER && line[1].GetValue() == "=" &&
-		line[2].GetType() == TokenT::KEYWORD && TokEqI(line[2], "fnaddr") &&
+		line[2].GetType() == TokenT::KEYWORD && line[2].GetValue() == "FnAddr" &&
 		line[3].GetValue() == "(" && line[4].GetType() == TokenT::IDENTIFIER)
 	{
 		LocalVar *local = FindLocal(locals, line[0].GetValue());
@@ -9037,7 +9023,7 @@ bool CompileStatement(Compiler *compiler, Section *text, const Language *lang, e
 	}
 	if (line.Size() >= 7 && line[0].GetType() == TokenT::TYPE && line[1].GetType() == TokenT::IDENTIFIER &&
 		line[2].GetValue() == "=" && line[3].GetType() == TokenT::KEYWORD &&
-		TokEqI(line[3], "fnaddr") && line[4].GetValue() == "(" &&
+		line[3].GetValue() == "FnAddr" && line[4].GetValue() == "(" &&
 		line[5].GetType() == TokenT::IDENTIFIER)
 	{
 		Symbol *fn = FindFunctionByCallName(compiler, line[5].GetValue());
@@ -9059,7 +9045,7 @@ bool CompileStatement(Compiler *compiler, Section *text, const Language *lang, e
 
 	// ident = DataAddr(globalVar) — absolute address of a .data VARIABLE
 	if (line.Size() >= 6 && line[0].GetType() == TokenT::IDENTIFIER && line[1].GetValue() == "=" &&
-		line[2].GetType() == TokenT::KEYWORD && TokEqI(line[2], "dataaddr") &&
+		line[2].GetType() == TokenT::KEYWORD && line[2].GetValue() == "DataAddr" &&
 		line[3].GetValue() == "(" && line[4].GetType() == TokenT::IDENTIFIER)
 	{
 		LocalVar *local = FindLocal(locals, line[0].GetValue());
@@ -9076,7 +9062,7 @@ bool CompileStatement(Compiler *compiler, Section *text, const Language *lang, e
 	}
 
 	// Return <expr>  /  Return Func(...)  /  Return Syscall(...)
-	if (line[0].GetType() == TokenT::KEYWORD && TokEqI(line[0], "return"))
+	if (line[0].GetType() == TokenT::KEYWORD && line[0].GetValue() == "Return")
 	{
 		if (g_fnClassRetOff && line.Size() > 1)
 		{
@@ -9089,7 +9075,7 @@ bool CompileStatement(Compiler *compiler, Section *text, const Language *lang, e
 		}
 		if (line.Size() == 1)
 			EmitMovEaxImm32(text, 0);
-		else if (line[1].GetType() == TokenT::KEYWORD && TokEqI(line[1], "syscall"))
+		else if (line[1].GetType() == TokenT::KEYWORD && line[1].GetValue() == "Syscall")
 		{
 			ehs::UInt_64 open = 0, close = 0;
 			for (ehs::UInt_64 i = 1; i < line.Size(); ++i)
@@ -9167,7 +9153,7 @@ bool CompileStatement(Compiler *compiler, Section *text, const Language *lang, e
 	}
 
 	// if (expr) stmt
-	if (line[0].GetType() == TokenT::KEYWORD && TokEqI(line[0], "if"))
+	if (line[0].GetType() == TokenT::KEYWORD && line[0].GetValue() == "If")
 	{
 		ehs::UInt_64 open = 0;
 		ehs::UInt_64 close = 0;
@@ -9197,7 +9183,7 @@ bool CompileStatement(Compiler *compiler, Section *text, const Language *lang, e
 	}
 
 	// while (expr) stmt
-	if (line[0].GetType() == TokenT::KEYWORD && TokEqI(line[0], "while"))
+	if (line[0].GetType() == TokenT::KEYWORD && line[0].GetValue() == "While")
 	{
 		ehs::UInt_64 open = 0;
 		ehs::UInt_64 close = 0;
@@ -9375,7 +9361,7 @@ bool CompileStatement(Compiler *compiler, Section *text, const Language *lang, e
 			if (!ctorName.Size() && (userArgs.Size() || ClassHasConstructor(compiler, classSym->GetName())))
 			{
 				bool wantMove = userArgs.Size() == 1 && userArgs[0].Size() >= 2 &&
-					TokEqI(userArgs[0][0], "move") &&
+					userArgs[0][0].GetValue() == "Move" &&
 					userArgs[0][1].GetType() == TokenT::IDENTIFIER;
 				if (wantMove && !ClassHasUserMove(compiler, classSym->GetName()))
 				{
@@ -9408,7 +9394,7 @@ bool CompileStatement(Compiler *compiler, Section *text, const Language *lang, e
 	if (line.Size() >= 6 &&
 		(line[0].GetType() == TokenT::TYPE || line[0].GetType() == TokenT::IDENTIFIER) &&
 		line[1].GetValue() == "*" && line[2].GetType() == TokenT::IDENTIFIER && line[3].GetValue() == "=" &&
-		line[4].GetType() == TokenT::KEYWORD && TokEqI(line[4], "new"))
+		line[4].GetType() == TokenT::KEYWORD && line[4].GetValue() == "New")
 	{
 		ehs::Str_8 ptrName = line[2].GetValue();
 		ehs::Str_8 allocType = line[5].GetValue();
@@ -9620,8 +9606,8 @@ bool CompileStatement(Compiler *compiler, Section *text, const Language *lang, e
 	if (line[0].GetType() == TokenT::TYPE && line.Size() >= 5 && line[1].GetType() == TokenT::IDENTIFIER &&
 		line[2].GetValue() == "=" && line[3].GetType() == TokenT::KEYWORD)
 	{
-		ehs::Str_8 kw = line[3].GetValue().GetLower();
-		if (kw == "isa" && line.Size() >= 8 && line[4].GetValue() == "(" && line[5].GetType() == TokenT::IDENTIFIER &&
+		const ehs::Str_8 &kw = line[3].GetValue();
+		if (kw == "IsA" && line.Size() >= 8 && line[4].GetValue() == "(" && line[5].GetType() == TokenT::IDENTIFIER &&
 			line[6].GetType() == TokenT::SEPARATOR &&
 			(line[7].GetType() == TokenT::IDENTIFIER || line[7].GetType() == TokenT::TYPE))
 		{
@@ -9639,7 +9625,7 @@ bool CompileStatement(Compiler *compiler, Section *text, const Language *lang, e
 			return true;
 		}
 
-		if (kw == "typeof" && line.Size() >= 6 && line[4].GetValue() == "(" &&
+		if (kw == "TypeOf" && line.Size() >= 6 && line[4].GetValue() == "(" &&
 			line[5].GetType() == TokenT::IDENTIFIER)
 		{
 			if (!EmitLoadPtrTypeId(text, locals, line[5].GetValue()))
@@ -9727,7 +9713,7 @@ bool CompileStatement(Compiler *compiler, Section *text, const Language *lang, e
 		ehs::UInt_64 open = 0, close = 0, nameAt = 3;
 
 		ParseCallName(compiler, line, 3, callName, nameAt);
-		if (!callName.Size() && line[3].GetType() == TokenT::KEYWORD && TokEqI(line[3], "syscall"))
+		if (!callName.Size() && line[3].GetType() == TokenT::KEYWORD && line[3].GetValue() == "Syscall")
 		{
 			for (ehs::UInt_64 i = 3; i < line.Size(); ++i)
 			{
@@ -10332,7 +10318,7 @@ void BindFunctionParams(Compiler *compiler, const Language *lang, Symbol *symbol
 	for (ehs::UInt_64 i = open + 1; i < close; ++i)
 	{
 		bool isMove = false;
-		if (decl[i].GetType() == TokenT::KEYWORD && TokEqI(decl[i], "move"))
+		if (decl[i].GetType() == TokenT::KEYWORD && decl[i].GetValue() == "Move")
 		{
 			isMove = true;
 			++i;
@@ -10343,7 +10329,7 @@ void BindFunctionParams(Compiler *compiler, const Language *lang, Symbol *symbol
 			continue;
 
 		bool paramConst = i > open + 1 && decl[i - 1].GetType() == TokenT::KEYWORD &&
-			TokEqI(decl[i - 1], "const");
+			decl[i - 1].GetValue() == "Const";
 		ehs::Str_8 typeName = decl[i].GetValue();
 		bool isPtr = isMove;
 		ehs::UInt_64 j = i + 1;
@@ -10603,8 +10589,8 @@ void CompileLinesInRange(Compiler *compiler, Section *text, const Language *lang
 
 		if (line[0].GetType() == TokenT::KEYWORD)
 		{
-			ehs::Str_8 kw = line[0].GetValue().GetLower();
-			if (kw == "if")
+			const ehs::Str_8 &kw = line[0].GetValue();
+			if (kw == "If")
 			{
 				ehs::Array<Token> cond = ExtractCondTokens(line);
 				ehs::UInt_64 jzAt = 0;
@@ -10637,8 +10623,8 @@ void CompileLinesInRange(Compiler *compiler, Section *text, const Language *lang
 					}
 					if (nline[0].GetType() != TokenT::KEYWORD)
 						break;
-					ehs::Str_8 nkw = nline[0].GetValue().GetLower();
-					if (nkw == "elif")
+					const ehs::Str_8 &nkw = nline[0].GetValue();
+					if (nkw == "Elif")
 					{
 						ehs::Array<Token> econd = ExtractCondTokens(nline);
 						ehs::UInt_64 ejz = 0;
@@ -10654,7 +10640,7 @@ void CompileLinesInRange(Compiler *compiler, Section *text, const Language *lang
 						cursor = econs + 1;
 						continue;
 					}
-					if (nkw == "else")
+					if (nkw == "Else")
 					{
 						ehs::UInt_64 econs = cursor;
 						/* else { } or else stmt — treat like braced/single without a condition. */
@@ -10701,7 +10687,7 @@ void CompileLinesInRange(Compiler *compiler, Section *text, const Language *lang
 				continue;
 			}
 
-			if (kw == "while")
+			if (kw == "While")
 			{
 				ehs::Array<Token> cond = ExtractCondTokens(line);
 				LoopContext loopCtx;
@@ -10736,7 +10722,7 @@ void CompileLinesInRange(Compiler *compiler, Section *text, const Language *lang
 				continue;
 			}
 
-			if (kw == "for")
+			if (kw == "For")
 			{
 				ehs::Array<Token> init, cond, step;
 				SplitForClauses(line, init, cond, step);
@@ -11397,7 +11383,7 @@ ehs::Vector<ehs::Byte> CompileIntoMachineCode(Compiler *compiler, const Language
 			const ehs::Array<Token> &ln = lines[li];
 			for (ehs::UInt_64 t = 0; t + 2 < ln.Size(); ++t)
 			{
-				if (ln[t].GetType() != TokenT::KEYWORD || !TokEqI(ln[t], "fnaddr"))
+				if (ln[t].GetType() != TokenT::KEYWORD || ln[t].GetValue() != "FnAddr")
 					continue;
 				if (ln[t + 1].GetValue() != "(" || ln[t + 2].GetType() != TokenT::IDENTIFIER)
 					continue;

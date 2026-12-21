@@ -26,20 +26,20 @@ Class Box
 	}
 }
 
-UInt_8 Main(const Char_8 *args)
+UInt_8 Main(Const Char_8 *args)
 {
 	Box live(4)
-	if (live.Get() != 4)
+	If (live.Get() != 4)
 		Return 1
 	live.Set(5)
-	if (live.Get() != 5)
+	If (live.Get() != 5)
 		Return 2
 
 	Const Box frozen(7)
-	if (frozen.Get() != 7)
+	If (frozen.Get() != 7)
 		Return 3
 	UInt_64 n = frozen
-	if (n != 7)
+	If (n != 7)
 		Return 4
 
 	Char_8 ok[] = "const methods ok"

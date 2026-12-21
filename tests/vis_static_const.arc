@@ -55,25 +55,25 @@ UInt_64 Bump()
 UInt_64 Main()
 {
 	Box *b = New Box()
-	if (b->Secret() != 3)
+	If (b->Secret() != 3)
 		Return 1
-	if (b->open != 5)
+	If (b->open != 5)
 		Return 2
 	Kid *k = New Kid()
-	if (k->Guarded() != 4)
+	If (k->Guarded() != 4)
 		Return 3
-	if (Box.Count() != 1)
+	If (Box.Count() != 1)
 		Return 4
-	if (b->Count() != 1)
+	If (b->Count() != 1)
 		Return 5
-	if (Box.Tag() != 9)
+	If (Box.Tag() != 9)
 		Return 6
-	if (Bump() != 1)
+	If (Bump() != 1)
 		Return 7
-	if (Bump() != 2)
+	If (Bump() != 2)
 		Return 8
 	Const UInt_64 c = 11
-	if (c != 11)
+	If (c != 11)
 		Return 9
 	Del k
 	Del b

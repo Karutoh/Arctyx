@@ -175,12 +175,10 @@ bool Language::HasKeyword(const ehs::Str_8& keyword) const
 
 bool Language::AddKeyword(const ehs::Str_8& keyword)
 {
-	ehs::Str_8 loweredKey = keyword.GetLower();
-
-	if (HasKeyword(loweredKey))
+	if (HasKeyword(keyword))
 		return false;
 
-	keywords.Push((ehs::Str_8 &&)loweredKey);
+	keywords.Push(keyword);
 
 	return true;
 }

@@ -18,26 +18,26 @@ Namespace ehs
 		{
 			UInt_64 menuH = K_MENU
 			UInt_64 tabBot = menuH + K_TAB
-			if (my < menuH)
+			If (my < menuH)
 			{
 				UInt_64 xMin = 100
-				if (mx >= xMin)
+				If (mx >= xMin)
 				{
-					if (mx < xMin + 30)
+					If (mx < xMin + 30)
 						Return 1
 				}
-				if (mx >= xMin + 32)
+				If (mx >= xMin + 32)
 				{
-					if (mx < xMin + 62)
+					If (mx < xMin + 62)
 						Return 2
 				}
 				Return 0
 			}
-			if (my < tabBot)
+			If (my < tabBot)
 			{
-				if (mx >= K_PAD)
+				If (mx >= K_PAD)
 				{
-					if (mx < K_PAD + 128)
+					If (mx < K_PAD + 128)
 						Return 8
 				}
 			}
@@ -60,7 +60,7 @@ Namespace ehs
 		{
 			Char_8 a0[] = "x64"
 			Char_8 a1[] = "arm"
-			if (i == 0)
+			If (i == 0)
 				Return a0
 			Return a1
 		}
@@ -79,11 +79,11 @@ Namespace ehs
 		/* Block-scoped locals must not steal later same-name slots (Studio HandleInput bug). */
 		UInt_64 ShadowClick(UInt_64 wheel, UInt_64 cx, UInt_64 cy)
 		{
-			if (wheel != 0)
+			If (wheel != 0)
 			{
 				UInt_64 my = 999
 				UInt_64 mx = 999
-				if (my == 0)
+				If (my == 0)
 					Return mx
 			}
 			UInt_64 mx = cx
@@ -127,11 +127,11 @@ Namespace ehs
 			UInt_64 s = 8
 			UInt_64 lx = 16
 			lx = lx / (s * 8)
-			if (v != 8589934593)
+			If (v != 8589934593)
 				Return 0
-			if (th != 40)
+			If (th != 40)
 				Return 0
-			if (lx != 0)
+			If (lx != 0)
 				Return 0
 			Return 1
 		}
@@ -150,9 +150,9 @@ Namespace ehs
 			UInt_64 x = 0
 			UInt_64 y = 0
 			FillPair(&x, &y, 300, 40)
-			if (x != 300)
+			If (x != 300)
 				Return 0
-			if (y != 40)
+			If (y != 40)
 				Return 0
 			Return x + y
 		}
@@ -165,7 +165,7 @@ Namespace ehs
 				UInt_64 ch = src[i]
 				ch = ch & 255
 				dst[i] = ch
-				if (ch == 0)
+				If (ch == 0)
 					Return
 				++i
 			}
@@ -187,9 +187,9 @@ Namespace ehs
 			a0 = a0 & 255
 			UInt_64 t0 = target[0]
 			t0 = t0 & 255
-			if (a0 != 120)
+			If (a0 != 120)
 				Return 0
-			if (t0 != 108)
+			If (t0 != 108)
 				Return 0
 			Return 1
 		}
@@ -203,7 +203,7 @@ Namespace ehs
 		UInt_64 StackArgs()
 		{
 			UInt_64 s = Sum8(1, 2, 3, 4, 5, 6, 7, 8)
-			if (s != 36)
+			If (s != 36)
 				Return 0
 			Return s
 		}
@@ -233,28 +233,28 @@ Namespace ehs
 		UInt_64 BraceInit()
 		{
 			UInt_8 a[4] = {10, 20, 30, 40}
-			if (a[0] != 10)
+			If (a[0] != 10)
 				Return 0
-			if (a[1] != 20)
+			If (a[1] != 20)
 				Return 0
-			if (a[2] != 30)
+			If (a[2] != 30)
 				Return 0
-			if (a[3] != 40)
+			If (a[3] != 40)
 				Return 0
 			UInt_8 b[] = {7, 8, 9}
-			if (b[0] != 7)
+			If (b[0] != 7)
 				Return 0
-			if (b[2] != 9)
+			If (b[2] != 9)
 				Return 0
 			UInt_8 z[3] = {1, 2}
-			if (z[2] != 0)
+			If (z[2] != 0)
 				Return 0
 			Char_8 c[3] = {'A', 'B', 0}
-			if (c[0] != 65)
+			If (c[0] != 65)
 				Return 0
-			if (g_brace[3] != 40)
+			If (g_brace[3] != 40)
 				Return 0
-			if (g_brace_unsized[1] != 8)
+			If (g_brace_unsized[1] != 8)
 				Return 0
 			Return 1
 		}
@@ -266,40 +266,40 @@ Namespace ehs
 		{
 			g_u64[0] = 592
 			g_u64[2] = 700
-			if (g_u64[0] != 592)
+			If (g_u64[0] != 592)
 				Return 0
-			if (g_u64[1] != 0)
+			If (g_u64[1] != 0)
 				Return 0
-			if (g_u64[2] != 700)
+			If (g_u64[2] != 700)
 				Return 0
 			UInt_64 loc[3]
 			loc[1] = 592
-			if (loc[0] != 0)
+			If (loc[0] != 0)
 				Return 0
-			if (loc[1] != 592)
+			If (loc[1] != 592)
 				Return 0
 			UInt_64 idx = 1
-			if (loc[idx] != 592)
+			If (loc[idx] != 592)
 				Return 0
-			if (g_u64[idx + 1] != 700)
+			If (g_u64[idx + 1] != 700)
 				Return 0
 			Return 1
 		}
 	}
 }
 
-UInt_8 Main(const Char_8 *args)
+UInt_8 Main(Const Char_8 *args)
 {
 	UInt_64 a = 10
 	UInt_64 b = 20
 	UInt_64 c = 5
 	/* Binary-op LHS spill: must NOT become always-true (b < b+c). */
-	if (a < b + c)
+	If (a < b + c)
 	{
 		Char_8 ok1[] = "cmp ok"
 		ehs::Console::WriteLn(ok1, 6)
 	}
-	else
+	Else
 	{
 		Char_8 bad1[] = "cmp fail"
 		ehs::Console::WriteLn(bad1, 8)
@@ -307,7 +307,7 @@ UInt_8 Main(const Char_8 *args)
 	}
 
 	UInt_64 h = ehs::Codegen::Hit(110, 5)
-	if (h != 1)
+	If (h != 1)
 	{
 		Char_8 bad2[] = "hit fail"
 		ehs::Console::WriteLn(bad2, 8)
@@ -315,14 +315,14 @@ UInt_8 Main(const Char_8 *args)
 	}
 
 	UInt_64 n = ehs::Codegen::NestedHit()
-	if (n != 1)
+	If (n != 1)
 	{
 		Char_8 bad3[] = "nest fail"
 		ehs::Console::WriteLn(bad3, 9)
 		Return 3
 	}
 
-	if (ehs::Codegen::Opcode() != 9)
+	If (ehs::Codegen::Opcode() != 9)
 	{
 		Char_8 bad4[] = "const fail"
 		ehs::Console::WriteLn(bad4, 10)
@@ -334,90 +334,90 @@ UInt_8 Main(const Char_8 *args)
 	c0 = c0 & 255
 	UInt_64 c1 = name[1]
 	c1 = c1 & 255
-	if (c0 != 120)
+	If (c0 != 120)
 	{
 		Char_8 bad5[] = "strret fail"
 		ehs::Console::WriteLn(bad5, 11)
 		Return 5
 	}
-	if (c1 != 54)
+	If (c1 != 54)
 	{
 		Char_8 bad6[] = "strret2 fail"
 		ehs::Console::WriteLn(bad6, 12)
 		Return 6
 	}
 
-	if (ehs::Codegen::FwdCaller() != 42)
+	If (ehs::Codegen::FwdCaller() != 42)
 	{
 		Char_8 bad7[] = "fwdcall fail"
 		ehs::Console::WriteLn(bad7, 12)
 		Return 7
 	}
 
-	if (ehs::Codegen::ShadowClick(0, 3, 4) != 7)
+	If (ehs::Codegen::ShadowClick(0, 3, 4) != 7)
 	{
 		Char_8 bad8[] = "shadow fail"
 		ehs::Console::WriteLn(bad8, 11)
 		Return 8
 	}
 
-	if (ehs::Codegen::CallPlus(3) != 14)
+	If (ehs::Codegen::CallPlus(3) != 14)
 	{
 		Char_8 bad9[] = "callplus fail"
 		ehs::Console::WriteLn(bad9, 12)
 		Return 9
 	}
 
-	if (ehs::Codegen::ReturnCallMul() != 96)
+	If (ehs::Codegen::ReturnCallMul() != 96)
 	{
 		Char_8 bad9b[] = "retcallmul fail"
 		ehs::Console::WriteLn(bad9b, 14)
 		Return 11
 	}
 
-	if (ehs::Codegen::ParenMulDiv() != 1)
+	If (ehs::Codegen::ParenMulDiv() != 1)
 	{
 		Char_8 bad9c[] = "parenmul fail"
 		ehs::Console::WriteLn(bad9c, 12)
 		Return 17
 	}
 
-	if (ehs::Codegen::AddrOut() != 340)
+	If (ehs::Codegen::AddrOut() != 340)
 	{
 		Char_8 bad10[] = "addrout fail"
 		ehs::Console::WriteLn(bad10, 12)
 		Return 10
 	}
 
-	if (ehs::Codegen::StrLitCall() != 1)
+	If (ehs::Codegen::StrLitCall() != 1)
 	{
 		Char_8 bad11[] = "strlitcall fail"
 		ehs::Console::WriteLn(bad11, 14)
 		Return 12
 	}
 
-	if (ehs::Codegen::StackArgs() != 36)
+	If (ehs::Codegen::StackArgs() != 36)
 	{
 		Char_8 bad12[] = "stackargs fail"
 		ehs::Console::WriteLn(bad12, 14)
 		Return 13
 	}
 
-	if (ehs::Codegen::CtorStackArgs() != 28)
+	If (ehs::Codegen::CtorStackArgs() != 28)
 	{
 		Char_8 bad13[] = "ctorstack fail"
 		ehs::Console::WriteLn(bad13, 14)
 		Return 14
 	}
 
-	if (ehs::Codegen::BraceInit() != 1)
+	If (ehs::Codegen::BraceInit() != 1)
 	{
 		Char_8 bad14[] = "braceinit fail"
 		ehs::Console::WriteLn(bad14, 14)
 		Return 15
 	}
 
-	if (ehs::Codegen::UInt64Array() != 1)
+	If (ehs::Codegen::UInt64Array() != 1)
 	{
 		Char_8 bad15[] = "u64array fail"
 		ehs::Console::WriteLn(bad15, 13)

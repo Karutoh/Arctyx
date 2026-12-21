@@ -84,7 +84,7 @@ UInt_64 AddCount(UInt_64 a, UInt_64 b)
 	Return a + b
 }
 
-UInt_8 Main(const Char_8 *args)
+UInt_8 Main(Const Char_8 *args)
 {
 	Text t("Hi")
 	Char_8 *p = t

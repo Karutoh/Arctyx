@@ -1,4 +1,4 @@
-Extern "/usr/lib/libSystem.B.dylib" UInt_64 mmap(UInt_64 addr, UInt_64 size, UInt_64 prot, UInt_64 flags, UInt_64 fd, UInt_64 offset)
+Extern "/usr/lib/libSystem.B.dylib" UInt_64 mmap(UInt_64 addr, UInt_64 size, UInt_64 Prot, UInt_64 flags, UInt_64 fd, UInt_64 offset)
 
 Namespace ehs
 {

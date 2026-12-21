@@ -18,7 +18,7 @@ Class Box
 UInt_64 Main()
 {
 	Box *b = New Box()
-	if (b->Tag() != 9)
+	If (b->Tag() != 9)
 		Return 1
 	Del b
 	Char_8 ok[] = "iconst ok"

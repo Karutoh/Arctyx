@@ -2,11 +2,11 @@
 
 #include "../std/Console.arc"
 
-UInt_8 Main(const Char_8 *args)
+UInt_8 Main(Const Char_8 *args)
 {
-	if (Add(20, 22) != 42)
+	If (Add(20, 22) != 42)
 		Return 1
-	if (Math::Mul(6, 7) != 42)
+	If (Math::Mul(6, 7) != 42)
 		Return 2
 	Char_8 msg[] = "shared ok"
 	ehs::Console::WriteLn(msg, 9)

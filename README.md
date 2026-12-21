@@ -159,7 +159,7 @@ Declarations are public by default. `Priv` is visible in the same class, struct,
 ### Entry point
 
 ```text
-UInt_8 Main(const Char_8 *args)
+UInt_8 Main(Const Char_8 *args)
 {
 	Return 0
 }
@@ -176,6 +176,8 @@ Pointers use `T *`. Arrays use `T name[N]` or `New T[N]`.
 ### Keywords
 
 `If`, `Elif`, `Else`, `While`, `For`, `Return`, `Break`, `Continue`, `Const`, `Class`, `Struct`, `Prot`, `Priv`, `Static`, `New`, `Del`, `DelArr`, `Enum`, `Namespace`, `Syscall`, `Extern`, `IsA`, `TypeOf`, `FnAddr`, `DataAddr`, `Move`, `Alias`.
+
+Keywords are case-sensitive. `Return` is a keyword; `return` and `RETURN` are identifiers.
 
 Statements end at a newline or `;`. Comments are `//` and `/* */`.
 

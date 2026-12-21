@@ -15,27 +15,27 @@ Class Box
 	}
 }
 
-UInt_8 Main(const Char_8 *args)
+UInt_8 Main(Const Char_8 *args)
 {
 	Box a
-	if (a.Get() != 3)
+	If (a.Get() != 3)
 		Return 1
 
 	Box b()
-	if (b.Get() != 3)
+	If (b.Get() != 3)
 		Return 2
 
 	Const Box c
-	if (c.Get() != 3)
+	If (c.Get() != 3)
 		Return 3
 
 	Box *p = New Box
-	if (p->Get() != 3)
+	If (p->Get() != 3)
 		Return 4
 	Del p
 
 	Box *q = New Box()
-	if (q->Get() != 3)
+	If (q->Get() != 3)
 		Return 5
 	Del q
 
