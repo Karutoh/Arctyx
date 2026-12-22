@@ -113,57 +113,36 @@ add_library(Arctyx SHARED
         ${EHS_SOURCES}
 )
 
+# ArctyxTools loads plugins from the directory that contains the executable.
+# Single-config generators write the tool into the build root. Multi-config
+# generators write it into <build>/<Config>/.
+if (CMAKE_CONFIGURATION_TYPES)
+    set(ARCTYX_TOOL_DIR "${CMAKE_BINARY_DIR}/$<CONFIG>")
+else ()
+    set(ARCTYX_TOOL_DIR "${CMAKE_BINARY_DIR}")
+endif ()
+
 add_library(x64Arch SHARED
         src/x64Arch.cpp
 )
 
-if (MSVC)
-    set_target_properties(x64Arch PROPERTIES
-            LIBRARY_OUTPUT_DIRECTORY_DEBUG "${CMAKE_BINARY_DIR}/Debug/plugins/architectures"
-            LIBRARY_OUTPUT_DIRECTORY_RELEASE "${CMAKE_BINARY_DIR}/Release/plugins/architectures"
-            LIBRARY_OUTPUT_DIRECTORY_RELWITHDEBINFO "${CMAKE_BINARY_DIR}/RelWithDebInfo/plugins/architectures"
-            LIBRARY_OUTPUT_DIRECTORY_MINSIZEREL "${CMAKE_BINARY_DIR}/MinSizeRel/plugins/architectures"
-            RUNTIME_OUTPUT_DIRECTORY_DEBUG "${CMAKE_BINARY_DIR}/Debug/plugins/architectures"
-            RUNTIME_OUTPUT_DIRECTORY_RELEASE "${CMAKE_BINARY_DIR}/Release/plugins/architectures"
-            RUNTIME_OUTPUT_DIRECTORY_RELWITHDEBINFO "${CMAKE_BINARY_DIR}/RelWithDebInfo/plugins/architectures"
-            RUNTIME_OUTPUT_DIRECTORY_MINSIZEREL "${CMAKE_BINARY_DIR}/MinSizeRel/plugins/architectures"
-            INSTALL_RPATH "${ARCTYX_PLUGIN_RPATH}"
-            BUILD_RPATH "${ARCTYX_PLUGIN_RPATH}"
-    )
-else ()
-    set_target_properties(x64Arch PROPERTIES
-            LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/plugins/architectures"
-            RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/plugins/architectures"
-            INSTALL_RPATH "${ARCTYX_PLUGIN_RPATH}"
-            BUILD_RPATH "${ARCTYX_PLUGIN_RPATH}"
-    )
-endif ()
+set_target_properties(x64Arch PROPERTIES
+        LIBRARY_OUTPUT_DIRECTORY "${ARCTYX_TOOL_DIR}/plugins/architectures"
+        RUNTIME_OUTPUT_DIRECTORY "${ARCTYX_TOOL_DIR}/plugins/architectures"
+        INSTALL_RPATH "${ARCTYX_PLUGIN_RPATH}"
+        BUILD_RPATH "${ARCTYX_PLUGIN_RPATH}"
+)
 
 add_library(aarch64Arch SHARED
         src/aarch64Arch.cpp
 )
 
-if (MSVC)
-    set_target_properties(aarch64Arch PROPERTIES
-            LIBRARY_OUTPUT_DIRECTORY_DEBUG "${CMAKE_BINARY_DIR}/Debug/plugins/architectures"
-            LIBRARY_OUTPUT_DIRECTORY_RELEASE "${CMAKE_BINARY_DIR}/Release/plugins/architectures"
-            LIBRARY_OUTPUT_DIRECTORY_RELWITHDEBINFO "${CMAKE_BINARY_DIR}/RelWithDebInfo/plugins/architectures"
-            LIBRARY_OUTPUT_DIRECTORY_MINSIZEREL "${CMAKE_BINARY_DIR}/MinSizeRel/plugins/architectures"
-            RUNTIME_OUTPUT_DIRECTORY_DEBUG "${CMAKE_BINARY_DIR}/Debug/plugins/architectures"
-            RUNTIME_OUTPUT_DIRECTORY_RELEASE "${CMAKE_BINARY_DIR}/Release/plugins/architectures"
-            RUNTIME_OUTPUT_DIRECTORY_RELWITHDEBINFO "${CMAKE_BINARY_DIR}/RelWithDebInfo/plugins/architectures"
-            RUNTIME_OUTPUT_DIRECTORY_MINSIZEREL "${CMAKE_BINARY_DIR}/MinSizeRel/plugins/architectures"
-            INSTALL_RPATH "${ARCTYX_PLUGIN_RPATH}"
-            BUILD_RPATH "${ARCTYX_PLUGIN_RPATH}"
-    )
-else ()
-    set_target_properties(aarch64Arch PROPERTIES
-            LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/plugins/architectures"
-            RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/plugins/architectures"
-            INSTALL_RPATH "${ARCTYX_PLUGIN_RPATH}"
-            BUILD_RPATH "${ARCTYX_PLUGIN_RPATH}"
-    )
-endif ()
+set_target_properties(aarch64Arch PROPERTIES
+        LIBRARY_OUTPUT_DIRECTORY "${ARCTYX_TOOL_DIR}/plugins/architectures"
+        RUNTIME_OUTPUT_DIRECTORY "${ARCTYX_TOOL_DIR}/plugins/architectures"
+        INSTALL_RPATH "${ARCTYX_PLUGIN_RPATH}"
+        BUILD_RPATH "${ARCTYX_PLUGIN_RPATH}"
+)
 
 add_library(ArctyxLang SHARED
         include/arctyxLang/ArctyxCompiler.h src/ArctyxCompiler.cpp
@@ -172,27 +151,12 @@ add_library(ArctyxLang SHARED
         src/Templates.cpp
 )
 
-if (MSVC)
-    set_target_properties(ArctyxLang PROPERTIES
-            LIBRARY_OUTPUT_DIRECTORY_DEBUG "${CMAKE_BINARY_DIR}/Debug/plugins/languages"
-            LIBRARY_OUTPUT_DIRECTORY_RELEASE "${CMAKE_BINARY_DIR}/Release/plugins/languages"
-            LIBRARY_OUTPUT_DIRECTORY_RELWITHDEBINFO "${CMAKE_BINARY_DIR}/RelWithDebInfo/plugins/languages"
-            LIBRARY_OUTPUT_DIRECTORY_MINSIZEREL "${CMAKE_BINARY_DIR}/MinSizeRel/plugins/languages"
-            RUNTIME_OUTPUT_DIRECTORY_DEBUG "${CMAKE_BINARY_DIR}/Debug/plugins/languages"
-            RUNTIME_OUTPUT_DIRECTORY_RELEASE "${CMAKE_BINARY_DIR}/Release/plugins/languages"
-            RUNTIME_OUTPUT_DIRECTORY_RELWITHDEBINFO "${CMAKE_BINARY_DIR}/RelWithDebInfo/plugins/languages"
-            RUNTIME_OUTPUT_DIRECTORY_MINSIZEREL "${CMAKE_BINARY_DIR}/MinSizeRel/plugins/languages"
-            INSTALL_RPATH "${ARCTYX_PLUGIN_RPATH}"
-            BUILD_RPATH "${ARCTYX_PLUGIN_RPATH}"
-    )
-else ()
-    set_target_properties(ArctyxLang PROPERTIES
-            LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/plugins/languages"
-            RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/plugins/languages"
-            INSTALL_RPATH "${ARCTYX_PLUGIN_RPATH}"
-            BUILD_RPATH "${ARCTYX_PLUGIN_RPATH}"
-    )
-endif ()
+set_target_properties(ArctyxLang PROPERTIES
+        LIBRARY_OUTPUT_DIRECTORY "${ARCTYX_TOOL_DIR}/plugins/languages"
+        RUNTIME_OUTPUT_DIRECTORY "${ARCTYX_TOOL_DIR}/plugins/languages"
+        INSTALL_RPATH "${ARCTYX_PLUGIN_RPATH}"
+        BUILD_RPATH "${ARCTYX_PLUGIN_RPATH}"
+)
 
 add_executable(ArctyxTools
         src/main.cpp

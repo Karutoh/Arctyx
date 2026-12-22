@@ -52,7 +52,7 @@ build/plugins/architectures/libaarch64Arch.so
 build/plugins/languages/libArctyxLang.so
 ```
 
-Windows uses `ArctyxTools.exe`, `Arctyx.dll`, and `.dll` plugins. macOS uses `libArctyx.dylib` and `.dylib` plugins.
+Windows uses `ArctyxTools.exe`, `Arctyx.dll`, and `.dll` plugins. A Visual Studio generator writes those files under `build/Release` or `build/Debug`. CLion Ninja builds write them into the CLion build directory, with plugins in `<build>/plugins`. macOS uses `libArctyx.dylib` and `.dylib` plugins.
 
 Plugins are loaded from the directory that contains `ArctyxTools`. Linux and macOS builds look for the compiler library next to that executable.
 

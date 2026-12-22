@@ -38,15 +38,26 @@ else
 fi
 
 shopt -s nullglob
+arch_plugins=0
+lang_plugins=0
 for plugin in "$build_dir"/plugins/architectures/* "$build_dir"/plugins/languages/*; do
 	case $plugin in
 		*.dll|*.so|*.dylib)
 			dest_dir=$stage_dir/plugins/$(basename "$(dirname "$plugin")")
 			cp -a "$plugin" "$dest_dir/"
+			case $plugin in
+				*/plugins/architectures/*) arch_plugins=$((arch_plugins + 1)) ;;
+				*/plugins/languages/*) lang_plugins=$((lang_plugins + 1)) ;;
+			esac
 			;;
 	esac
 done
 shopt -u nullglob
+
+if [[ $arch_plugins -eq 0 || $lang_plugins -eq 0 ]]; then
+	echo "Architecture or language plugins were not found in $build_dir/plugins." >&2
+	exit 1
+fi
 
 cp -a "$source_dir/std/." "$stage_dir/std/"
 shopt -s nullglob
