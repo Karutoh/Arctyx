@@ -11,7 +11,7 @@ stage_dir=$2
 source_dir=$(cd "$3" && pwd)
 
 rm -rf "$stage_dir"
-mkdir -p "$stage_dir/plugins/architectures" "$stage_dir/plugins/languages" "$stage_dir/std"
+mkdir -p "$stage_dir/plugins/architectures" "$stage_dir/plugins/languages"
 
 copy_if_exists() {
 	local src=$1
@@ -59,7 +59,6 @@ if [[ $arch_plugins -eq 0 || $lang_plugins -eq 0 ]]; then
 	exit 1
 fi
 
-cp -a "$source_dir/std/." "$stage_dir/std/"
 shopt -s nullglob
 for heap in "$source_dir"/Heap*.arc; do
 	cp -a "$heap" "$stage_dir/"

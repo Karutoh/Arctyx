@@ -10830,8 +10830,14 @@ bool CompileStatement(Compiler *compiler, Section *text, const Language *lang, e
 		Symbol *fn = FindFunctionByCallName(compiler, line[2].GetValue());
 		if (!fn)
 			return false;
-		ehs::UInt_64 immAt = text->Size() + 2;
-		EmitU8(text, 0x48); EmitU8(text, 0xB8); EmitU64(text, 0);
+		ehs::UInt_64 immAt = text->Size();
+		if (EmitIsAArch64())
+			A64_EmitMovXImm64(text, 0, 0);
+		else
+		{
+			immAt += 2;
+			EmitU8(text, 0x48); EmitU8(text, 0xB8); EmitU64(text, 0);
+		}
 		compiler->AddReloc({immAt, fn->GetName(), RelocType::ABS64});
 		return true;
 	}
@@ -10845,8 +10851,14 @@ bool CompileStatement(Compiler *compiler, Section *text, const Language *lang, e
 		Symbol *fn = FindFunctionByCallName(compiler, line[4].GetValue());
 		if (!fn)
 			return false;
-		ehs::UInt_64 immAt = text->Size() + 2;
-		EmitU8(text, 0x48); EmitU8(text, 0xB8); EmitU64(text, 0);
+		ehs::UInt_64 immAt = text->Size();
+		if (EmitIsAArch64())
+			A64_EmitMovXImm64(text, 0, 0);
+		else
+		{
+			immAt += 2;
+			EmitU8(text, 0x48); EmitU8(text, 0xB8); EmitU64(text, 0);
+		}
 		compiler->AddReloc({immAt, fn->GetName(), RelocType::ABS64});
 		if (local)
 		{
@@ -10863,8 +10875,14 @@ bool CompileStatement(Compiler *compiler, Section *text, const Language *lang, e
 		Symbol *fn = FindFunctionByCallName(compiler, line[5].GetValue());
 		if (!fn)
 			return false;
-		ehs::UInt_64 immAt = text->Size() + 2;
-		EmitU8(text, 0x48); EmitU8(text, 0xB8); EmitU64(text, 0);
+		ehs::UInt_64 immAt = text->Size();
+		if (EmitIsAArch64())
+			A64_EmitMovXImm64(text, 0, 0);
+		else
+		{
+			immAt += 2;
+			EmitU8(text, 0x48); EmitU8(text, 0xB8); EmitU64(text, 0);
+		}
 		compiler->AddReloc({immAt, fn->GetName(), RelocType::ABS64});
 		ehs::UInt_8 size = PrimitiveSize(lang, line[0].GetValue());
 		if (!size)
@@ -10888,8 +10906,14 @@ bool CompileStatement(Compiler *compiler, Section *text, const Language *lang, e
 		Symbol *global = FindGlobalVariable(compiler, line[4].GetValue());
 		if (!global)
 			return false;
-		ehs::UInt_64 immAt = text->Size() + 2;
-		EmitU8(text, 0x48); EmitU8(text, 0xB8); EmitU64(text, 0);
+		ehs::UInt_64 immAt = text->Size();
+		if (EmitIsAArch64())
+			A64_EmitMovXImm64(text, 0, 0);
+		else
+		{
+			immAt += 2;
+			EmitU8(text, 0x48); EmitU8(text, 0xB8); EmitU64(text, 0);
+		}
 		compiler->AddReloc({immAt, global->GetName(), RelocType::ABS64});
 		EmitDerefImportedGlobal(text, global);
 		EmitStoreLocalFromRax(text, local->offset, 8);
@@ -11178,7 +11202,7 @@ bool CompileStatement(Compiler *compiler, Section *text, const Language *lang, e
 				EmitStoreLocalImm(text, stackSize - b, 1, 0);
 
 			// Object type-id at offset 0
-			EmitU8(text, 0x48); EmitU8(text, 0xB8); EmitU64(text, classSym->GetId());
+			EmitMovRaxImm64(text, classSym->GetId());
 			EmitStoreLocalFromRax(text, stackSize, 8);
 
 			ehs::UInt_64 ctorOpen = 0, ctorClose = 0;
