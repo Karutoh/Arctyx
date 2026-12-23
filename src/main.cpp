@@ -529,6 +529,7 @@ int main()
 
 	if (EndsWithIgnoreCase(inputPath, ".arctyx"))
 	{
+		inputPath = ResolveCwdPath(inputPath);
 		ProjectBuild project;
 		ehs::Str_8 projectError;
 		if (!LoadProjectFile(inputPath, project, projectError))
@@ -572,11 +573,11 @@ int main()
 			}
 		}
 		if (!heapSet && project.heap.Size())
-			heapPath = JoinPath(projectDir, project.heap);
+			heapPath = ResolveCwdPath(JoinPath(projectDir, project.heap));
 		if (!linksSet)
 		{
 			for (ehs::UInt_64 li = 0; li < project.libraries.Size(); ++li)
-				linkLibraries.Push(JoinPath(projectDir, project.libraries[li]));
+				linkLibraries.Push(ResolveCwdPath(JoinPath(projectDir, project.libraries[li])));
 		}
 
 		ehs::Str_8 entryPath = project.entry;

@@ -155,8 +155,25 @@ static void PatchAbs64AArch64Mov(ehs::Vector<ehs::Byte> &text, ehs::UInt_64 at, 
 	poke(at + 12, 0xF2800000u | (3u << 21) | ((ehs::UInt_32)((value >> 48) & 0xFFFF) << 5) | xd);
 }
 
+static bool FindImportVarIat(const ehs::Array<ehs::Str_8> *names, const ehs::Array<ehs::UInt_64> *vas,
+	const ehs::Str_8 &name, ehs::UInt_64 &va)
+{
+	if (!names || !vas)
+		return false;
+	for (ehs::UInt_64 i = 0; i < names->Size(); ++i)
+	{
+		if ((*names)[i] == name)
+		{
+			va = (*vas)[i];
+			return true;
+		}
+	}
+	return false;
+}
+
 static void ApplyRelocs(ehs::Vector<ehs::Byte> &text, ehs::UInt_64 unitTextBase, const ehs::Array<Relocation> &relocs,
-	const ehs::Array<Symbol> &linkedSymbols, ehs::UInt_64 textVA, ehs::UInt_64 dataVA, bool aarch64)
+	const ehs::Array<Symbol> &linkedSymbols, ehs::UInt_64 textVA, ehs::UInt_64 dataVA, bool aarch64,
+	const ehs::Array<ehs::Str_8> *importVarNames = nullptr, const ehs::Array<ehs::UInt_64> *importVarIats = nullptr)
 {
 	for (ehs::UInt_64 i = 0; i < relocs.Size(); ++i)
 	{
@@ -190,8 +207,13 @@ static void ApplyRelocs(ehs::Vector<ehs::Byte> &text, ehs::UInt_64 unitTextBase,
 		}
 		else if (reloc.type == RelocType::ABS64)
 		{
-			ehs::UInt_64 base = (target.GetType() == SymbolType::VARIABLE) ? dataVA : textVA;
-			ehs::UInt_64 value = base + target.GetAddress();
+			ehs::UInt_64 value = 0;
+			if (!FindImportVarIat(importVarNames, importVarIats, reloc.symbolName, value) &&
+				!FindImportVarIat(importVarNames, importVarIats, target.GetName(), value))
+			{
+				ehs::UInt_64 base = (target.GetType() == SymbolType::VARIABLE) ? dataVA : textVA;
+				value = base + target.GetAddress();
+			}
 			if (aarch64)
 				PatchAbs64AArch64Mov(text, at, value);
 			else
@@ -754,6 +776,8 @@ bool Linker::LinkPe64(const Compiler &compiler, const ehs::Str_8 &path)
 	ehs::Vector<ehs::Byte> data;
 	ehs::Array<Symbol> linkedSymbols;
 	ehs::Array<Symbol> importSyms;
+	ehs::Array<ehs::Str_8> importVarNames;
+	ehs::Array<ehs::UInt_64> importVarIats;
 
 	ehs::Vector<ehs::UInt_64> libDataBases;
 	for (ehs::UInt_64 li = 0; li < libraries->Size(); ++li)
@@ -778,6 +802,16 @@ bool Linker::LinkPe64(const Compiler &compiler, const ehs::Str_8 &path)
 	{
 		if (!IsDllImportSymbol(sym))
 			return;
+		const ehs::Array<Symbol> *localSyms = compiler.GetSymbols();
+		for (ehs::UInt_64 i = 0; localSyms && i < localSyms->Size(); ++i)
+		{
+			const Symbol &local = (*localSyms)[i];
+			if (!local.IsExternal() && local.GetName() == sym.GetName() &&
+				(local.GetType() == SymbolType::FUNCTION || local.GetType() == SymbolType::CONSTRUCTOR ||
+					local.GetType() == SymbolType::DESTRUCTOR ||
+					local.GetType() == SymbolType::VARIABLE || local.GetType() == SymbolType::METHOD))
+				return;
+		}
 		for (ehs::UInt_64 i = 0; i < importSyms.Size(); ++i)
 			if (importSyms[i].GetName() == sym.GetName())
 				return;
@@ -930,7 +964,11 @@ bool Linker::LinkPe64(const Compiler &compiler, const ehs::Str_8 &path)
 			const Symbol &sym = linkedSymbols[i];
 			if (sym.GetType() != SymbolType::FUNCTION && sym.GetType() != SymbolType::CONSTRUCTOR &&
 				sym.GetType() != SymbolType::DESTRUCTOR &&
-				sym.GetType() != SymbolType::METHOD)
+				sym.GetType() != SymbolType::METHOD &&
+				sym.GetType() != SymbolType::VARIABLE)
+				continue;
+			if (sym.GetType() == SymbolType::VARIABLE &&
+				sym.GetAddress() == 18446744073709551615ull)
 				continue;
 			if (PeLiteralName(sym.GetName()) || HideSharedExport(sym))
 				continue;
@@ -954,7 +992,13 @@ bool Linker::LinkPe64(const Compiler &compiler, const ehs::Str_8 &path)
 			rdata.Push(0);
 		exportFuncsOff = (ehs::UInt_32)rdata.Size();
 		for (ehs::UInt_64 i = 0; i < exportIdx.Size(); ++i)
-			AppendU32(rdata, 0x1000 + (ehs::UInt_32)linkedSymbols[exportIdx[i]].GetAddress());
+		{
+			const Symbol &exp = linkedSymbols[exportIdx[i]];
+			if (exp.GetType() == SymbolType::VARIABLE)
+				AppendU32(rdata, 0);
+			else
+				AppendU32(rdata, 0x1000 + (ehs::UInt_32)exp.GetAddress());
+		}
 		exportNamesOff = (ehs::UInt_32)rdata.Size();
 		for (ehs::UInt_64 i = 0; i < exportIdx.Size(); ++i)
 			AppendU32(rdata, 0);
@@ -1132,6 +1176,11 @@ bool Linker::LinkPe64(const Compiler &compiler, const ehs::Str_8 &path)
 
 			ehs::UInt_64 thunkVA = imageBase + textRva + thunkOff[importIndex];
 			ehs::UInt_64 iatVA = imageBase + rdataRva + iatRvaSlot[d] + n * 8;
+			if (importSyms[importIndex].GetType() == SymbolType::VARIABLE)
+			{
+				importVarNames.Push(importSyms[importIndex].GetName());
+				importVarIats.Push(iatVA);
+			}
 			ehs::UInt_32 patchAt = (ehs::UInt_32)thunkRelPatch[importIndex];
 			if (aarch64)
 			{
@@ -1161,13 +1210,21 @@ bool Linker::LinkPe64(const Compiler &compiler, const ehs::Str_8 &path)
 		writeU32At(exportDirOff + 36, rdataRva + exportOrdsOff);
 		for (ehs::UInt_64 i = 0; i < exportIdx.Size(); ++i)
 			writeU32At(exportNamesOff + (ehs::UInt_32)i * 4, rdataRva + exportNameStrOff[i]);
+		for (ehs::UInt_64 i = 0; i < exportIdx.Size(); ++i)
+		{
+			const Symbol &exp = linkedSymbols[exportIdx[i]];
+			if (exp.GetType() == SymbolType::VARIABLE)
+				writeU32At(exportFuncsOff + (ehs::UInt_32)i * 4, dataRva + (ehs::UInt_32)exp.GetAddress());
+		}
 	}
 
 	const ehs::UInt_64 textVA = imageBase + textRva;
 	const ehs::UInt_64 dataVA = imageBase + dataRva;
-	ApplyRelocs(text, mainTextBase, *compiler.GetRelocs(), linkedSymbols, textVA, dataVA, aarch64);
+	ApplyRelocs(text, mainTextBase, *compiler.GetRelocs(), linkedSymbols, textVA, dataVA, aarch64,
+		&importVarNames, &importVarIats);
 	for (ehs::UInt_64 li = 0; li < libraries->Size(); ++li)
-		ApplyRelocs(text, libTextBases[li], (*libraries)[li].GetRelocs(), linkedSymbols, textVA, dataVA, aarch64);
+		ApplyRelocs(text, libTextBases[li], (*libraries)[li].GetRelocs(), linkedSymbols, textVA, dataVA, aarch64,
+			&importVarNames, &importVarIats);
 
 	ehs::Vector<ehs::Byte> relocBytes;
 	ehs::UInt_32 relocRva = 0;

@@ -62,11 +62,11 @@ UInt_64 Main()
 	Kid *k = New Kid()
 	If (k->Guarded() != 4)
 		Return 3
-	If (Box.Count() != 1)
+	If (Box::Count() != 1)
 		Return 4
-	If (b->Count() != 1)
+	If (Box::Count() != 1)
 		Return 5
-	If (Box.Tag() != 9)
+	If (Box::Tag() != 9)
 		Return 6
 	If (Bump() != 1)
 		Return 7

@@ -38,6 +38,7 @@ struct TemplateUse
 	ehs::Str_8 mangled;
 	ehs::Str_8 name;
 	ehs::Vector<ehs::Str_8> args;
+	ehs::UInt_64 defIndex = 0;
 };
 
 static bool TplTokEq(const Token &tok, const char *lit)
@@ -79,6 +80,25 @@ static bool IsNameToken(const Token &tok)
 	return tok.GetType() == TokenT::IDENTIFIER || tok.GetType() == TokenT::TYPE;
 }
 
+static bool IsOverloadOperatorName(const ehs::Str_8 &op)
+{
+	return op == "=" || op == "+" || op == "-" || op == "*" || op == "/" || op == "%" ||
+		op == "<" || op == ">" || op == "<=" || op == ">=" || op == "==" || op == "!=" ||
+		op == "&&" || op == "||" || op == "&" || op == "|" || op == "^" || op == "<<" ||
+		op == ">>" || op == "++" || op == "--" ||
+		op == "+=" || op == "-=" || op == "*=" || op == "/=" || op == "%=" ||
+		op == "&=" || op == "|=" || op == "^=" || op == "<<=" || op == ">>=";
+}
+
+static bool IsTemplateHead(const Token &tok)
+{
+	if (IsNameToken(tok))
+		return true;
+	if (tok.GetType() != TokenT::UNARY_OPERATOR && tok.GetType() != TokenT::COMPOUND_OPERATOR)
+		return false;
+	return IsOverloadOperatorName(tok.GetValue());
+}
+
 static bool IsOpenAngle(const Token &tok)
 {
 	return tok.GetValue() == "<";
@@ -93,6 +113,40 @@ static ehs::UInt_64 CloseAngleCount(const Token &tok)
 		if (v[i] != '>')
 			return 0;
 	return v.Size();
+}
+
+static bool SkipTemplateReturnType(const ehs::Array<Token> &line, ehs::UInt_64 &at)
+{
+	if (at >= line.Size() || !IsNameToken(line[at]))
+		return false;
+	++at;
+	if (at < line.Size() && IsOpenAngle(line[at]))
+	{
+		ehs::UInt_64 depth = 1;
+		++at;
+		while (at < line.Size() && depth)
+		{
+			if (IsOpenAngle(line[at]))
+				++depth;
+			else
+			{
+				const ehs::UInt_64 closeN = CloseAngleCount(line[at]);
+				if (closeN)
+				{
+					if (closeN >= depth)
+						depth = 0;
+					else
+						depth -= closeN;
+				}
+			}
+			++at;
+		}
+		if (depth)
+			return false;
+	}
+	while (at < line.Size() && line[at].GetValue() == "*")
+		++at;
+	return true;
 }
 
 static ehs::Str_8 MangleArg(const ehs::Str_8 &arg)
@@ -125,6 +179,122 @@ static TemplateDef *FindTemplate(ehs::Vector<TemplateDef> &defs, const ehs::Str_
 		if (defs[i].name == name)
 			return &defs[i];
 	return nullptr;
+}
+
+static ehs::UInt_64 FindTemplateIndex(ehs::Vector<TemplateDef> &defs, const ehs::Str_8 &name)
+{
+	for (ehs::UInt_64 i = 0; i < defs.Size(); ++i)
+		if (defs[i].name == name)
+			return i;
+	return defs.Size();
+}
+
+static bool ParseTplParamType(const ehs::Array<Token> &line, ehs::UInt_64 &at, ehs::UInt_64 close,
+	ehs::Str_8 &name, ehs::Vector<ehs::Str_8> &args, ehs::UInt_64 &stars);
+
+static ehs::Str_8 FunctionTemplateSig(const TemplateDef &def, const ehs::Vector<ehs::Str_8> *args)
+{
+	ehs::Str_8 sig;
+	if (!def.isFunction || !def.body.Size())
+		return sig;
+	const ehs::Array<Token> &line = def.body[0];
+	ehs::UInt_64 open = 0, close = 0;
+	for (ehs::UInt_64 i = 0; i < line.Size(); ++i)
+	{
+		if (line[i].GetValue() == "(")
+			open = i;
+		if (line[i].GetValue() == ")")
+			close = i;
+	}
+	if (!open || close <= open)
+		return sig;
+	if (close == open + 1)
+		return ehs::Str_8("V");
+
+	ehs::UInt_64 at = open + 1;
+	bool first = true;
+	while (at < close)
+	{
+		ehs::Str_8 name;
+		ehs::Vector<ehs::Str_8> nested;
+		ehs::UInt_64 stars = 0;
+		if (!ParseTplParamType(line, at, close, name, nested, stars))
+			break;
+		if (at < close && line[at].GetType() == TokenT::IDENTIFIER)
+			++at;
+		if (at < close && line[at].GetValue() == ",")
+			++at;
+
+		ehs::Str_8 ty = name;
+		if (nested.Size())
+		{
+			ehs::Vector<ehs::Str_8> inst;
+			for (ehs::UInt_64 n = 0; n < nested.Size(); ++n)
+			{
+				ehs::Str_8 one = nested[n];
+				ehs::Str_8 base;
+				ehs::UInt_64 nestedStars = 0;
+				ehs::UInt_64 cut = one.Size();
+				while (cut && one[cut - 1] == '*')
+					--cut;
+				base = cut ? ehs::Str_8(&one[0], cut) : ehs::Str_8();
+				nestedStars = one.Size() - cut;
+				if (args)
+				{
+					for (ehs::UInt_64 p = 0; p < def.params.Size(); ++p)
+						if (def.params[p] == base && p < args->Size())
+							base = (*args)[p];
+				}
+				one = base;
+				for (ehs::UInt_64 s = 0; s < nestedStars; ++s)
+					one += "*";
+				inst.Push((ehs::Str_8 &&)one);
+			}
+			ty = MangleName(name, inst);
+		}
+		else if (args)
+		{
+			for (ehs::UInt_64 p = 0; p < def.params.Size(); ++p)
+				if (def.params[p] == name && p < args->Size())
+					ty = (*args)[p];
+		}
+		for (ehs::UInt_64 s = 0; s < stars; ++s)
+			ty += "$P";
+		if (!first)
+			sig += "$";
+		sig += ty;
+		first = false;
+	}
+	return sig.Size() ? sig : ehs::Str_8("V");
+}
+
+static ehs::Str_8 MangleFunctionInstance(const TemplateDef &def, const ehs::Vector<ehs::Str_8> &args)
+{
+	return MangleName(def.name, args) + "#" + FunctionTemplateSig(def, &args);
+}
+
+static bool SameFunctionTemplateSig(const TemplateDef &a, const TemplateDef &b)
+{
+	return a.isFunction && b.isFunction && a.name == b.name &&
+		FunctionTemplateSig(a, nullptr) == FunctionTemplateSig(b, nullptr);
+}
+
+static void QueueTemplateUse(ehs::Vector<TemplateDef> &defs, const ehs::Str_8 &name,
+	const ehs::Vector<ehs::Str_8> &args, ehs::Vector<TemplateUse> &uses)
+{
+	for (ehs::UInt_64 i = 0; i < defs.Size(); ++i)
+	{
+		if (defs[i].name != name || args.Size() != defs[i].params.Size())
+			continue;
+		TemplateUse use;
+		use.name = name;
+		use.args = args;
+		use.defIndex = i;
+		use.mangled = defs[i].isFunction ? MangleFunctionInstance(defs[i], args) : MangleName(name, args);
+		uses.Push((TemplateUse &&)use);
+		if (!defs[i].isFunction)
+			return;
+	}
 }
 
 static bool ParseTemplateParams(const ehs::Array<Token> &line, ehs::UInt_64 openAt, ehs::Vector<ehs::Str_8> &params,
@@ -209,18 +379,13 @@ static bool CollectTemplatesFromLines(Compiler *compiler, const ehs::Vector<ehs:
 		if (!def.name.Size())
 		{
 			ehs::UInt_64 at = 0;
-			if (line[0].GetType() == TokenT::TYPE || line[0].GetType() == TokenT::IDENTIFIER)
+			if (SkipTemplateReturnType(line, at) && at + 1 < line.Size() &&
+				IsTemplateHead(line[at]) && IsOpenAngle(line[at + 1]))
 			{
-				at = 1;
-				if (at < line.Size() && line[at].GetValue() == "*")
-					++at;
-				if (at + 1 < line.Size() && IsNameToken(line[at]) && IsOpenAngle(line[at + 1]))
-				{
-					def.isFunction = true;
-					def.name = line[at].GetValue();
-					nameAt = at;
-					openAt = at + 1;
-				}
+				def.isFunction = true;
+				def.name = line[at].GetValue();
+				nameAt = at;
+				openAt = at + 1;
 			}
 		}
 
@@ -248,10 +413,21 @@ static bool CollectTemplatesFromLines(Compiler *compiler, const ehs::Vector<ehs:
 			return false;
 		}
 
-		if (FindTemplate(defs, def.name))
+		TemplateDef *existing = FindTemplate(defs, def.name);
+		if (existing)
 		{
-			LangErr("Template " + def.name + " is already defined.");
-			return false;
+			bool clash = !def.isFunction || !existing->isFunction;
+			if (!clash)
+			{
+				for (ehs::UInt_64 d = 0; d < defs.Size(); ++d)
+					if (SameFunctionTemplateSig(defs[d], def))
+						clash = true;
+			}
+			if (clash)
+			{
+				LangErr("Template " + def.name + " is already defined.");
+				return false;
+			}
 		}
 
 		for (ehs::UInt_64 b = i; b <= bodyEnd; ++b)
@@ -334,7 +510,7 @@ static bool ParseTypeArgs(ehs::Vector<TemplateDef> &defs, const ehs::Array<Token
 static bool ParseTypeSpelling(ehs::Vector<TemplateDef> &defs, const ehs::Array<Token> &line, ehs::UInt_64 &at,
 	ehs::Str_8 &spelling, ehs::Vector<TemplateUse> &uses)
 {
-	if (at >= line.Size() || !IsNameToken(line[at]))
+	if (at >= line.Size() || !IsTemplateHead(line[at]))
 		return false;
 
 	ehs::Str_8 name = line[at].GetValue();
@@ -346,13 +522,15 @@ static bool ParseTypeSpelling(ehs::Vector<TemplateDef> &defs, const ehs::Array<T
 		if (!ParseTypeArgs(defs, line, at, args, endAt, uses))
 			return false;
 		TemplateDef *def = FindTemplate(defs, name);
-		if (!def || args.Size() != def->params.Size())
+		if (!def)
 			return false;
-		TemplateUse use;
-		use.name = name;
-		use.args = args;
-		use.mangled = MangleName(name, args);
-		uses.Push((TemplateUse &&)use);
+		bool arityOk = false;
+		for (ehs::UInt_64 d = 0; d < defs.Size(); ++d)
+			if (defs[d].name == name && args.Size() == defs[d].params.Size())
+				arityOk = true;
+		if (!arityOk)
+			return false;
+		QueueTemplateUse(defs, name, args, uses);
 		spelling = MangleName(name, args);
 		at = endAt + 1;
 	}
@@ -399,7 +577,7 @@ static bool RewriteTemplateUses(ehs::Vector<TemplateDef> &defs, const ehs::Array
 	ehs::Vector<Token> built;
 	for (ehs::UInt_64 i = 0; i < line.Size(); ++i)
 	{
-		if (IsNameToken(line[i]) && i + 1 < line.Size() && IsOpenAngle(line[i + 1]) &&
+		if (IsTemplateHead(line[i]) && i + 1 < line.Size() && IsOpenAngle(line[i + 1]) &&
 			FindTemplate(defs, line[i].GetValue()))
 		{
 			ehs::Vector<Token> split;
@@ -499,8 +677,13 @@ static void RenameTemplateSelf(const TemplateDef &def, const ehs::Str_8 &mangled
 {
 	for (ehs::UInt_64 i = 0; i < line.Size(); ++i)
 	{
-		if (IsNameToken(line[i]) && line[i].GetValue() == def.name)
-			line[i] = Token(line[i].GetType(), mangled);
+		if (!IsTemplateHead(line[i]) || line[i].GetValue() != def.name)
+			continue;
+		/* Function templates named '+' must not rewrite every '+' in the body. */
+		if (def.isFunction && (i + 1 >= line.Size() || line[i + 1].GetValue() != "("))
+			continue;
+		TokenT kind = def.isFunction ? TokenT::IDENTIFIER : line[i].GetType();
+		line[i] = Token(kind, mangled);
 	}
 	NormalizeLineTypes(line);
 }
@@ -675,6 +858,359 @@ static void MapAppendedLine(Compiler *compiler, const TemplateDef &def, ehs::UIn
 	compiler->GetDebugInfo().MapConcatLine(fileIndex, origLine);
 }
 
+static bool IsTplModifier(const Token &tok)
+{
+	return tok.GetType() == TokenT::KEYWORD &&
+		(TplTokEq(tok, "Const") || TplTokEq(tok, "Static") || TplTokEq(tok, "Priv") ||
+		 TplTokEq(tok, "Prot") || TplTokEq(tok, "Move"));
+}
+
+static bool IsTplParamName(const ehs::Vector<ehs::Str_8> &params, const ehs::Str_8 &name)
+{
+	for (ehs::UInt_64 i = 0; i < params.Size(); ++i)
+		if (params[i] == name)
+			return true;
+	return false;
+}
+
+static void SplitTypeStars(const ehs::Str_8 &spelling, ehs::Str_8 &base, ehs::UInt_64 &stars)
+{
+	stars = 0;
+	ehs::UInt_64 n = spelling.Size();
+	while (n && spelling[n - 1] == '*')
+	{
+		--n;
+		++stars;
+	}
+	base = n ? ehs::Str_8(&spelling[0], n) : ehs::Str_8();
+}
+
+static bool DeclaredTypeOnLine(const ehs::Array<Token> &line, const ehs::Str_8 &name, ehs::Str_8 &spelling)
+{
+	for (ehs::UInt_64 i = 0; i < line.Size(); ++i)
+	{
+		if (line[i].GetType() != TokenT::IDENTIFIER || line[i].GetValue() != name)
+			continue;
+		if (!i)
+			continue;
+		ehs::UInt_64 j = i - 1;
+		ehs::UInt_64 stars = 0;
+		while (j < line.Size() && line[j].GetValue() == "*")
+		{
+			++stars;
+			if (!j)
+				break;
+			--j;
+		}
+		if (j >= line.Size() || !IsNameToken(line[j]) || IsTplModifier(line[j]))
+			continue;
+		if (line[j].GetType() == TokenT::KEYWORD)
+			continue;
+		spelling = line[j].GetValue();
+		for (ehs::UInt_64 s = 0; s < stars; ++s)
+			spelling += "*";
+		return true;
+	}
+	return false;
+}
+
+static bool LookupDeclaredType(const ehs::Vector<ehs::Array<Token>> &lines, ehs::UInt_64 upTo,
+	const ehs::Str_8 &name, ehs::Str_8 &spelling)
+{
+	bool found = false;
+	ehs::UInt_64 last = upTo < lines.Size() ? upTo : (lines.Size() ? lines.Size() - 1 : 0);
+	for (ehs::UInt_64 i = 0; i <= last && i < lines.Size(); ++i)
+	{
+		ehs::Str_8 got;
+		if (DeclaredTypeOnLine(lines[i], name, got))
+		{
+			spelling = got;
+			found = true;
+		}
+	}
+	return found;
+}
+
+static bool OperandTypeSpelling(const ehs::Vector<ehs::Array<Token>> &lines, ehs::UInt_64 lineIndex,
+	const ehs::Array<Token> &opnd, ehs::Str_8 &spelling)
+{
+	if (opnd.Size() >= 2 && opnd[0].GetValue() == "(" && opnd[opnd.Size() - 1].GetValue() == ")")
+	{
+		ehs::Array<Token> inner(&opnd[1], opnd.Size() - 2);
+		return OperandTypeSpelling(lines, lineIndex, inner, spelling);
+	}
+	if (opnd.Size() != 1)
+		return false;
+	if (opnd[0].GetType() == TokenT::STRING)
+	{
+		spelling = ehs::Str_8("Char_8*");
+		return true;
+	}
+	if (opnd[0].GetType() == TokenT::NUMBER)
+	{
+		spelling = ehs::Str_8("UInt_64");
+		return true;
+	}
+	if (opnd[0].GetType() != TokenT::IDENTIFIER)
+		return false;
+	return LookupDeclaredType(lines, lineIndex, opnd[0].GetValue(), spelling);
+}
+
+static bool ParseTplParamType(const ehs::Array<Token> &line, ehs::UInt_64 &at, ehs::UInt_64 close,
+	ehs::Str_8 &name, ehs::Vector<ehs::Str_8> &args, ehs::UInt_64 &stars)
+{
+	name = {};
+	args.Clear();
+	stars = 0;
+	while (at < close && IsTplModifier(line[at]))
+		++at;
+	if (at >= close || !IsNameToken(line[at]))
+		return false;
+	name = line[at].GetValue();
+	++at;
+	if (at < close && IsOpenAngle(line[at]))
+	{
+		++at;
+		while (at < close && !CloseAngleCount(line[at]))
+		{
+			if (!IsNameToken(line[at]))
+				return false;
+			ehs::Str_8 arg = line[at].GetValue();
+			++at;
+			while (at < close && line[at].GetValue() == "*")
+			{
+				arg += "*";
+				++at;
+			}
+			args.Push((ehs::Str_8 &&)arg);
+			if (at < close && line[at].GetValue() == ",")
+				++at;
+		}
+		if (at >= close || !CloseAngleCount(line[at]))
+			return false;
+		++at;
+	}
+	while (at < close && line[at].GetValue() == "*")
+	{
+		++stars;
+		++at;
+	}
+	return name.Size() != 0;
+}
+
+static bool DeduceTplArg(ehs::Vector<ehs::Str_8> &deduced, const ehs::Vector<ehs::Str_8> &params,
+	const ehs::Str_8 &paramName, const ehs::Str_8 &value)
+{
+	for (ehs::UInt_64 i = 0; i < params.Size(); ++i)
+	{
+		if (params[i] != paramName)
+			continue;
+		if (!deduced[i].Size())
+		{
+			deduced[i] = value;
+			return true;
+		}
+		return deduced[i] == value;
+	}
+	return paramName == value;
+}
+
+static bool UnifyParamType(const ehs::Str_8 &paramName, const ehs::Vector<ehs::Str_8> &paramArgs,
+	ehs::UInt_64 paramStars, const ehs::Str_8 &argSpelling, const ehs::Vector<ehs::Str_8> &tplParams,
+	ehs::Vector<ehs::Str_8> &deduced)
+{
+	ehs::Str_8 argBase;
+	ehs::UInt_64 argStars = 0;
+	SplitTypeStars(argSpelling, argBase, argStars);
+	if (paramStars != argStars)
+		return false;
+
+	if (IsTplParamName(tplParams, paramName) && !paramArgs.Size())
+		return DeduceTplArg(deduced, tplParams, paramName, argBase);
+
+	if (!paramArgs.Size())
+		return paramName == argBase;
+
+	ehs::Str_8 prefix = paramName;
+	prefix += "$";
+	if (argBase.Size() <= prefix.Size())
+		return false;
+	for (ehs::UInt_64 i = 0; i < prefix.Size(); ++i)
+		if (argBase[i] != prefix[i])
+			return false;
+	ehs::Str_8 rest(&argBase[prefix.Size()], argBase.Size() - prefix.Size());
+	if (paramArgs.Size() != 1)
+		return false;
+	if (IsTplParamName(tplParams, paramArgs[0]))
+		return DeduceTplArg(deduced, tplParams, paramArgs[0], rest);
+	return paramArgs[0] == rest;
+}
+
+static bool DeduceOperatorTemplate(const TemplateDef &def, const ehs::Str_8 &lhsTy, const ehs::Str_8 &rhsTy,
+	ehs::Vector<ehs::Str_8> &argsOut)
+{
+	argsOut.Clear();
+	if (!def.isFunction || !def.body.Size() || def.params.Size() == 0)
+		return false;
+
+	const ehs::Array<Token> &sig = def.body[0];
+	ehs::UInt_64 open = 0;
+	ehs::UInt_64 close = 0;
+	for (ehs::UInt_64 i = 0; i < sig.Size(); ++i)
+	{
+		if (sig[i].GetValue() == "(")
+			open = i;
+		if (sig[i].GetValue() == ")")
+			close = i;
+	}
+	if (!open || close <= open + 1)
+		return false;
+
+	ehs::Vector<ehs::Str_8> deduced;
+	for (ehs::UInt_64 i = 0; i < def.params.Size(); ++i)
+		deduced.Push(ehs::Str_8());
+
+	ehs::UInt_64 at = open + 1;
+	ehs::Str_8 lhsName;
+	ehs::Vector<ehs::Str_8> lhsArgs;
+	ehs::UInt_64 lhsStars = 0;
+	if (!ParseTplParamType(sig, at, close, lhsName, lhsArgs, lhsStars))
+		return false;
+	if (at < close && sig[at].GetType() == TokenT::IDENTIFIER)
+		++at;
+	if (at < close && sig[at].GetValue() == ",")
+		++at;
+	ehs::Str_8 rhsName;
+	ehs::Vector<ehs::Str_8> rhsArgs;
+	ehs::UInt_64 rhsStars = 0;
+	if (!ParseTplParamType(sig, at, close, rhsName, rhsArgs, rhsStars))
+		return false;
+
+	if (!UnifyParamType(lhsName, lhsArgs, lhsStars, lhsTy, def.params, deduced))
+		return false;
+	if (!UnifyParamType(rhsName, rhsArgs, rhsStars, rhsTy, def.params, deduced))
+		return false;
+	for (ehs::UInt_64 i = 0; i < deduced.Size(); ++i)
+		if (!deduced[i].Size())
+			return false;
+	argsOut = deduced;
+	return true;
+}
+
+static bool SimpleOperandBounds(const ehs::Array<Token> &line, ehs::UInt_64 opAt, bool left,
+	ehs::UInt_64 &begin, ehs::UInt_64 &end)
+{
+	if (left)
+	{
+		if (!opAt)
+			return false;
+		end = opAt - 1;
+		if (line[end].GetValue() == ")")
+		{
+			ehs::SInt_64 depth = 0;
+			ehs::UInt_64 i = end + 1;
+			while (i)
+			{
+				--i;
+				if (line[i].GetValue() == ")")
+					++depth;
+				else if (line[i].GetValue() == "(")
+				{
+					--depth;
+					if (depth == 0)
+					{
+						begin = i;
+						return true;
+					}
+				}
+			}
+			return false;
+		}
+		begin = end;
+		return line[begin].GetType() == TokenT::STRING || line[begin].GetType() == TokenT::IDENTIFIER ||
+			line[begin].GetType() == TokenT::NUMBER;
+	}
+
+	if (opAt + 1 >= line.Size())
+		return false;
+	begin = opAt + 1;
+	if (line[begin].GetValue() == "(")
+	{
+		ehs::SInt_64 depth = 0;
+		for (ehs::UInt_64 i = begin; i < line.Size(); ++i)
+		{
+			if (line[i].GetValue() == "(")
+				++depth;
+			else if (line[i].GetValue() == ")")
+			{
+				--depth;
+				if (depth == 0)
+				{
+					end = i;
+					return true;
+				}
+			}
+		}
+		return false;
+	}
+	end = begin;
+	return line[begin].GetType() == TokenT::STRING || line[begin].GetType() == TokenT::IDENTIFIER ||
+		line[begin].GetType() == TokenT::NUMBER;
+}
+
+static bool CollectImplicitOperatorUses(ehs::Vector<TemplateDef> &defs, const ehs::Vector<ehs::Array<Token>> &lines,
+	ehs::Vector<TemplateUse> &pending)
+{
+	for (ehs::UInt_64 i = 0; i < lines.Size(); ++i)
+	{
+		SetErrorLine(i);
+		const ehs::Array<Token> &line = lines[i];
+		ehs::SInt_64 depth = 0;
+		for (ehs::UInt_64 t = 0; t < line.Size(); ++t)
+		{
+			if (line[t].GetValue() == "(" || line[t].GetValue() == "[")
+				++depth;
+			else if (line[t].GetValue() == ")" || line[t].GetValue() == "]")
+				--depth;
+			if (depth != 0)
+				continue;
+			if (line[t].GetType() != TokenT::UNARY_OPERATOR && line[t].GetType() != TokenT::COMPOUND_OPERATOR)
+				continue;
+			if (!IsOverloadOperatorName(line[t].GetValue()))
+				continue;
+			if (!FindTemplate(defs, line[t].GetValue()))
+				continue;
+
+			ehs::UInt_64 lb = 0, le = 0, rb = 0, re = 0;
+			if (!SimpleOperandBounds(line, t, true, lb, le) || !SimpleOperandBounds(line, t, false, rb, re))
+				continue;
+			ehs::Array<Token> lhs(&line[lb], le - lb + 1);
+			ehs::Array<Token> rhs(&line[rb], re - rb + 1);
+			ehs::Str_8 lhsTy;
+			ehs::Str_8 rhsTy;
+			if (!OperandTypeSpelling(lines, i, lhs, lhsTy) || !OperandTypeSpelling(lines, i, rhs, rhsTy))
+				continue;
+
+			for (ehs::UInt_64 d = 0; d < defs.Size(); ++d)
+			{
+				if (!defs[d].isFunction || defs[d].name != line[t].GetValue())
+					continue;
+				ehs::Vector<ehs::Str_8> args;
+				if (!DeduceOperatorTemplate(defs[d], lhsTy, rhsTy, args))
+					continue;
+
+				TemplateUse use;
+				use.name = defs[d].name;
+				use.args = args;
+				use.defIndex = d;
+				use.mangled = MangleFunctionInstance(defs[d], args);
+				pending.Push((TemplateUse &&)use);
+			}
+		}
+	}
+	return true;
+}
+
 bool ExpandTemplates(Compiler *compiler, const Language *lang, const ehs::Vector<ehs::Array<Token>> &lines,
 	ehs::Vector<ehs::Array<Token>> &out)
 {
@@ -736,6 +1272,7 @@ bool ExpandTemplates(Compiler *compiler, const Language *lang, const ehs::Vector
 
 	for (ehs::UInt_64 i = 0; i < work.Size(); ++i)
 	{
+		SetErrorLine(i);
 		if (blank[i])
 		{
 			out.Push(ehs::Array<Token>());
@@ -750,13 +1287,20 @@ bool ExpandTemplates(Compiler *compiler, const Language *lang, const ehs::Vector
 		out.Push((ehs::Array<Token> &&)rewritten);
 	}
 
+	if (!CollectImplicitOperatorUses(defs, out, pending))
+		return false;
+
 	ehs::Vector<ehs::Str_8> done;
 	for (ehs::UInt_64 p = 0; p < pending.Size(); ++p)
 	{
 		if (AlreadyUsed(done, pending[p].mangled))
 			continue;
 
-		TemplateDef *def = FindTemplate(defs, pending[p].name);
+		TemplateDef *def = nullptr;
+		if (pending[p].defIndex < defs.Size() && defs[pending[p].defIndex].name == pending[p].name)
+			def = &defs[pending[p].defIndex];
+		else
+			def = FindTemplate(defs, pending[p].name);
 		if (!def || pending[p].args.Size() != def->params.Size())
 		{
 			LangErr("Template argument count does not match " + pending[p].name + ".");
