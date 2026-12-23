@@ -69,23 +69,21 @@ jobs:
         run: |
           set -euo pipefail
           cd build
-          ./ArctyxTools ../tests/dialect_limits.arc dialect_limits > smoke-build.txt 2>&1
+          ./ArctyxTools ../tests/destructors.arc destructors > smoke-build.txt 2>&1
           cat smoke-build.txt
-          chmod +x dialect_limits
+          chmod +x destructors
           if [[ "$(uname -s)" == "Darwin" ]]; then
-            codesign --force --sign - dialect_limits
-            file dialect_limits
+            codesign --force --sign - destructors
+            file destructors
           fi
           set +e
-          ./dialect_limits > smoke-run.txt 2>&1
+          ./destructors > smoke-run.txt 2>&1
           run_status=$?
           set -e
-          echo "dialect_limits exit: $run_status"
-          file dialect_limits || true
+          echo "destructors exit: $run_status"
+          file destructors || true
           cat smoke-run.txt
           test "$run_status" -eq 0
-          grep -qx "{ ok }" smoke-run.txt
-          grep -qx "dialect ok" smoke-run.txt
 
       - name: Smoke test Windows
         if: matrix.windows
@@ -94,18 +92,13 @@ jobs:
           $ErrorActionPreference = 'Stop'
           Set-Location build/Release
           Get-ChildItem
-          & .\ArctyxTools.exe ..\..\tests\dialect_limits.arc .\dialect_limits.exe *> smoke-build.txt
+          & .\ArctyxTools.exe ..\..\tests\destructors.arc .\destructors.exe *> smoke-build.txt
           if ($LASTEXITCODE -ne 0) { Get-Content smoke-build.txt; exit $LASTEXITCODE }
           Get-Content smoke-build.txt
-          & .\dialect_limits.exe *> smoke-run.txt
+          & .\destructors.exe *> smoke-run.txt
           $runStatus = $LASTEXITCODE
-          Write-Output "dialect_limits.exe exit: $runStatus"
-          $normalized = (Get-Content smoke-run.txt) | ForEach-Object { $_.TrimEnd("`r") }
-          $normalized | Set-Content smoke-run.normalized.txt
-          $normalized
+          Write-Output "destructors.exe exit: $runStatus"
           if ($runStatus -ne 0) { exit $runStatus }
-          if ($normalized -notcontains '{ ok }') { throw 'missing { ok }' }
-          if ($normalized -notcontains 'dialect ok') { throw 'missing dialect ok' }
 
       - name: Package
         if: matrix.windows == false

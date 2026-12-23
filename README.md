@@ -21,7 +21,7 @@ The EHS sources used by the compiler are in `third_party/ehs`.
 - `arctyx-macos-arm64.tar.gz`
 - `arctyx-macos-x64.tar.gz`
 
-Each archive includes `ArctyxTools`, the compiler library, plugins, the heap units, and `std/`. Windows packages also include the MSVC runtime DLLs those binaries need.
+Each archive includes `ArctyxTools`, the compiler library, plugins, and the heap units. Windows packages also include the MSVC runtime DLLs those binaries need.
 
 Extract the archive, then run the tool from that directory. Plugins load from the folder that contains `ArctyxTools`. The heap unit loads from that same Arctyx root when `--heap` is omitted:
 
@@ -95,13 +95,13 @@ With no arguments, the tool compiles `../Main.arc` to `Main`.
 Linux x64 executable:
 
 ```bash
-./build/ArctyxTools tests/dialect_limits.arc dialect_limits
+./build/ArctyxTools tests/destructors.arc destructors
 ```
 
 Windows x64 executable:
 
 ```bash
-./build/ArctyxTools --arch x64 --target windows tests/dialect_limits.arc dialect_limits.exe
+./build/ArctyxTools --arch x64 --target windows tests/destructors.arc destructors.exe
 ```
 
 Project file:
@@ -116,14 +116,14 @@ Windows executables use the console subsystem with a detached allocation policy,
 Static library, then a program that consumes it:
 
 ```bash
-./build/ArctyxTools --library tests/templates_lib.arc templates_slot.arclib
-./build/ArctyxTools -o templates_use templates_slot.arclib tests/templates_use.arc
+./build/ArctyxTools --library path/to/lib.arc lib.arclib
+./build/ArctyxTools -o program lib.arclib path/to/use.arc
 ```
 
 Shared library:
 
 ```bash
-./build/ArctyxTools --shared tests/shared_lib.arc shared_lib.so
+./build/ArctyxTools --shared path/to/lib.arc lib.so
 ```
 
 An executable must have a `Main` function. `New` needs a heap unit. If `--heap` is omitted, the compiler loads `Heap` from the folder that contains `ArctyxTools`. A project build copies the `Heap_*.arc` units into that build directory. The compiler also checks the parent folder when the tool sits in a `build` directory. Pass `--heap` to use a different unit.
@@ -259,16 +259,14 @@ UInt_64 x, y = Pair(10, 20)
 
 ## Tests
 
-`tests/` contains language and library programs. Compile them from the repository root so `#include` paths resolve:
+`tests/` contains language programs. Compile them from the repository root so `#include` paths resolve:
 
 ```bash
-./build/ArctyxTools tests/vis_static_const.arc vis_static_const
-./vis_static_const
+./build/ArctyxTools tests/destructors.arc destructors
+./destructors
 ```
 
-The tests currently include repository units under `std/`. The wiki omits that library while it is under development.
-
-`tests/alias_bad_prim.arc` and `tests/move_copy_error.arc` check that invalid programs are rejected at compile time.
+`tests/alias_bad_prim.arc`, `tests/alias_bad_local.arc`, `tests/alias_bad_file.arc`, and `tests/move_copy_error.arc` check that invalid programs are rejected at compile time.
 
 ## Layout
 
@@ -276,8 +274,7 @@ The tests currently include repository units under `std/`. The wiki omits that l
 include/     Public headers
 src/         Compiler, linker, architecture plugins, language plugin
 Heap_*.arc   Heap units copied into the build directory and loaded when `--heap` is omitted
-std/         Standard library sources
-tests/       Language and library tests
+tests/       Language tests
 Main.arc     Sample program
 ```
 
