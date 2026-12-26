@@ -101,14 +101,14 @@ static ehs::Str_8 DirNameOnly(const ehs::Str_8 &path)
 
 static ehs::UInt_8 BaseTypeEncoding(const ehs::Str_8 &typeName)
 {
-	ehs::Str_8 lower = typeName.GetLower();
-	if (lower == "bool")
+	if (typeName == "Bool")
 		return 0x02; // DW_ATE_boolean
-	if (lower.Size() && (lower[0] == 'i' || lower[0] == 's'))
+	if (typeName.Size() >= 4 && typeName[0] == 'S' && typeName[1] == 'I' &&
+		typeName[2] == 'n' && typeName[3] == 't')
 		return 0x05; // DW_ATE_signed
-	if (lower.Contains("char"))
+	if (typeName == "Char_8" || typeName == "Char_16" || typeName == "Char_32")
 		return 0x08; // DW_ATE_unsigned_char
-	if (lower.Contains("float"))
+	if (typeName == "Float_32" || typeName == "Float_64")
 		return 0x04; // DW_ATE_float
 	return 0x07; // DW_ATE_unsigned
 }
@@ -139,25 +139,26 @@ static const DebugType *FindStructType(const ehs::Array<DebugType> &types, const
 
 static ehs::UInt_16 BaseTypeSize(const ehs::Str_8 &typeName, ehs::UInt_32 fallback)
 {
-	ehs::Str_8 lower = typeName.GetLower();
 	/* Arrays keep the local's byte size (UInt_8[10] is 10, not 1). */
-	if (TypeNameIsArray(typeName) || lower == "[]")
+	if (TypeNameIsArray(typeName) || typeName == "[]")
 	{
 		if (fallback)
 			return (ehs::UInt_16)(fallback > 65535u ? 65535u : fallback);
 		return 1;
 	}
 	/* Pointers are 8-byte addresses (UInt_8* must not shrink to 1). */
-	if (lower == "*" || lower.Contains("*"))
+	if (typeName == "*" || TypeNameIsPointer(typeName))
 		return 8;
 	/* Primitive widths only — class names such as Str$Char_8 must keep object size. */
-	if (lower == "bool" || lower == "char_8" || lower == "uint_8" || lower == "sint_8")
+	if (typeName == "Bool" || typeName == "Byte" || typeName == "Char_8" ||
+		typeName == "UInt_8" || typeName == "SInt_8")
 		return 1;
-	if (lower == "char_16" || lower == "uint_16" || lower == "sint_16")
+	if (typeName == "Char_16" || typeName == "UInt_16" || typeName == "SInt_16")
 		return 2;
-	if (lower == "char_32" || lower == "uint_32" || lower == "sint_32" || lower == "float_32")
+	if (typeName == "Char_32" || typeName == "UInt_32" || typeName == "SInt_32" ||
+		typeName == "Float_32")
 		return 4;
-	if (lower == "uint_64" || lower == "sint_64" || lower == "float_64")
+	if (typeName == "UInt_64" || typeName == "SInt_64" || typeName == "Float_64")
 		return 8;
 	if (fallback)
 		return (ehs::UInt_16)(fallback > 65535u ? 65535u : fallback);

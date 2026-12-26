@@ -40,6 +40,8 @@ static void WriteSymbol(ehs::Serializer<ehs::UInt_64> &out, const Symbol &sym)
 		WriteSizedStr(out, sym.GetParams()[i].name);
 		out.Write<ehs::UInt_8>(sym.GetParams()[i].pointer ? 1 : 0);
 		out.Write<ehs::UInt_8>(sym.GetParams()[i].move ? 1 : 0);
+		out.Write<ehs::UInt_8>(sym.GetParams()[i].pointeeConst ? 1 : 0);
+		out.Write<ehs::UInt_8>(sym.GetParams()[i].reference ? 1 : 0);
 	}
 	out.Write<ehs::UInt_8>(sym.IsExternal() ? 1 : 0);
 	out.Write<ehs::UInt_8>(sym.GetFlags());
@@ -65,7 +67,13 @@ static Symbol ReadSymbol(ehs::Serializer<ehs::UInt_64> &in, ehs::UInt_32 version
 		bool move = false;
 		if (version >= 3)
 			move = in.Read<ehs::UInt_8>() != 0;
-		sym.AddParam({(ehs::Str_8 &&)typeName, (ehs::Str_8 &&)paramName, pointer, move});
+		SymbolParam loaded{(ehs::Str_8 &&)typeName, (ehs::Str_8 &&)paramName, pointer, move};
+		if (version >= 6)
+		{
+			loaded.pointeeConst = in.Read<ehs::UInt_8>() != 0;
+			loaded.reference = in.Read<ehs::UInt_8>() != 0;
+		}
+		sym.AddParam((SymbolParam &&)loaded);
 	}
 
 	if (version >= 2)
@@ -168,7 +176,7 @@ ehs::Serializer<ehs::UInt_64> ArctyxLib::Serialize() const
 	ehs::Serializer<ehs::UInt_64> out(ehs::Endianness::LE);
 
 	out.Write<ehs::UInt_32>(0x4C435241); // "ARCL" LE
-	out.Write<ehs::UInt_32>(5);
+	out.Write<ehs::UInt_32>(6);
 	out.Write<ehs::UInt_64>(symbols.Size());
 	out.Write<ehs::UInt_64>(relocs.Size());
 
@@ -213,7 +221,7 @@ bool ArctyxLib::Deserialize(ehs::Serializer<ehs::UInt_64> &in)
 	}
 
 	ehs::UInt_32 version = in.Read<ehs::UInt_32>();
-	if (version != 1 && version != 2 && version != 3 && version != 4 && version != 5)
+	if (version != 1 && version != 2 && version != 3 && version != 4 && version != 5 && version != 6)
 	{
 		ehs::Console::Write_8("ArctyxLib: unsupported version.");
 		return false;

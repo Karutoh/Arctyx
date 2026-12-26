@@ -183,17 +183,25 @@ Function and class bodies open with `{` on the next line.
 
 Primitives: `Bool`, `Byte`, `Char_8`, `Char_16`, `Char_32`, `UInt_8`, `UInt_16`, `UInt_32`, `UInt_64`, `SInt_8`, `SInt_16`, `SInt_32`, `SInt_64`, `Float_32`, `Float_64`, `Void`.
 
-Pointers use `T *`. Arrays use `T name[N]` or `New T[N]`.
+Pointers use `T *`. Arrays use `T name[N]` or `New T[N]`. Stack arrays of classes are allowed, as in `Inner items[2]`. An indexed class element uses `.` for fields, as in `items[i].value`. Member chains such as `o.inner.value`, `items[i].inner.field`, and `Make().value` read or write nested fields.
+
+Integer literals may be decimal, hexadecimal (`0x10`), or binary (`0b1010`). Character literals such as `'A'` are integer values in expressions. A string literal such as `"hi"` has type `Char_8 *`.
+
+`Sizeof(T)`, `Sizeof(T *)`, and `Sizeof(name)` yield the allocation size in bytes. For a stack array, `Sizeof(name)` is the full array size. `name.Length` is the element count of a stack array or a heap array created with `New`. `!` is logical not. `!x` is `True` when `x` is zero, `False`, or `Null`. `~` is bitwise not. `cond ? a : b` selects `a` when `cond` is nonzero and `b` otherwise.
+
+A trailing parameter may have a default, as in `Add(UInt_64 a, UInt_64 b = 5)`. A call must supply every required argument and may omit only trailing defaults. Extra arguments are rejected.
+
+`Type &name` is a reference. A reference parameter receives the address of an lvalue, and uses of the name read or write the referred object.
 
 ### Keywords
 
-`If`, `Elif`, `Else`, `While`, `For`, `Return`, `Break`, `Continue`, `Const`, `Class`, `Struct`, `Prot`, `Priv`, `Static`, `New`, `Del`, `DelArr`, `Enum`, `Namespace`, `Syscall`, `Extern`, `IsA`, `TypeOf`, `FnAddr`, `DataAddr`, `Move`, `Alias`.
+`If`, `Elif`, `Else`, `While`, `For`, `Switch`, `Case`, `Default`, `Return`, `Break`, `Continue`, `Defer`, `Const`, `Class`, `Interface`, `Struct`, `Prot`, `Priv`, `Static`, `Virt`, `New`, `Del`, `DelArr`, `Enum`, `Namespace`, `Syscall`, `Extern`, `IsA`, `TypeOf`, `Sizeof`, `FnAddr`, `DataAddr`, `Mv`, `Alias`.
 
 Keywords are case-sensitive. `Return` is a keyword; `return` and `RETURN` are identifiers.
 
 Statements end at a newline or `;`. Comments are `//` and `/* */`.
 
-Namespace members use the full path with `::`, as in `ehs::Console::Write`. Class and struct members use `.` and `->`. Enum members use `Color::Green`.
+Namespace members use the full path with `::`, as in `ehs::Console::Write`. Class and struct members use `.` and `->`. Enum members use `Color::Green`. `items[i].field` reads or writes a field of an indexed class element.
 
 ### Classes, heap, and move
 
@@ -215,10 +223,54 @@ Class Box
 
 Box empty
 Box *box = New Box(4)
+Box *heap = New Box()
 Del box
+Del heap
 ```
 
-A destructor is written `~Box()` and takes no parameters. The compiler calls it when a stack object leaves scope and when `Del` releases a heap object. `Move` marks a move constructor or move-assignment source. Classes may overload operators. A cast overload is written as the destination type and empty `()`, as in `UInt_64()`. `Static` locals persist across calls. `Static` members belong to the class. `Const` values cannot be assigned after initialization. Instance `Const` fields may be set in a constructor. A method marked `Const` is written `Get() Const`. It may be called on a `Const` object and cannot modify `this`.
+`New Class(args)` is a full expression and returns a pointer to the constructed heap object. Embedded class members are default-constructed with the enclosing object.
+
+A destructor is written `~Box()` and takes no parameters. The compiler calls it when a stack object leaves scope and when `Del` releases a heap object. `Defer` records one statement and runs it when the current scope ends, including an early `Return`, `Break`, or `Continue`. Several `Defer` statements in the same scope run in reverse order, then stack objects are destroyed.
+
+```text
+Box *box = New Box(4)
+Defer Del box
+```
+
+`Switch` selects a `Case` by integer, character, or enum value. `Default` runs when no `Case` matches. A `Case` falls through to the next arm unless `Break` leaves the `Switch`.
+
+```text
+Switch (kind)
+{
+	Case Color::Red:
+		Return 1
+	Case 2:
+		hits = hits + 1
+		Break
+	Default:
+		Return 0
+}
+```
+
+`Mv` marks a move constructor or move-assignment source. A move parameter is a reference, as in `Buf(Mv Buf &src)`, and members use `.`, as in `src.len`. A call passes the source with `Mv`, as in `Buf b(Mv a)` or `dst = Mv src`. Classes may overload operators, including `[]`. A load such as `bag[i]` calls `operator[]`. Assignment `bag[i] = v` stores through a pointer or reference returned by `operator[]`. A reference return is written `UInt_64 &[](UInt_64 i)`. A cast overload is written as the destination type and empty `()`, as in `UInt_64()`. `Static` locals persist across calls. `Static` members belong to the class. `Const` values cannot be assigned after initialization. Instance `Const` fields may be set in a constructor. A method marked `Const` is written `Get() Const`. It may be called on a `Const` object and cannot modify `this`.
+
+`For (Type name : array)` walks a stack array or a heap array. The element name is a copy of each primitive element, or a pointer-like binding for a class element.
+
+A function address from `FnAddr` may be stored and called:
+
+```text
+UInt_64 Twice(UInt_64 n)
+{
+	Return n + n
+}
+
+UInt_64 fp = FnAddr(Twice)
+UInt_64 (*typed)(UInt_64 n) = FnAddr(Twice)
+fp(4)
+typed(5)
+```
+
+`Interface` declares an abstract type. Interface methods are written `Virt Type Name() = Null`. An interface cannot be constructed. A class may inherit one class and any number of interfaces, as in `Class Dog : Animal, Named, Tagged`, and implement those methods. Extra class parents are rejected.
 
 ### Templates and aliases
 
@@ -226,6 +278,14 @@ A destructor is written `~Box()` and takes no parameters. The compiler calls it 
 Class Box<T>
 {
 	T value
+}
+
+Class Slot<UInt_64 N>
+{
+	UInt_64 Get()
+	{
+		Return N
+	}
 }
 
 T Max<T>(T a, T b)
@@ -236,9 +296,10 @@ T Max<T>(T a, T b)
 }
 
 Alias Box64 = Box<UInt_64>
+Slot<7> slot
 ```
 
-`Alias` names a template instantiation. Use it only for templates, and declare the alias with the owning template. Static libraries store template source so a consumer can instantiate new type arguments.
+A template parameter may be a type name or a value parameter written `Type Name`. `Alias` names a template instantiation. Use it only for templates, and declare the alias with the owning template. Static libraries store template source so a consumer can instantiate new type arguments.
 
 ### Multi-return
 
@@ -264,9 +325,11 @@ UInt_64 x, y = Pair(10, 20)
 ```bash
 ./build/ArctyxTools tests/destructors.arc destructors
 ./destructors
+./build/ArctyxTools tests/lang_features.arc lang_features
+./lang_features
 ```
 
-`tests/alias_bad_prim.arc`, `tests/alias_bad_local.arc`, `tests/alias_bad_file.arc`, and `tests/move_copy_error.arc` check that invalid programs are rejected at compile time.
+`tests/alias_bad_prim.arc`, `tests/alias_bad_local.arc`, `tests/alias_bad_file.arc`, `tests/move_copy_error.arc`, and `tests/extra_class_parent.arc` check that invalid programs are rejected at compile time.
 
 ## Layout
 

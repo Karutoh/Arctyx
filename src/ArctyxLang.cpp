@@ -55,6 +55,7 @@ ARCTYX_PLUGIN_API bool InitializePlugin()
     arctyx.AddOperator({">=", "Greater Than or Equal"});
     arctyx.AddOperator({"==", "Equal"});
     arctyx.AddOperator({"!=", "Not Equal"});
+    arctyx.AddOperator({"!", "Logical Not"});
     arctyx.AddOperator({"&&", "Logical And"});
     arctyx.AddOperator({"||", "Logical Or"});
     arctyx.AddOperator({"&", "Bitwise And"});
@@ -62,21 +63,29 @@ ARCTYX_PLUGIN_API bool InitializePlugin()
     arctyx.AddOperator({"^", "Bitwise Xor"});
     arctyx.AddOperator({"<<", "Shift Left"});
     arctyx.AddOperator({">>", "Shift Right"});
+    arctyx.AddOperator({"~", "Bitwise Not"});
+    arctyx.AddOperator({"?", "Conditional"});
+    arctyx.AddOperator({"[]", "Index"});
 
     arctyx.AddKeyword("If");
     arctyx.AddKeyword("Elif");
     arctyx.AddKeyword("Else");
     arctyx.AddKeyword("While");
     arctyx.AddKeyword("For");
+    arctyx.AddKeyword("Switch");
+    arctyx.AddKeyword("Case");
+    arctyx.AddKeyword("Default");
     arctyx.AddKeyword("Return");
     arctyx.AddKeyword("Break");
     arctyx.AddKeyword("Continue");
+    arctyx.AddKeyword("Defer");
     arctyx.AddKeyword("Const");
     arctyx.AddKeyword("Class");
 	arctyx.AddKeyword("Struct");
     arctyx.AddKeyword("Prot");
     arctyx.AddKeyword("Priv");
     arctyx.AddKeyword("Static");
+    arctyx.AddKeyword("Virt");
     arctyx.AddKeyword("New");
     arctyx.AddKeyword("Del");
     arctyx.AddKeyword("DelArr");
@@ -88,8 +97,10 @@ ARCTYX_PLUGIN_API bool InitializePlugin()
 	arctyx.AddKeyword("TypeOf");
 	arctyx.AddKeyword("FnAddr");
 	arctyx.AddKeyword("DataAddr");
-	arctyx.AddKeyword("Move");
+	arctyx.AddKeyword("Mv");
 	arctyx.AddKeyword("Alias");
+	arctyx.AddKeyword("Sizeof");
+	arctyx.AddKeyword("Interface");
 
     arctyx.SetCompileIntoTokensCb(CompileIntoTokens);
 

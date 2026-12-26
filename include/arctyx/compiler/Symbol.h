@@ -1,8 +1,11 @@
 #pragma once
 
+#include "arctyx/compiler/Token.h"
+
 #include <ehs/Array.h>
 #include <ehs/Str.h>
 #include <ehs/Types.h>
+#include <ehs/Vector.h>
 
 enum class SymbolType : ehs::UInt_8
 {
@@ -23,6 +26,10 @@ struct EHS_LIB_IO SymbolParam
 	ehs::Str_8 name;
 	bool pointer;
 	bool move;
+	bool pointeeConst;
+	bool reference;
+	bool hasDefault;
+	ehs::Vector<Token> defaultArg;
 
 	SymbolParam();
 
@@ -110,6 +117,18 @@ public:
 	void SetConst(bool value);
 
 	bool IsConst() const;
+
+	void SetVirt(bool value);
+
+	bool IsVirt() const;
+
+	void SetPure(bool value);
+
+	bool IsPure() const;
+
+	void SetPointeeConst(bool value);
+
+	bool IsPointeeConst() const;
 };
 
 enum SymbolFlag : ehs::UInt_8
@@ -117,5 +136,8 @@ enum SymbolFlag : ehs::UInt_8
 	SYMBOL_PRIVATE = 1,
 	SYMBOL_PROTECTED = 2,
 	SYMBOL_STATIC = 4,
-	SYMBOL_CONST = 8
+	SYMBOL_CONST = 8,
+	SYMBOL_VIRT = 16,
+	SYMBOL_PURE = 32,
+	SYMBOL_POINTEE_CONST = 64
 };

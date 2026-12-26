@@ -13,11 +13,27 @@
 
 // ELF dynamic + Mach-O dylib linking for Extern "lib…" symbols.
 
+static bool IsCompilerVTableSymbolName(const ehs::Str_8 &name)
+{
+	if (name == "$vtable_init" || name == "$vtables_ready")
+		return true;
+	return name.Size() > 8 && ehs::Str_8(&name[name.Size() - 8], 8) == ".$vtable";
+}
+
 static bool IsExternImportSymbol(const Symbol &sym)
 {
 	// Extern "lib" sets both IsExternal and parentName to the library id.
 	// Class inheritance also uses parentName, so require IsExternal.
-	return sym.IsExternal() && sym.GetParentName().Size() != 0;
+	if (!sym.IsExternal() || !sym.GetParentName().Size())
+		return false;
+	/* Enum / Const immediates live in library metadata, not as shared exports. */
+	if (sym.GetType() == SymbolType::VARIABLE &&
+		sym.GetAddress() == 18446744073709551615ull)
+		return false;
+	/* Vtables and $vtable_init belong to the image that defined the class. */
+	if (IsCompilerVTableSymbolName(sym.GetName()))
+		return false;
+	return true;
 }
 
 static bool IsLiteralSymbolName(const ehs::Str_8 &name)
@@ -502,14 +518,18 @@ static void CollectImage(const Compiler &compiler, ehs::Vector<ehs::Byte> &text,
 		{
 			Symbol sym = syms[i];
 			considerImport(sym);
-			if (IsExternImportSymbol(sym))
+			if (IsExternImportSymbol(sym) || IsCompilerVTableSymbolName(sym.GetName()))
 				continue;
 			if (sym.GetType() == SymbolType::FUNCTION || sym.GetType() == SymbolType::CONSTRUCTOR ||
 				sym.GetType() == SymbolType::DESTRUCTOR ||
 				sym.GetType() == SymbolType::METHOD)
 				sym.SetAddress(libTextBases[li] + sym.GetAddress());
 			else if (sym.GetType() == SymbolType::VARIABLE)
+			{
+				if (sym.GetAddress() == 18446744073709551615ull)
+					continue;
 				sym.SetAddress(libDataBases[li] + sym.GetAddress());
+			}
 			else
 				continue;
 			linkedSymbols.Push((Symbol &&)sym);
@@ -528,7 +548,11 @@ static void CollectImage(const Compiler &compiler, ehs::Vector<ehs::Byte> &text,
 			sym.GetType() == SymbolType::METHOD)
 			sym.SetAddress(mainTextBase + sym.GetAddress());
 		else if (sym.GetType() == SymbolType::VARIABLE)
+		{
+			if (sym.GetAddress() == 18446744073709551615ull)
+				continue;
 			sym.SetAddress(mainDataBase + sym.GetAddress());
+		}
 		else
 			continue;
 		linkedSymbols.Push((Symbol &&)sym);

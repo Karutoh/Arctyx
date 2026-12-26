@@ -22,8 +22,8 @@ Namespace ehs
 
 			Dog(Const Bool loyal)
 			{
+				Animal(True)
 				this->loyal = loyal
-				this->alive = True
 			}
 		}
 
@@ -58,7 +58,7 @@ UInt_8 Main(Const Char_8 *args)
 	Char_8 hello[] = "Hello, fucking world!"
 	ehs::Console::WriteLn(hello, 21)
 
-	Dog *dog = New Dog(true)
+	Dog *dog = New Dog(True)
 	Animal *animal = dog
 	Bool isAnimal = IsA(animal, Animal)
 	Bool isDog = IsA(animal, Dog)
@@ -104,7 +104,7 @@ UInt_8 Main(Const Char_8 *args)
 
 	DelArr buf
 
-	Bar bar(true)
+	Bar bar(True)
 	bar.enabled = False
 
 	UInt_8 test = 5, a = 2

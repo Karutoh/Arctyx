@@ -439,6 +439,13 @@ bool Compiler::AddLibrary(ArctyxLib lib)
 	return true;
 }
 
+static bool IsCompilerVTableSymbolName(const ehs::Str_8 &name)
+{
+	if (name == "$vtable_init" || name == "$vtables_ready")
+		return true;
+	return name.Size() > 8 && ehs::Str_8(&name[name.Size() - 8], 8) == ".$vtable";
+}
+
 bool Compiler::AddSharedLibrary(ArctyxLib lib, ehs::Str_8 soname)
 {
 	const ehs::Array<Symbol> &syms = lib.GetSymbols();
@@ -456,6 +463,10 @@ bool Compiler::AddSharedLibrary(ArctyxLib lib, ehs::Str_8 soname)
 		if (imported.GetName().Size() >= 5 && imported.GetName()[0] == '$' && imported.GetName()[1] == 'l' &&
 			imported.GetName()[2] == 'i' && imported.GetName()[3] == 't' && imported.GetName()[4] == '.')
 			continue;
+		/* Each image owns its vtables and $vtable_init. Importing them makes
+		   local constructors store an IAT slot as the object vptr. */
+		if (IsCompilerVTableSymbolName(imported.GetName()))
+			continue;
 		if ((imported.GetType() == SymbolType::FUNCTION || imported.GetType() == SymbolType::CONSTRUCTOR ||
 				imported.GetType() == SymbolType::DESTRUCTOR ||
 				imported.GetType() == SymbolType::VARIABLE || imported.GetType() == SymbolType::METHOD) &&
@@ -466,11 +477,16 @@ bool Compiler::AddSharedLibrary(ArctyxLib lib, ehs::Str_8 soname)
 				continue;
 		}
 
-		imported.SetExternal(true);
-		if (imported.GetType() == SymbolType::FUNCTION || imported.GetType() == SymbolType::CONSTRUCTOR ||
-			imported.GetType() == SymbolType::DESTRUCTOR ||
-			imported.GetType() == SymbolType::VARIABLE || imported.GetType() == SymbolType::METHOD)
-			imported.SetParentName(soname);
+		const bool immConst = imported.GetType() == SymbolType::VARIABLE &&
+			imported.GetAddress() == 18446744073709551615ull;
+		if (!immConst)
+		{
+			imported.SetExternal(true);
+			if (imported.GetType() == SymbolType::FUNCTION || imported.GetType() == SymbolType::CONSTRUCTOR ||
+				imported.GetType() == SymbolType::DESTRUCTOR ||
+				imported.GetType() == SymbolType::VARIABLE || imported.GetType() == SymbolType::METHOD)
+				imported.SetParentName(soname);
+		}
 		AddSymbol((Symbol &&)imported);
 	}
 
@@ -489,6 +505,11 @@ bool Compiler::AddSharedLibrary(ArctyxLib lib, ehs::Str_8 soname)
 			continue;
 		if (libSyms[i].GetName().Size() >= 5 && libSyms[i].GetName()[0] == '$' && libSyms[i].GetName()[1] == 'l' &&
 			libSyms[i].GetName()[2] == 'i' && libSyms[i].GetName()[3] == 't' && libSyms[i].GetName()[4] == '.')
+			continue;
+		if (IsCompilerVTableSymbolName(libSyms[i].GetName()))
+			continue;
+		if (libSyms[i].GetType() == SymbolType::VARIABLE &&
+			libSyms[i].GetAddress() == 18446744073709551615ull)
 			continue;
 		libSyms[i].SetExternal(true);
 		libSyms[i].SetParentName(soname);

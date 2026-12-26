@@ -132,7 +132,7 @@ bool Language::HasPrimitive(const ehs::UInt_64 &id) const
 
 bool Language::HasPrimitive(const ehs::Str_8 &name) const
 {
-	return HasPrimitive(name.Hash_64());
+	return GetPrimitive(name) != nullptr;
 }
 
 const Primitive *Language::GetPrimitive(const ehs::UInt_64 &id) const
@@ -146,7 +146,11 @@ const Primitive *Language::GetPrimitive(const ehs::UInt_64 &id) const
 
 const Primitive* Language::GetPrimitive(const ehs::Str_8 &name) const
 {
-	return GetPrimitive(name.Hash_64());
+	for (ehs::Size i = 0; i < primitives.Size(); ++i)
+		if (primitives[i].GetName() == name)
+			return &primitives[i];
+
+	return nullptr;
 }
 
 bool Language::AddPrimitive(Primitive primitive)

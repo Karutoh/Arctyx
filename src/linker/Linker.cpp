@@ -564,10 +564,26 @@ bool Linker::LinkElf64(const Compiler &compiler, const ehs::Str_8 &path)
 	return true;
 }
 
+static bool IsCompilerVTableSymbolName(const ehs::Str_8 &name)
+{
+	if (name == "$vtable_init" || name == "$vtables_ready")
+		return true;
+	return name.Size() > 8 && ehs::Str_8(&name[name.Size() - 8], 8) == ".$vtable";
+}
+
 static bool IsDllImportSymbol(const Symbol &sym)
 {
 	// Extern "lib…" sets IsExternal + parentName (library id). Inheritance uses parentName only.
-	return sym.IsExternal() && sym.GetParentName().Size() != 0;
+	if (!sym.IsExternal() || !sym.GetParentName().Size())
+		return false;
+	/* Enum / Const immediates live in library metadata, not as DLL exports. */
+	if (sym.GetType() == SymbolType::VARIABLE &&
+		sym.GetAddress() == 18446744073709551615ull)
+		return false;
+	/* Vtables and $vtable_init belong to the image that defined the class. */
+	if (IsCompilerVTableSymbolName(sym.GetName()))
+		return false;
+	return true;
 }
 
 static void AppendU16(ehs::Vector<ehs::Byte> &out, ehs::UInt_16 v)
@@ -826,7 +842,7 @@ bool Linker::LinkPe64(const Compiler &compiler, const ehs::Str_8 &path)
 		{
 			Symbol sym = syms[i];
 			considerImport(sym);
-			if (IsDllImportSymbol(sym))
+			if (IsDllImportSymbol(sym) || IsCompilerVTableSymbolName(sym.GetName()))
 				continue;
 			if (sym.GetType() == SymbolType::FUNCTION || sym.GetType() == SymbolType::CONSTRUCTOR || sym.GetType() == SymbolType::DESTRUCTOR)
 				sym.SetAddress(libTextBases[li] + sym.GetAddress());

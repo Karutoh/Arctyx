@@ -1,17 +1,19 @@
 #include "arctyx/compiler/Symbol.h"
 
 SymbolParam::SymbolParam()
-	: pointer(false), move(false)
+	: pointer(false), move(false), pointeeConst(false), reference(false), hasDefault(false)
 {
 }
 
 SymbolParam::SymbolParam(ehs::Str_8 typeName, ehs::Str_8 name, bool pointer)
-	: typeName((ehs::Str_8 &&)typeName), name((ehs::Str_8 &&)name), pointer(pointer), move(false)
+	: typeName((ehs::Str_8 &&)typeName), name((ehs::Str_8 &&)name), pointer(pointer), move(false),
+	pointeeConst(false), reference(false), hasDefault(false)
 {
 }
 
 SymbolParam::SymbolParam(ehs::Str_8 typeName, ehs::Str_8 name, bool pointer, bool move)
-	: typeName((ehs::Str_8 &&)typeName), name((ehs::Str_8 &&)name), pointer(pointer), move(move)
+	: typeName((ehs::Str_8 &&)typeName), name((ehs::Str_8 &&)name), pointer(pointer), move(move),
+	pointeeConst(false), reference(false), hasDefault(false)
 {
 }
 
@@ -235,4 +237,43 @@ void Symbol::SetConst(bool value)
 bool Symbol::IsConst() const
 {
 	return (flags & SYMBOL_CONST) != 0;
+}
+
+void Symbol::SetVirt(bool value)
+{
+	if (value)
+		flags = (ehs::UInt_8)(flags | SYMBOL_VIRT);
+	else
+		flags = (ehs::UInt_8)(flags & ~SYMBOL_VIRT);
+}
+
+bool Symbol::IsVirt() const
+{
+	return (flags & SYMBOL_VIRT) != 0;
+}
+
+void Symbol::SetPure(bool value)
+{
+	if (value)
+		flags = (ehs::UInt_8)(flags | SYMBOL_PURE);
+	else
+		flags = (ehs::UInt_8)(flags & ~SYMBOL_PURE);
+}
+
+bool Symbol::IsPure() const
+{
+	return (flags & SYMBOL_PURE) != 0;
+}
+
+void Symbol::SetPointeeConst(bool value)
+{
+	if (value)
+		flags = (ehs::UInt_8)(flags | SYMBOL_POINTEE_CONST);
+	else
+		flags = (ehs::UInt_8)(flags & ~SYMBOL_POINTEE_CONST);
+}
+
+bool Symbol::IsPointeeConst() const
+{
+	return (flags & SYMBOL_POINTEE_CONST) != 0;
 }

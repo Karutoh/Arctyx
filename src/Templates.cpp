@@ -312,10 +312,19 @@ static bool ParseTemplateParams(const ehs::Array<Token> &line, ehs::UInt_64 open
 			closeAt = i;
 			return params.Size() != 0;
 		}
-		if (!IsNameToken(line[i]))
+		if (IsNameToken(line[i]) && i + 1 < line.Size() && IsNameToken(line[i + 1]) &&
+			(line[i].GetType() == TokenT::TYPE || line[i].GetType() == TokenT::IDENTIFIER))
+		{
+			params.Push(line[i + 1].GetValue());
+			i += 2;
+		}
+		else if (IsNameToken(line[i]))
+		{
+			params.Push(line[i].GetValue());
+			++i;
+		}
+		else
 			return false;
-		params.Push(line[i].GetValue());
-		++i;
 		if (i < line.Size() && line[i].GetType() == TokenT::SEPARATOR && line[i].GetValue() == ",")
 		{
 			++i;
@@ -489,7 +498,12 @@ static bool ParseTypeArgs(ehs::Vector<TemplateDef> &defs, const ehs::Array<Token
 		}
 
 		ehs::Str_8 spelling;
-		if (!ParseTypeSpelling(defs, line, at, spelling, uses))
+		if (line[at].GetType() == TokenT::NUMBER)
+		{
+			spelling = line[at].GetValue();
+			++at;
+		}
+		else if (!ParseTypeSpelling(defs, line, at, spelling, uses))
 			return false;
 		args.Push((ehs::Str_8 &&)spelling);
 
@@ -659,12 +673,75 @@ static void SubstituteParams(const TemplateDef &def, const ehs::Vector<ehs::Str_
 		ehs::Str_8 repl = ParamReplacement(def, args, line[i].GetValue());
 		if (repl.Size() && IsNameToken(line[i]))
 		{
+			bool numeric = repl.Size() != 0;
+			for (ehs::UInt_64 n = 0; n < repl.Size(); ++n)
+				if (repl[n] < '0' || repl[n] > '9')
+					numeric = false;
+			if (numeric)
+			{
+				built.Push({TokenT::NUMBER, repl});
+				continue;
+			}
 			ehs::Array<Token> typed;
 			PushTypeTokens(typed, repl);
 			for (ehs::UInt_64 t = 0; t < typed.Size(); ++t)
 				built.Push(typed[t]);
 			continue;
 		}
+		built.Push(line[i]);
+	}
+	if (built.Size())
+		line = ehs::Array<Token>(&built[0], built.Size());
+	else
+		line = ehs::Array<Token>();
+}
+
+static void StripOwnTemplateArgs(const TemplateDef &def, ehs::Array<Token> &line)
+{
+	ehs::UInt_64 nameAt = line.Size();
+	if ((def.isClass || def.isStruct) && line.Size() >= 3 &&
+		line[0].GetType() == TokenT::KEYWORD &&
+		(TplTokEq(line[0], "Class") || TplTokEq(line[0], "Struct")) &&
+		line[1].GetValue() == def.name && IsOpenAngle(line[2]))
+		nameAt = 1;
+	else if (def.isFunction)
+	{
+		for (ehs::UInt_64 i = 0; i + 1 < line.Size(); ++i)
+		{
+			if (line[i].GetValue() == def.name && IsOpenAngle(line[i + 1]))
+			{
+				nameAt = i;
+				break;
+			}
+		}
+	}
+	if (nameAt >= line.Size() || nameAt + 1 >= line.Size() || !IsOpenAngle(line[nameAt + 1]))
+		return;
+
+	ehs::UInt_64 depth = 1;
+	ehs::UInt_64 at = nameAt + 2;
+	while (at < line.Size() && depth)
+	{
+		if (IsOpenAngle(line[at]))
+			++depth;
+		ehs::UInt_64 closeN = CloseAngleCount(line[at]);
+		if (closeN)
+		{
+			if (depth > closeN)
+				depth -= closeN;
+			else
+				depth = 0;
+		}
+		++at;
+	}
+	if (depth)
+		return;
+
+	ehs::Vector<Token> built;
+	for (ehs::UInt_64 i = 0; i < line.Size(); ++i)
+	{
+		if (i > nameAt && i < at)
+			continue;
 		built.Push(line[i]);
 	}
 	if (built.Size())
@@ -862,7 +939,7 @@ static bool IsTplModifier(const Token &tok)
 {
 	return tok.GetType() == TokenT::KEYWORD &&
 		(TplTokEq(tok, "Const") || TplTokEq(tok, "Static") || TplTokEq(tok, "Priv") ||
-		 TplTokEq(tok, "Prot") || TplTokEq(tok, "Move"));
+		 TplTokEq(tok, "Prot") || TplTokEq(tok, "Mv") || TplTokEq(tok, "Virt"));
 }
 
 static bool IsTplParamName(const ehs::Vector<ehs::Str_8> &params, const ehs::Str_8 &name)
@@ -1312,6 +1389,7 @@ bool ExpandTemplates(Compiler *compiler, const Language *lang, const ehs::Vector
 		{
 			ehs::Array<Token> line = def->body[b];
 			SubstituteParams(*def, pending[p].args, line);
+			StripOwnTemplateArgs(*def, line);
 			ehs::Array<Token> aliased;
 			ehs::Array<Token> rewritten;
 			if (!RewriteAliasUses(aliases, line, aliased))

@@ -7,10 +7,10 @@ Class Buf
 		this->len = n
 	}
 
-	Buf(Move Buf *src)
+	Buf(Mv Buf &src)
 	{
-		this->len = src->len
-		src->len = 0
+		this->len = src.len
+		src.len = 0
 	}
 }
 
