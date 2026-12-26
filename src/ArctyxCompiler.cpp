@@ -13967,17 +13967,18 @@ bool CompileStatement(Compiler *compiler, Section *text, const Language *lang, e
 				if (!valSpill)
 					return false;
 				EmitStoreLocalFromRax(text, valSpill, 8);
-				EmitLoadLocalRax64(text, addrSpill);
 				if (EmitIsAArch64())
 				{
-					A64_EmitMovXnXm(text, 1, 0);
 					A64_EmitLoadLocalZx(text, valSpill, 8);
+					A64_EmitMovXnXm(text, 1, 0); /* value in x1 */
+					A64_EmitLoadLocalZx(text, addrSpill, 8); /* address in x0 */
 					A64_EmitStoreViaX0(text, sz);
 				}
 				else
 				{
-					EmitU8(text, 0x48); EmitU8(text, 0x89); EmitU8(text, 0xC1);
 					EmitLoadLocalRax64(text, valSpill);
+					EmitU8(text, 0x48); EmitU8(text, 0x89); EmitU8(text, 0xC1); /* rcx = value */
+					EmitLoadLocalRax64(text, addrSpill); /* rax = address */
 					EmitStoreRcxAtRax(text, sz);
 				}
 				return true;
@@ -15898,37 +15899,37 @@ bool CompileStatement(Compiler *compiler, Section *text, const Language *lang, e
 					if (!spill)
 						return false;
 					EmitStoreLocalFromRax(text, spill, 8);
-					EmitLoadLocalRax64(text, local->offset);
-					if (EmitIsAArch64())
-						A64_EmitMovXnXm(text, 1, 0);
-					else
-					{
-						EmitU8(text, 0x48); EmitU8(text, 0x89); EmitU8(text, 0xC1);
-					}
-					EmitLoadLocalRax64(text, spill);
 					ehs::UInt_8 sz = PrimitiveSize(lang, local->typeName);
 					if (!sz)
 						sz = 8;
 					if (EmitIsAArch64())
 					{
-						A64_EmitMovXnXm(text, 0, 1);
+						A64_EmitLoadLocalZx(text, spill, 8);
+						A64_EmitMovXnXm(text, 1, 0); /* value in x1 */
+						EmitLoadLocalRax64(text, local->offset); /* address in x0 */
 						A64_EmitStoreViaX0(text, sz);
-					}
-					else if (sz == 1)
-					{
-						EmitU8(text, 0x88); EmitU8(text, 0x01);
-					}
-					else if (sz == 2)
-					{
-						EmitU8(text, 0x66); EmitU8(text, 0x89); EmitU8(text, 0x01);
-					}
-					else if (sz == 4)
-					{
-						EmitU8(text, 0x89); EmitU8(text, 0x01);
 					}
 					else
 					{
-						EmitU8(text, 0x48); EmitU8(text, 0x89); EmitU8(text, 0x01);
+						EmitLoadLocalRax64(text, local->offset);
+						EmitU8(text, 0x48); EmitU8(text, 0x89); EmitU8(text, 0xC1);
+						EmitLoadLocalRax64(text, spill);
+						if (sz == 1)
+						{
+							EmitU8(text, 0x88); EmitU8(text, 0x01);
+						}
+						else if (sz == 2)
+						{
+							EmitU8(text, 0x66); EmitU8(text, 0x89); EmitU8(text, 0x01);
+						}
+						else if (sz == 4)
+						{
+							EmitU8(text, 0x89); EmitU8(text, 0x01);
+						}
+						else
+						{
+							EmitU8(text, 0x48); EmitU8(text, 0x89); EmitU8(text, 0x01);
+						}
 					}
 					return true;
 				}
