@@ -64,41 +64,14 @@ jobs:
         if: matrix.windows
         run: cmake --build build --config Release --parallel
 
-      - name: Smoke test
+      - name: Run tests
         if: matrix.windows == false
-        run: |
-          set -euo pipefail
-          cd build
-          ./ArctyxTools ../tests/destructors.arc destructors > smoke-build.txt 2>&1
-          cat smoke-build.txt
-          chmod +x destructors
-          if [[ "$(uname -s)" == "Darwin" ]]; then
-            codesign --force --sign - destructors
-            file destructors
-          fi
-          set +e
-          ./destructors > smoke-run.txt 2>&1
-          run_status=$?
-          set -e
-          echo "destructors exit: $run_status"
-          file destructors || true
-          cat smoke-run.txt
-          test "$run_status" -eq 0
+        run: bash scripts/run-tests.sh build/ArctyxTools tests build/test-out
 
-      - name: Smoke test Windows
+      - name: Run tests Windows
         if: matrix.windows
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          Set-Location build/Release
-          Get-ChildItem
-          & .\ArctyxTools.exe ..\..\tests\destructors.arc .\destructors.exe *> smoke-build.txt
-          if ($LASTEXITCODE -ne 0) { Get-Content smoke-build.txt; exit $LASTEXITCODE }
-          Get-Content smoke-build.txt
-          & .\destructors.exe *> smoke-run.txt
-          $runStatus = $LASTEXITCODE
-          Write-Output "destructors.exe exit: $runStatus"
-          if ($runStatus -ne 0) { exit $runStatus }
+        shell: bash
+        run: bash scripts/run-tests.sh build/Release/ArctyxTools.exe tests build/Release/test-out
 
       - name: Package
         if: matrix.windows == false
