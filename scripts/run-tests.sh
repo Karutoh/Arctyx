@@ -18,7 +18,23 @@ if [[ ! -f $tool && -f ${tool}.exe ]]; then
 	tool=${tool}.exe
 fi
 
+# Library tests change directory before they run, so every path has to stay valid from there.
+abspath() {
+	local target=$1
+	if [[ -d $target ]]; then
+		(cd "$target" && pwd)
+		return
+	fi
+	local dir base
+	dir=$(dirname "$target")
+	base=$(basename "$target")
+	(cd "$dir" && printf '%s/%s\n' "$(pwd)" "$base")
+}
+
+tool=$(abspath "$tool")
+tests_dir=$(abspath "$tests_dir")
 mkdir -p "$out_dir"
+out_dir=$(abspath "$out_dir")
 
 exe_suffix=""
 case "$tool" in
@@ -302,7 +318,7 @@ for libs in library_globals:base:upper library_classes:shapes:sounds; do
 				prepare_binary "$lib_dir/lib$second.$host_ext"
 			fi
 			status=0
-			(cd "$lib_dir" && LD_LIBRARY_PATH=. DYLD_LIBRARY_PATH=. "$lib_bin") || status=$?
+			(cd "$lib_dir" && LD_LIBRARY_PATH=. DYLD_LIBRARY_PATH=. "./use$exe_suffix") || status=$?
 		fi
 		echo "$name exit: $status (expected 0)"
 		if [[ $status -ne 0 ]]; then
@@ -326,7 +342,7 @@ else
 	prepare_binary "$field_dir/use$exe_suffix"
 	prepare_binary "$field_dir/libbox.$host_ext"
 	status=0
-	(cd "$field_dir" && LD_LIBRARY_PATH=. DYLD_LIBRARY_PATH=. "$field_dir/use$exe_suffix") || status=$?
+	(cd "$field_dir" && LD_LIBRARY_PATH=. DYLD_LIBRARY_PATH=. "./use$exe_suffix") || status=$?
 	echo "library_class_fields exit: $status (expected 0)"
 	if [[ $status -ne 0 ]]; then
 		echo "FAIL library_class_fields: expected return 0, got $status" >&2

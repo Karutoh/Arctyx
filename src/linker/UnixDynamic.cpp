@@ -2323,7 +2323,7 @@ bool Linker::LinkMachO64Shared(const Compiler &compiler, const ehs::Str_8 &path)
 	const bool aarch64 = ArchIsAArch64(compiler);
 	const ehs::UInt_32 machPage = aarch64 ? 0x4000u : 0x1000u;
 	ehs::Str_8 installEarly = ehs::Str_8("@rpath/") + SharedBaseName(path);
-	ehs::UInt_32 sizeofcmdsEarly = (72 + 80) * 3;
+	ehs::UInt_32 sizeofcmdsEarly = (72 + 80) * 3 + 72; // TEXT, DATA, ARCTYX, LINKEDIT
 	const bool haveDwarfEarly = compiler.IsDebugEnabled() && !compiler.GetDebugInfo().Empty();
 	if (haveDwarfEarly)
 		sizeofcmdsEarly += 72 + 80 * 4;
@@ -2486,8 +2486,9 @@ bool Linker::LinkMachO64Shared(const Compiler &compiler, const ehs::Str_8 &path)
 		cmdDylibSize[d] = AlignUp32(24 + (ehs::UInt_32)loadName.Size() + 1, 8);
 	}
 
-	ehs::UInt_32 ncmds = 3 + 1 + 1 + 1 + (ehs::UInt_32)libNames.Size() + 1;
-	ehs::UInt_32 sizeofcmds = cmdSegText + cmdSegData + cmdSegMeta + cmdDylinker + cmdId + cmdRpath + cmdDyldInfo;
+	ehs::UInt_32 cmdSegLink = 72;
+	ehs::UInt_32 ncmds = 4 + 1 + 1 + 1 + (ehs::UInt_32)libNames.Size() + 1;
+	ehs::UInt_32 sizeofcmds = cmdSegText + cmdSegData + cmdSegMeta + cmdSegLink + cmdDylinker + cmdId + cmdRpath + cmdDyldInfo;
 	for (ehs::UInt_64 d = 0; d < libNames.Size(); ++d)
 		sizeofcmds += cmdDylibSize[d];
 	DwarfSections dwarf;
@@ -2505,16 +2506,20 @@ bool Linker::LinkMachO64Shared(const Compiler &compiler, const ehs::Str_8 &path)
 	ehs::UInt_32 dataFileOff = AlignUp32(textFileOff + (ehs::UInt_32)text.Size(), machPage);
 	ehs::UInt_32 dataFileSize = AlignUp32(data.Size() ? (ehs::UInt_32)data.Size() : 1, machPage);
 	ehs::UInt_32 metaFileOff = AlignUp32(dataFileOff + dataFileSize, machPage);
-	ehs::UInt_32 rebaseFileOff = AlignUp32(metaFileOff + (ehs::UInt_32)metaBytes.Size(), 8);
-	ehs::UInt_32 bindFileOff = AlignUp32(rebaseFileOff + (ehs::UInt_32)rebase.Size(), 8);
-	ehs::UInt_32 exportFileOff = AlignUp32(bindFileOff + (ehs::UInt_32)bind.Size(), 8);
-	ehs::UInt_32 dwarfFileOff = AlignUp32(exportFileOff + (ehs::UInt_32)exports.Size(), 8);
+	ehs::UInt_32 metaFileSize = AlignUp32(metaBytes.Size() ? (ehs::UInt_32)metaBytes.Size() : 1, machPage);
+	ehs::UInt_32 dwarfFileOff = metaFileOff + metaFileSize;
 	ehs::UInt_32 dwarfAbbrevOff = dwarfFileOff;
 	ehs::UInt_32 dwarfInfoOff = dwarfAbbrevOff + (ehs::UInt_32)dwarf.abbrev.Size();
 	ehs::UInt_32 dwarfStrOff = dwarfInfoOff + (ehs::UInt_32)dwarf.info.Size();
 	ehs::UInt_32 dwarfLineOff = dwarfStrOff + (ehs::UInt_32)dwarf.str.Size();
 	ehs::UInt_32 dwarfEnd = dwarfLineOff + (ehs::UInt_32)dwarf.line.Size();
-	ehs::UInt_32 fileEnd = AlignUp32(haveDwarf ? dwarfEnd : (exportFileOff + (ehs::UInt_32)exports.Size()), machPage);
+	// __LINKEDIT stays last so codesign can append a signature.
+	ehs::UInt_32 linkeditFileOff = AlignUp32(haveDwarf ? dwarfEnd : (metaFileOff + metaFileSize), machPage);
+	ehs::UInt_32 rebaseFileOff = linkeditFileOff;
+	ehs::UInt_32 bindFileOff = rebaseFileOff + (ehs::UInt_32)rebase.Size();
+	ehs::UInt_32 exportFileOff = AlignUp32(bindFileOff + (ehs::UInt_32)bind.Size(), 8);
+	ehs::UInt_32 linkeditEnd = exportFileOff + (ehs::UInt_32)exports.Size();
+	ehs::UInt_32 fileEnd = AlignUp32(linkeditEnd > linkeditFileOff ? linkeditEnd : linkeditFileOff + 1, machPage);
 
 	ehs::Vector<ehs::Byte> out;
 	out.Resize(fileEnd);
@@ -2580,9 +2585,23 @@ bool Linker::LinkMachO64Shared(const Compiler &compiler, const ehs::Str_8 &path)
 		dataFileOff, 5, 5, textVA, text.Size(), textFileOff, 0x80000400);
 	writeSeg("__DATA", "__data", dataVA, dataVmsize, dataFileOff, dataFileSize, 3, 3,
 		dataVA, data.Size(), dataFileOff, 0);
-	writeSeg("__ARCTYX", "__arctyx", metaVA, AlignUp64(metaBytes.Size() ? metaBytes.Size() : 1, machPage),
-		metaFileOff, AlignUp64(metaBytes.Size() ? metaBytes.Size() : 1, machPage), 1, 1,
+	writeSeg("__ARCTYX", "__arctyx", metaVA, metaFileSize, metaFileOff, metaFileSize, 1, 1,
 		metaVA, metaBytes.Size(), metaFileOff, 0);
+
+	ehs::UInt_64 linkeditFileSize = fileEnd - linkeditFileOff;
+	ehs::UInt_64 linkeditVA = metaVA + metaFileSize;
+	poke32(cmdAt, 0x19);
+	poke32(cmdAt + 4, cmdSegLink);
+	WriteMachName16(&out[cmdAt + 8], "__LINKEDIT");
+	poke64(cmdAt + 24, linkeditVA);
+	poke64(cmdAt + 32, AlignUp64(linkeditFileSize, machPage));
+	poke64(cmdAt + 40, linkeditFileOff);
+	poke64(cmdAt + 48, linkeditFileSize);
+	poke32(cmdAt + 56, 1);
+	poke32(cmdAt + 60, 1);
+	poke32(cmdAt + 64, 0);
+	poke32(cmdAt + 68, 0);
+	cmdAt += cmdSegLink;
 
 	poke32(cmdAt, 0xE);
 	poke32(cmdAt + 4, cmdDylinker);
