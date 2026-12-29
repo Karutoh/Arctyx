@@ -2675,8 +2675,12 @@ bool Linker::LinkMachO64Shared(const Compiler &compiler, const ehs::Str_8 &path)
 	writeSeg("__ARCTYX", "__arctyx", metaVA, metaFileSize, metaFileOff, metaFileSize, 1, 1,
 		metaVA, metaBytes.Size(), metaFileOff, 0);
 
-	// Unmapped __DWARF must precede __LINKEDIT. dyld maps a dylib's segments itself,
-	// and a zero vmaddr on __DWARF makes that mmap miss the reserved image range.
+	// Segment vmaddrs must increase in load-command order. ARM64 dyld rejects a
+	// __DWARF vmaddr that falls back to __TEXT, so __DWARF sits between __ARCTYX
+	// and __LINKEDIT in both the file and the VM map. __LINKEDIT stays last.
+	ehs::UInt_64 dwarfFileSize = haveDwarf ? (ehs::UInt_64)(dwarfEnd - dwarfFileOff) : 0;
+	ehs::UInt_64 dwarfVM = metaVA + metaFileSize;
+	ehs::UInt_64 dwarfVMSize = haveDwarf ? AlignUp64(dwarfFileSize ? dwarfFileSize : 1, machPage) : 0;
 	if (haveDwarf)
 	{
 		auto pokeName = [&](ehs::UInt_32 at, const char *name)
@@ -2687,20 +2691,20 @@ bool Linker::LinkMachO64Shared(const Compiler &compiler, const ehs::Str_8 &path)
 		poke32(cmdAt, 0x19);
 		poke32(cmdAt + 4, dwarfCmd);
 		pokeName(cmdAt + 8, "__DWARF");
-		poke64(cmdAt + 24, imageBase);
-		poke64(cmdAt + 32, 0);
+		poke64(cmdAt + 24, dwarfVM);
+		poke64(cmdAt + 32, dwarfVMSize);
 		poke64(cmdAt + 40, dwarfFileOff);
-		poke64(cmdAt + 48, dwarfEnd - dwarfFileOff);
-		poke32(cmdAt + 56, 0);
-		poke32(cmdAt + 60, 0);
+		poke64(cmdAt + 48, dwarfFileSize);
+		poke32(cmdAt + 56, 1);
+		poke32(cmdAt + 60, 1);
 		poke32(cmdAt + 64, 4);
-		poke32(cmdAt + 68, 0x4); // SG_NORELOC: filesize may exceed vmsize
+		poke32(cmdAt + 68, 0);
 		const char *dbgNames[4] = {"__debug_abbrev", "__debug_info", "__debug_str", "__debug_line"};
 		ehs::UInt_32 dbgOffs[4] = {dwarfAbbrevOff, dwarfInfoOff, dwarfStrOff, dwarfLineOff};
 		ehs::UInt_32 dbgSizes[4] = {
 			(ehs::UInt_32)dwarf.abbrev.Size(), (ehs::UInt_32)dwarf.info.Size(),
 			(ehs::UInt_32)dwarf.str.Size(), (ehs::UInt_32)dwarf.line.Size()};
-		ehs::UInt_64 dbgAddr = imageBase;
+		ehs::UInt_64 dbgAddr = dwarfVM;
 		for (ehs::UInt_32 di = 0; di < 4; ++di)
 		{
 			ehs::UInt_32 s = cmdAt + 72 + di * 80;
@@ -2717,7 +2721,7 @@ bool Linker::LinkMachO64Shared(const Compiler &compiler, const ehs::Str_8 &path)
 	}
 
 	ehs::UInt_64 linkeditFileSize = fileEnd - linkeditFileOff;
-	ehs::UInt_64 linkeditVA = metaVA + metaFileSize;
+	ehs::UInt_64 linkeditVA = dwarfVM + dwarfVMSize;
 	poke32(cmdAt, 0x19);
 	poke32(cmdAt + 4, cmdSegLink);
 	WriteMachName16(&out[cmdAt + 8], "__LINKEDIT");
