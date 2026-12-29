@@ -2675,6 +2675,47 @@ bool Linker::LinkMachO64Shared(const Compiler &compiler, const ehs::Str_8 &path)
 	writeSeg("__ARCTYX", "__arctyx", metaVA, metaFileSize, metaFileOff, metaFileSize, 1, 1,
 		metaVA, metaBytes.Size(), metaFileOff, 0);
 
+	// Unmapped __DWARF must precede __LINKEDIT. dyld maps a dylib's segments itself,
+	// and a zero vmaddr on __DWARF makes that mmap miss the reserved image range.
+	if (haveDwarf)
+	{
+		auto pokeName = [&](ehs::UInt_32 at, const char *name)
+		{
+			WriteMachName16(&out[at], name);
+		};
+		const ehs::UInt_32 dwarfCmd = 72 + 80 * 4;
+		poke32(cmdAt, 0x19);
+		poke32(cmdAt + 4, dwarfCmd);
+		pokeName(cmdAt + 8, "__DWARF");
+		poke64(cmdAt + 24, imageBase);
+		poke64(cmdAt + 32, 0);
+		poke64(cmdAt + 40, dwarfFileOff);
+		poke64(cmdAt + 48, dwarfEnd - dwarfFileOff);
+		poke32(cmdAt + 56, 0);
+		poke32(cmdAt + 60, 0);
+		poke32(cmdAt + 64, 4);
+		poke32(cmdAt + 68, 0x4); // SG_NORELOC: filesize may exceed vmsize
+		const char *dbgNames[4] = {"__debug_abbrev", "__debug_info", "__debug_str", "__debug_line"};
+		ehs::UInt_32 dbgOffs[4] = {dwarfAbbrevOff, dwarfInfoOff, dwarfStrOff, dwarfLineOff};
+		ehs::UInt_32 dbgSizes[4] = {
+			(ehs::UInt_32)dwarf.abbrev.Size(), (ehs::UInt_32)dwarf.info.Size(),
+			(ehs::UInt_32)dwarf.str.Size(), (ehs::UInt_32)dwarf.line.Size()};
+		ehs::UInt_64 dbgAddr = imageBase;
+		for (ehs::UInt_32 di = 0; di < 4; ++di)
+		{
+			ehs::UInt_32 s = cmdAt + 72 + di * 80;
+			pokeName(s, dbgNames[di]);
+			pokeName(s + 16, "__DWARF");
+			poke64(s + 32, dbgAddr);
+			poke64(s + 40, dbgSizes[di]);
+			poke32(s + 48, dbgOffs[di]);
+			poke32(s + 52, 0);
+			poke32(s + 64, 0);
+			dbgAddr += dbgSizes[di];
+		}
+		cmdAt += dwarfCmd;
+	}
+
 	ehs::UInt_64 linkeditFileSize = fileEnd - linkeditFileOff;
 	ehs::UInt_64 linkeditVA = metaVA + metaFileSize;
 	poke32(cmdAt, 0x19);
@@ -2738,41 +2779,8 @@ bool Linker::LinkMachO64Shared(const Compiler &compiler, const ehs::Str_8 &path)
 	poke32(cmdAt + 44, (ehs::UInt_32)exports.Size());
 	cmdAt += 48;
 
-	if (haveDwarf)
+	if (cmdAt != 32 + sizeofcmds)
 	{
-		auto pokeName = [&](ehs::UInt_32 at, const char *name)
-		{
-			WriteMachName16(&out[at], name);
-		};
-		const ehs::UInt_32 dwarfCmd = 72 + 80 * 4;
-		poke32(cmdAt, 0x19);
-		poke32(cmdAt + 4, dwarfCmd);
-		pokeName(cmdAt + 8, "__DWARF");
-		poke64(cmdAt + 24, 0);
-		poke64(cmdAt + 32, 0);
-		poke64(cmdAt + 40, dwarfFileOff);
-		poke64(cmdAt + 48, dwarfEnd - dwarfFileOff);
-		poke32(cmdAt + 56, 0);
-		poke32(cmdAt + 60, 0);
-		poke32(cmdAt + 64, 4);
-		poke32(cmdAt + 68, 0);
-		const char *dbgNames[4] = {"__debug_abbrev", "__debug_info", "__debug_str", "__debug_line"};
-		ehs::UInt_32 dbgOffs[4] = {dwarfAbbrevOff, dwarfInfoOff, dwarfStrOff, dwarfLineOff};
-		ehs::UInt_32 dbgSizes[4] = {
-			(ehs::UInt_32)dwarf.abbrev.Size(), (ehs::UInt_32)dwarf.info.Size(),
-			(ehs::UInt_32)dwarf.str.Size(), (ehs::UInt_32)dwarf.line.Size()};
-		for (ehs::UInt_32 di = 0; di < 4; ++di)
-		{
-			ehs::UInt_32 s = cmdAt + 72 + di * 80;
-			pokeName(s, dbgNames[di]);
-			pokeName(s + 16, "__DWARF");
-			poke64(s + 32, 0);
-			poke64(s + 40, dbgSizes[di]);
-			poke32(s + 48, dbgOffs[di]);
-			poke32(s + 52, 0);
-			poke32(s + 64, 0);
-		}
-		cmdAt += dwarfCmd;
 		poke32(16, ncmds);
 		poke32(20, cmdAt - 32);
 	}

@@ -350,6 +350,53 @@ else
 	fi
 fi
 
+# A debug macOS dylib keeps __DWARF unmapped and leaves __LINKEDIT last so dyld can load it.
+debug_dylib_dir="$out_dir/debug_dylib"
+rm -rf "$debug_dylib_dir"
+mkdir -p "$debug_dylib_dir"
+printf 'UInt_64 Answer()\n{\n\tReturn 42\n}\n' > "$debug_dylib_dir/answer.actx"
+printf 'Extern UInt_64 Answer()\n\nUInt_8 Main(Const Char_8 *args)\n{\n\tIf (Answer() != 42)\n\t\tReturn 1\n\tReturn 0\n}\n' > "$debug_dylib_dir/use.actx"
+echo "=== debug_dylib: macos ==="
+if ! "$tool" --debug --shared --arch x64 --target macos -o "$debug_dylib_dir/answer.dylib" "$debug_dylib_dir/answer.actx"; then
+	echo "FAIL debug_dylib: compile failed" >&2
+	failed=1
+elif ! python3 - "$debug_dylib_dir/answer.dylib" <<'PY'
+import struct, sys
+path = sys.argv[1]
+data = open(path, "rb").read()
+magic, _, _, _, ncmds, sizeofcmds, _, _ = struct.unpack_from("<IiiIIIII", data, 0)
+if magic != 0xFEEDFACF:
+    raise SystemExit("not a Mach-O 64 dylib")
+off = 32
+segments = []
+text_vmaddr = None
+for _ in range(ncmds):
+    cmd, cmdsize = struct.unpack_from("<II", data, off)
+    if cmd == 0x19:
+        name = data[off + 8:off + 24].split(b"\0", 1)[0].decode()
+        vmaddr, vmsize, fileoff, filesize = struct.unpack_from("<QQQQ", data, off + 24)
+        maxprot, initprot, nsects, flags = struct.unpack_from("<IIII", data, off + 56)
+        segments.append((name, vmaddr, vmsize, initprot, flags, filesize))
+        if name == "__TEXT":
+            text_vmaddr = vmaddr
+    off += cmdsize
+if not segments or segments[-1][0] != "__LINKEDIT":
+    raise SystemExit("last segment is not __LINKEDIT")
+dwarf = [seg for seg in segments if seg[0] == "__DWARF"]
+if len(dwarf) != 1:
+    raise SystemExit("missing __DWARF segment")
+_, vmaddr, vmsize, initprot, flags, filesize = dwarf[0]
+if vmsize != 0 or initprot != 0 or (flags & 0x4) == 0 or filesize == 0:
+    raise SystemExit("debug segment is mapped or lacks SG_NORELOC")
+if text_vmaddr is None or vmaddr != text_vmaddr:
+    raise SystemExit("debug segment vmaddr does not match __TEXT")
+print("debug_dylib layout ok")
+PY
+then
+	echo "FAIL debug_dylib: Mach-O layout" >&2
+	failed=1
+fi
+
 # library_templates: a library stores a function template that starts with T, and a class method template.
 lib_tpl_dir="$out_dir/library_templates"
 rm -rf "$lib_tpl_dir"
