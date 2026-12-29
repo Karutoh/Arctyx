@@ -210,8 +210,8 @@ static void AppendMachUleb(ehs::Vector<ehs::Byte> &out, ehs::UInt_64 v)
 }
 
 /* dyld rebase stream for 8-byte pointers in __DATA.
-   Segments: 0 __PAGEZERO, 1 __TEXT, 2 __DATA. */
-static ehs::Vector<ehs::Byte> BuildMachRebase(const ehs::Vector<ehs::UInt_64> &dataOffs)
+   An executable maps __PAGEZERO, __TEXT, __DATA. A dylib starts at __TEXT. */
+static ehs::Vector<ehs::Byte> BuildMachRebase(const ehs::Vector<ehs::UInt_64> &dataOffs, ehs::UInt_8 dataSegment)
 {
 	ehs::Vector<ehs::Byte> rebase;
 	if (!dataOffs.Size())
@@ -219,7 +219,7 @@ static ehs::Vector<ehs::Byte> BuildMachRebase(const ehs::Vector<ehs::UInt_64> &d
 	rebase.Push(0x11); // REBASE_OPCODE_SET_TYPE_IMM | POINTER
 	for (ehs::UInt_64 i = 0; i < dataOffs.Size(); ++i)
 	{
-		rebase.Push(0x22); // SET_SEGMENT_AND_OFFSET_ULEB | segment 2
+		rebase.Push((ehs::Byte)(0x20 | dataSegment)); // SET_SEGMENT_AND_OFFSET_ULEB
 		AppendMachUleb(rebase, dataOffs[i]);
 		rebase.Push(0x51); // DO_REBASE_IMM_TIMES | 1
 	}
@@ -1188,7 +1188,7 @@ bool Linker::LinkMachO64(const Compiler &compiler, const ehs::Str_8 &path)
 		CollectAlignedImagePointers(data, slotBegin, data.Size(), imageBase,
 			dataVA + AlignUp64(data.Size(), machPage), rebaseOffs);
 	}
-	ehs::Vector<ehs::Byte> rebase = BuildMachRebase(rebaseOffs);
+	ehs::Vector<ehs::Byte> rebase = BuildMachRebase(rebaseOffs, 2);
 
 	// Build dyld bind opcodes (BIND_OPCODE_SET_DYLIB_ORDINAL_IMM, SET_SYMBOL_TRAILING, DO_BIND, DONE)
 	ehs::Vector<ehs::Byte> bind;
@@ -2255,53 +2255,124 @@ static ehs::UInt_32 UlebSize(ehs::UInt_64 v)
 	return n;
 }
 
+struct MachExportNode
+{
+	bool terminal;
+	ehs::UInt_64 address;
+	ehs::Vector<ehs::UInt_8> edge;
+	ehs::Vector<ehs::UInt_32> child;
+};
+
+static ehs::UInt_32 MachExportChild(ehs::Vector<MachExportNode> &nodes, ehs::UInt_32 at, ehs::UInt_8 edge)
+{
+	for (ehs::UInt_64 i = 0; i < nodes[at].edge.Size(); ++i)
+	{
+		if (nodes[at].edge[i] == edge)
+			return nodes[at].child[i];
+	}
+	MachExportNode child;
+	child.terminal = false;
+	child.address = 0;
+	ehs::UInt_32 index = (ehs::UInt_32)nodes.Size();
+	nodes.Push((MachExportNode &&)child);
+	nodes[at].edge.Push(edge);
+	nodes[at].child.Push(index);
+	return index;
+}
+
+static void SortMachExportChildren(MachExportNode &node)
+{
+	for (ehs::UInt_64 i = 0; i < node.edge.Size(); ++i)
+	{
+		for (ehs::UInt_64 j = i + 1; j < node.edge.Size(); ++j)
+		{
+			if (node.edge[j] < node.edge[i])
+			{
+				ehs::UInt_8 edge = node.edge[i];
+				node.edge[i] = node.edge[j];
+				node.edge[j] = edge;
+				ehs::UInt_32 child = node.child[i];
+				node.child[i] = node.child[j];
+				node.child[j] = child;
+			}
+		}
+	}
+}
+
+static ehs::UInt_32 MachExportNodeSize(const MachExportNode &node, const ehs::Vector<ehs::UInt_32> &offsets)
+{
+	ehs::UInt_32 size = 0;
+	if (node.terminal)
+	{
+		ehs::UInt_32 body = UlebSize(0) + UlebSize(node.address);
+		size += UlebSize(body) + body;
+	}
+	else
+		size += UlebSize(0);
+	size += 1;
+	for (ehs::UInt_64 i = 0; i < node.child.Size(); ++i)
+		size += 2 + UlebSize(offsets[node.child[i]]);
+	return size;
+}
+
 static ehs::Vector<ehs::Byte> BuildMachExportTrie(const ehs::Array<ehs::Str_8> &names,
 	const ehs::Array<ehs::UInt_64> &addrs)
 {
 	ehs::Vector<ehs::Byte> trie;
-	ehs::UInt_64 n = names.Size();
-	if (!n)
+	if (!names.Size())
 	{
 		trie.Push(0);
 		trie.Push(0);
 		return trie;
 	}
 
-	ehs::Vector<ehs::UInt_32> childSize;
-	childSize.Resize(n);
-	for (ehs::UInt_64 i = 0; i < n; ++i)
-		childSize[i] = UlebSize(UlebSize(0) + UlebSize(addrs[i])) + UlebSize(0) + UlebSize(addrs[i]) + 1;
+	ehs::Vector<MachExportNode> nodes;
+	MachExportNode root;
+	root.terminal = false;
+	root.address = 0;
+	nodes.Push((MachExportNode &&)root);
+	for (ehs::UInt_64 i = 0; i < names.Size(); ++i)
+	{
+		ehs::UInt_32 at = 0;
+		for (ehs::UInt_64 c = 0; c < names[i].Size(); ++c)
+			at = MachExportChild(nodes, at, (ehs::UInt_8)names[i][c]);
+		nodes[at].terminal = true;
+		nodes[at].address = addrs[i];
+	}
+	for (ehs::UInt_64 i = 0; i < nodes.Size(); ++i)
+		SortMachExportChildren(nodes[i]);
 
-	ehs::Vector<ehs::UInt_32> childOff;
-	childOff.Resize(n);
+	ehs::Vector<ehs::UInt_32> offsets;
+	offsets.Resize(nodes.Size());
 	for (ehs::UInt_32 iter = 0; iter < 8; ++iter)
 	{
-		ehs::UInt_32 root = 1 + UlebSize(n);
-		for (ehs::UInt_64 i = 0; i < n; ++i)
-			root += (ehs::UInt_32)names[i].Size() + 1 + UlebSize(childOff[i] ? childOff[i] : 1);
-		ehs::UInt_32 at = root;
-		for (ehs::UInt_64 i = 0; i < n; ++i)
+		ehs::UInt_32 at = 0;
+		for (ehs::UInt_64 i = 0; i < nodes.Size(); ++i)
 		{
-			childOff[i] = at;
-			at += childSize[i];
+			offsets[i] = at;
+			at += MachExportNodeSize(nodes[i], offsets);
 		}
 	}
 
-	AppendUleb(trie, 0);
-	AppendUleb(trie, n);
-	for (ehs::UInt_64 i = 0; i < n; ++i)
+	for (ehs::UInt_64 i = 0; i < nodes.Size(); ++i)
 	{
-		if (names[i].Size())
-			trie.Push((ehs::Byte *)&names[i][0], names[i].Size());
-		trie.Push(0);
-		AppendUleb(trie, childOff[i]);
-	}
-	for (ehs::UInt_64 i = 0; i < n; ++i)
-	{
-		AppendUleb(trie, (ehs::UInt_64)UlebSize(0) + UlebSize(addrs[i]));
-		AppendUleb(trie, 0);
-		AppendUleb(trie, addrs[i]);
-		trie.Push(0);
+		const MachExportNode &node = nodes[i];
+		if (node.terminal)
+		{
+			ehs::UInt_32 body = UlebSize(0) + UlebSize(node.address);
+			AppendUleb(trie, body);
+			AppendUleb(trie, 0);
+			AppendUleb(trie, node.address);
+		}
+		else
+			AppendUleb(trie, 0);
+		trie.Push((ehs::Byte)node.child.Size());
+		for (ehs::UInt_64 c = 0; c < node.child.Size(); ++c)
+		{
+			trie.Push(node.edge[c]);
+			trie.Push(0);
+			AppendUleb(trie, offsets[node.child[c]]);
+		}
 	}
 	return trie;
 }
@@ -2409,7 +2480,7 @@ bool Linker::LinkMachO64Shared(const Compiler &compiler, const ehs::Str_8 &path)
 		CollectAlignedImagePointers(data, slotBegin, data.Size(), imageBase,
 			dataVA + AlignUp64(data.Size() ? data.Size() : 1, machPage), rebaseOffs);
 	}
-	ehs::Vector<ehs::Byte> rebase = BuildMachRebase(rebaseOffs);
+	ehs::Vector<ehs::Byte> rebase = BuildMachRebase(rebaseOffs, 1);
 
 	ehs::Vector<ehs::Byte> bind;
 	for (ehs::UInt_64 d = 0; d < libNames.Size(); ++d)
@@ -2428,7 +2499,8 @@ bool Linker::LinkMachO64Shared(const Compiler &compiler, const ehs::Str_8 &path)
 			bind.Push(0x40);
 			PushMachBindName(bind, importSyms[idx].GetName());
 			bind.Push(0x51);
-			bind.Push(0x72);
+			// A dylib has no __PAGEZERO, so __DATA is segment 1.
+			bind.Push(0x71);
 			ehs::UInt_64 off = gotBase + idx * 8;
 			do
 			{
