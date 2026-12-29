@@ -236,6 +236,14 @@ static void PushMachBindName(ehs::Vector<ehs::Byte> &bind, const ehs::Str_8 &nam
 	bind.Push(0);
 }
 
+/* dyld looks up the Mach-O name, which carries the leading underscore. */
+static ehs::Str_8 MachSymbolName(const ehs::Str_8 &name)
+{
+	if (!name.Size() || name[0] == '_')
+		return name;
+	return ehs::Str_8("_") + name;
+}
+
 static void CollectAlignedImagePointers(const ehs::Vector<ehs::Byte> &data, ehs::UInt_64 begin, ehs::UInt_64 end,
 	ehs::UInt_64 imageLo, ehs::UInt_64 imageHi, ehs::Vector<ehs::UInt_64> &offs)
 {
@@ -2442,7 +2450,11 @@ bool Linker::LinkMachO64Shared(const Compiler &compiler, const ehs::Str_8 &path)
 		const Symbol &sym = linkedSymbols[i];
 		if (sym.GetType() != SymbolType::FUNCTION && sym.GetType() != SymbolType::CONSTRUCTOR &&
 			sym.GetType() != SymbolType::DESTRUCTOR &&
+			sym.GetType() != SymbolType::VARIABLE &&
 			sym.GetType() != SymbolType::METHOD)
+			continue;
+		if (sym.GetType() == SymbolType::VARIABLE &&
+			sym.GetAddress() == 18446744073709551615ull)
 			continue;
 		if (IsLiteralSymbolName(sym.GetName()) || sym.IsHiddenFromShared())
 			continue;
@@ -2452,8 +2464,11 @@ bool Linker::LinkMachO64Shared(const Compiler &compiler, const ehs::Str_8 &path)
 				importThunk = true;
 		if (importThunk)
 			continue;
-		exportNames.Push(sym.GetName());
-		exportAddrs.Push((textVA + sym.GetAddress()) - imageBase);
+		exportNames.Push(MachSymbolName(sym.GetName()));
+		if (sym.GetType() == SymbolType::VARIABLE)
+			exportAddrs.Push((dataVA + sym.GetAddress()) - imageBase);
+		else
+			exportAddrs.Push((textVA + sym.GetAddress()) - imageBase);
 	}
 	ehs::Vector<ehs::Byte> exports = BuildMachExportTrie(exportNames, exportAddrs);
 

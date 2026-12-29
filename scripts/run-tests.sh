@@ -405,11 +405,13 @@ if [[ $status -eq 0 || $status -gt 128 ]]; then
 fi
 
 # Building over a larger file leaves nothing of it behind.
+# Compare one output path with itself: a macOS signature includes the file name.
 echo "=== overwrite ==="
-"$tool" -o "$out_dir/fresh$exe_suffix" "$tests_dir/switch.actx"
+"$tool" -o "$out_dir/overwritten$exe_suffix" "$tests_dir/switch.actx"
+clean_size=$(wc -c < "$out_dir/overwritten$exe_suffix")
 head -c 3000000 /dev/zero > "$out_dir/overwritten$exe_suffix"
 "$tool" -o "$out_dir/overwritten$exe_suffix" "$tests_dir/switch.actx"
-if [[ $(wc -c < "$out_dir/fresh$exe_suffix") -ne $(wc -c < "$out_dir/overwritten$exe_suffix") ]]; then
+if [[ $(wc -c < "$out_dir/overwritten$exe_suffix") -ne $clean_size ]]; then
 	echo "FAIL overwrite: the old file's end is still there" >&2
 	failed=1
 fi
