@@ -1,0 +1,27 @@
+/* A field of a Const object is Const. */
+Class Name
+{
+	UInt_64 length
+
+	Void Set(Const UInt_64 n)
+	{
+		this->length = n
+	}
+}
+
+Class Person
+{
+	Name name
+}
+
+Void Rename(Const Person &p)
+{
+	p.name.Set(3)
+}
+
+UInt_8 Main(Const Char_8 *args)
+{
+	Person p
+	Rename(p)
+	Return 0
+}

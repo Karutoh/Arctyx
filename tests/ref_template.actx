@@ -1,0 +1,34 @@
+/* A template that returns a reference keeps that reference after instantiation. */
+T &Id<T>(T &v)
+{
+	Return v
+}
+
+Class Slot
+{
+	UInt_64 n
+
+	T &At<T>(T &v)
+	{
+		Return v
+	}
+}
+
+UInt_8 Main(Const Char_8 *args)
+{
+	UInt_64 n = 4
+	If (Id<UInt_64>(n) != 4)
+		Return 1
+	Id<UInt_64>(n) = 9
+	If (n != 9)
+		Return 2
+
+	Slot slot
+	slot.n = 3
+	If (slot.At<UInt_64>(slot.n) != 3)
+		Return 3
+	slot.At<UInt_64>(slot.n) = 8
+	If (slot.n != 8)
+		Return 4
+	Return 0
+}

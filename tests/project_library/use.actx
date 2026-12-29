@@ -1,0 +1,6 @@
+UInt_8 Main(Const Char_8 *args)
+{
+	If (AddOne(41) != 42)
+		Return 1
+	Return 0
+}

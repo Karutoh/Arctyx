@@ -1,0 +1,56 @@
+/* A pointer or object returned by a call can be indexed, written through and read. The call runs once. */
+Class Item
+{
+	UInt_64 pad
+	UInt_64 v
+	UInt_64 Get() Const
+	{
+		Return this->v
+	}
+}
+
+Static UInt_64 calls = 0
+
+Class Holder
+{
+	Item items[3]
+	UInt_64 n[2]
+	Item Copy(Const UInt_64 i) Const
+	{
+		calls = calls + 1
+		Return items[i]
+	}
+	UInt_64 *Nums()
+	{
+		Return n
+	}
+}
+
+UInt_64 *Pick(UInt_64 *p)
+{
+	Return p
+}
+
+Const UInt_64 *Look(UInt_64 *p)
+{
+	Return p
+}
+
+UInt_8 Main(Const Char_8 *args)
+{
+	UInt_64 a[3] = {1, 2, 3}
+	Pick(a)[1] = 20
+	If (a[1] != 20 || a[0] != 1 || Pick(a)[2] != 3)
+		Return 1
+	Pick(a)[2] += 4
+	If (a[2] != 7 || Look(a)[2] != 7)
+		Return 2
+	Holder h
+	h.items[2].v = 9
+	If (h.Copy(2).v != 9 || h.Copy(2).Get() != 9 || h.Copy(1).v + h.Copy(2).v != 9)
+		Return 3
+	h.Nums()[1] = 6
+	If (h.n[1] != 6 || h.Nums()[1] + 1 != 7 || calls != 4)
+		Return 4
+	Return 0
+}

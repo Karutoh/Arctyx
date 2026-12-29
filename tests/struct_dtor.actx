@@ -1,0 +1,14 @@
+/* A struct cannot declare a destructor. */
+Struct Point
+{
+	UInt_64 x
+
+	~Point()
+	{
+	}
+}
+
+UInt_8 Main(Const Char_8 *args)
+{
+	Return 0
+}

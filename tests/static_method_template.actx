@@ -1,0 +1,15 @@
+/* A static method template is called with Class::Name<Args>. */
+Class Calc
+{
+	Static T Add<T>(T a, T b)
+	{
+		Return a + b
+	}
+}
+
+UInt_8 Main(Const Char_8 *args)
+{
+	If (Calc::Add<UInt_64>(2, 3) != 5)
+		Return 1
+	Return 0
+}

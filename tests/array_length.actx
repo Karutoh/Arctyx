@@ -1,0 +1,17 @@
+UInt_8 Main(Const Char_8 *args)
+{
+	UInt_64 *p = New UInt_64[3]
+	UInt_64 *q = p
+	If (SizeOf(q) != 8)
+		Return 1
+	q[2] = 7
+	If (p[2] != 7)
+		Return 2
+	DelArr p
+	p = New UInt_64[2]
+	p[1] = 4
+	If (p[1] != 4)
+		Return 3
+	DelArr p
+	Return 0
+}

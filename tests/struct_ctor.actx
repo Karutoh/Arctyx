@@ -1,0 +1,15 @@
+/* A struct cannot declare a constructor. */
+Struct Point
+{
+	UInt_64 x
+
+	Point()
+	{
+		this->x = 1
+	}
+}
+
+UInt_8 Main(Const Char_8 *args)
+{
+	Return 0
+}

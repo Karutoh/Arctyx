@@ -42,5 +42,10 @@ public:
 
 	TokenT GetType() const;
 
+	/// Source spelling. A string or character literal returns a lone quote, so its contents never
+	/// compare equal to punctuation or a keyword.
 	const ehs::Str_8 &GetValue() const;
+
+	/// Contents of a string or character literal.
+	const ehs::Str_8 &GetLiteral() const;
 };

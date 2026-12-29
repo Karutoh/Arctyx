@@ -1,0 +1,48 @@
+/* A method template is instantiated on the receiver class, including this and a derived class. */
+Class Left
+{
+	T Add<T>(T a, T b)
+	{
+		Return a + b
+	}
+
+	T Twice<T>(T a)
+	{
+		Return this->Add<T>(a, a)
+	}
+}
+
+Class Right
+{
+	T Add<T>(T a, T b)
+	{
+		T value
+		Return value.missing
+	}
+}
+
+Class Base
+{
+	T Id<T>(T v)
+	{
+		Return v
+	}
+}
+
+Class Child : Base
+{
+}
+
+UInt_8 Main(Const Char_8 *args)
+{
+	Left left
+	If (left.Add<UInt_64>(2, 3) != 5)
+		Return 1
+	If (left.Twice<UInt_64>(4) != 8)
+		Return 2
+
+	Child child
+	If (child.Id<UInt_64>(7) != 7)
+		Return 3
+	Return 0
+}

@@ -1,0 +1,18 @@
+Class Item
+{
+	UInt_64 v
+}
+Void Set(Item &i)
+{
+	i.v = 3
+}
+Void Go(Const Item &i)
+{
+	Set(i)
+}
+UInt_8 Main(Const Char_8 *args)
+{
+	Item a
+	Go(a)
+	Return 0
+}

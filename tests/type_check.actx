@@ -1,0 +1,38 @@
+Class Animal
+{
+	Animal()
+	{
+	}
+}
+
+Class Dog : Animal
+{
+	Dog()
+	{
+		Animal()
+	}
+}
+
+Class Cat : Animal
+{
+	Cat()
+	{
+		Animal()
+	}
+}
+
+UInt_8 Main(Const Char_8 *args)
+{
+	Dog dog
+	Animal *a = &dog
+	Dog *d = &dog
+	If (a != Dog || a == Cat || a == Animal == False)
+		Return 1
+	Bool isDog = a == Dog
+	Bool both = a == Animal && a == Dog
+	If (!isDog || !both)
+		Return 2
+	If (TypeOf(a) != TypeOf(d))
+		Return 3
+	Return 0
+}

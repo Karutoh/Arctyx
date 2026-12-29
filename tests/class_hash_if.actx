@@ -1,0 +1,39 @@
+/* A class template keeps the members of the #If branch that matches T. */
+Class Test<T>
+{
+	#If (T == UInt_64)
+	{
+		T Add(T a, T b)
+		{
+			Return a + b
+		}
+	}
+	#ElIf (T == UInt_32)
+	{
+		T Sub(T a, T b)
+		{
+			Return a - b
+		}
+	}
+	#Else
+	{
+		T Mult(T a, T b)
+		{
+			Return a * b
+		}
+	}
+}
+
+UInt_8 Main(Const Char_8 *args)
+{
+	Test<UInt_64> wide
+	Test<UInt_32> mid
+	Test<UInt_8> narrow
+	If (wide.Add(2, 3) != 5)
+		Return 1
+	If (mid.Sub(9, 4) != 5)
+		Return 2
+	If (narrow.Mult(3, 4) != 12)
+		Return 3
+	Return 0
+}

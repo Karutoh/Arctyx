@@ -18,20 +18,21 @@ SymbolParam::SymbolParam(ehs::Str_8 typeName, ehs::Str_8 name, bool pointer, boo
 }
 
 Symbol::Symbol()
-	: type(SymbolType::UNKNOWN), id(0), line(0), address(0), size(0), external(false), flags(0)
+	: type(SymbolType::UNKNOWN), id(0), line(0), address(0), size(0), external(false), flags(0), returnKind(ReturnKind::UNKNOWN), slot(0)
 {
 }
 
 Symbol::Symbol(const SymbolType &type, ehs::Str_8 name, const ehs::UInt_64 &line)
 	: type(type), id(name.Hash_64()), name((ehs::Str_8 &&)name), line(line), address(0), size(0), external(false),
-	flags(0)
+	flags(0), returnKind(ReturnKind::UNKNOWN), slot(0)
 {
 }
 
 Symbol::Symbol(Symbol &&other) noexcept
 	: type(other.type), id(other.id), name((ehs::Str_8 &&)other.name), line(other.line), address(other.address),
 	size(other.size), valueType((ehs::Str_8 &&)other.valueType), parentName((ehs::Str_8 &&)other.parentName),
-	params((ehs::Array<SymbolParam> &&)other.params), external(other.external), flags(other.flags)
+	params((ehs::Array<SymbolParam> &&)other.params), returns((ehs::Array<SymbolParam> &&)other.returns),
+	external(other.external), flags(other.flags), returnKind(other.returnKind), slot(other.slot)
 {
 	other.type = SymbolType::UNKNOWN;
 	other.id = 0;
@@ -40,12 +41,14 @@ Symbol::Symbol(Symbol &&other) noexcept
 	other.size = 0;
 	other.external = false;
 	other.flags = 0;
+	other.returnKind = ReturnKind::UNKNOWN;
+	other.slot = 0;
 }
 
 Symbol::Symbol(const Symbol &other)
 	: type(other.type), id(other.id), name(other.name), line(other.line), address(other.address), size(other.size),
-	valueType(other.valueType), parentName(other.parentName), params(other.params), external(other.external),
-	flags(other.flags)
+	valueType(other.valueType), parentName(other.parentName), params(other.params), returns(other.returns),
+	external(other.external), flags(other.flags), returnKind(other.returnKind), slot(other.slot)
 {
 }
 
@@ -63,8 +66,11 @@ Symbol &Symbol::operator=(Symbol &&other) noexcept
 	valueType = (ehs::Str_8 &&)other.valueType;
 	parentName = (ehs::Str_8 &&)other.parentName;
 	params = (ehs::Array<SymbolParam> &&)other.params;
+	returns = (ehs::Array<SymbolParam> &&)other.returns;
 	external = other.external;
 	flags = other.flags;
+	returnKind = other.returnKind;
+	slot = other.slot;
 
 	other.type = SymbolType::UNKNOWN;
 	other.id = 0;
@@ -73,6 +79,8 @@ Symbol &Symbol::operator=(Symbol &&other) noexcept
 	other.size = 0;
 	other.external = false;
 	other.flags = 0;
+	other.returnKind = ReturnKind::UNKNOWN;
+	other.slot = 0;
 
 	return *this;
 }
@@ -91,8 +99,11 @@ Symbol &Symbol::operator=(const Symbol &other)
 	valueType = other.valueType;
 	parentName = other.parentName;
 	params = other.params;
+	returns = other.returns;
 	external = other.external;
 	flags = other.flags;
+	returnKind = other.returnKind;
+	slot = other.slot;
 
 	return *this;
 }
@@ -167,6 +178,16 @@ const ehs::Array<SymbolParam> &Symbol::GetParams() const
 	return params;
 }
 
+void Symbol::AddReturn(SymbolParam ret)
+{
+	returns.Push((SymbolParam &&)ret);
+}
+
+const ehs::Array<SymbolParam> &Symbol::GetReturns() const
+{
+	return returns;
+}
+
 void Symbol::SetExternal(bool value)
 {
 	external = value;
@@ -185,6 +206,26 @@ void Symbol::SetFlags(ehs::UInt_8 value)
 ehs::UInt_8 Symbol::GetFlags() const
 {
 	return flags;
+}
+
+void Symbol::SetReturnKind(const ReturnKind kind)
+{
+	returnKind = kind;
+}
+
+ReturnKind Symbol::GetReturnKind() const
+{
+	return returnKind;
+}
+
+void Symbol::SetSlot(const ehs::UInt_32 newSlot)
+{
+	slot = newSlot;
+}
+
+ehs::UInt_32 Symbol::GetSlot() const
+{
+	return slot;
 }
 
 void Symbol::SetPrivate(bool value)
@@ -276,4 +317,31 @@ void Symbol::SetPointeeConst(bool value)
 bool Symbol::IsPointeeConst() const
 {
 	return (flags & SYMBOL_POINTEE_CONST) != 0;
+}
+
+void Symbol::SetArray(bool value)
+{
+	if (value)
+		flags = (ehs::UInt_8)(flags | SYMBOL_ARRAY);
+	else
+		flags = (ehs::UInt_8)(flags & ~SYMBOL_ARRAY);
+}
+
+bool Symbol::IsArray() const
+{
+	return (flags & SYMBOL_ARRAY) != 0;
+}
+
+bool Symbol::IsHiddenFromShared() const
+{
+	if (IsPrivate())
+		return true;
+	if (name.Size() >= 8 && ehs::Str_8(&name[0], 8) == "$static.")
+		return true;
+	if (!IsStatic())
+		return false;
+	for (ehs::UInt_64 i = 0; i < name.Size(); ++i)
+		if (name[i] == '.')
+			return false;
+	return true;
 }

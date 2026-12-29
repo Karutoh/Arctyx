@@ -30,6 +30,7 @@ private:
 	ehs::Str_8 sourcePath;
 	ehs::Str_8 sourceRequest;
 	ehs::Str_8 heapPath;
+	ehs::Str_8 libraryName;
 	TargetOS targetOs;
 	CompileMode mode;
 	bool debugEnabled;
@@ -46,6 +47,7 @@ private:
 	ehs::UInt_64 libraryTextSize;
 	ehs::UInt_64 libraryDataSize;
 	ehs::Str_8 templateSource;
+	bool failed = false;
 
 public:
 	Compiler();
@@ -69,6 +71,11 @@ public:
 	const ehs::Array<Section> *GetSections() const;
 
 	void SetSourcePath(ehs::Str_8 path);
+
+	/// Name of the library being built. It names the function that constructs the library's global objects.
+	void SetLibraryName(ehs::Str_8 name);
+
+	ehs::Str_8 GetLibraryName() const;
 
 	ehs::Str_8 GetSourcePath() const;
 
@@ -146,8 +153,10 @@ public:
 
 	const ehs::Str_8 &GetTemplateSource() const;
 
-	/// Absolute VA used for this unit's .data (libraries occupy [0x402000, base)).
-	ehs::UInt_64 GetDataBaseVA() const;
+	/// The language reported an error, so nothing may be written.
+	void SetFailed();
+
+	bool HasFailed() const;
 
 	void AddReloc(Relocation reloc);
 

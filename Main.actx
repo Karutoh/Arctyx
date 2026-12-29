@@ -1,4 +1,4 @@
-#include "std/Console.arc"
+#include "std/Console.actx"
 
 Namespace ehs
 {
@@ -60,9 +60,9 @@ UInt_8 Main(Const Char_8 *args)
 
 	Dog *dog = New Dog(True)
 	Animal *animal = dog
-	Bool isAnimal = IsA(animal, Animal)
-	Bool isDog = IsA(animal, Dog)
-	Bool isBar = IsA(animal, Bar)
+	Bool isAnimal = animal == Animal
+	Bool isDog = animal == Dog
+	Bool isBar = animal == Bar
 	UInt_64 dogType = TypeOf(dog)
 
 	UInt_8 poly = 0

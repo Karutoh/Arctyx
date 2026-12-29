@@ -1,0 +1,164 @@
+/* Method calls on objects held in fields, elements and call results. */
+UInt_64 g_live = 0
+
+Class Name
+{
+	UInt_64 length
+
+	Name()
+	{
+		this->length = 4
+		g_live = g_live + 1
+	}
+
+	Name(Const Name &o)
+	{
+		this->length = o.length
+		g_live = g_live + 1
+	}
+
+	~Name()
+	{
+		g_live = g_live - 1
+	}
+
+	UInt_64 Len() Const
+	{
+		Return this->length
+	}
+
+	Void Set(Const UInt_64 n)
+	{
+		this->length = n
+	}
+
+	Name Twice() Const
+	{
+		Name out
+		out.length = this->length * 2
+		Return out
+	}
+
+	Virt UInt_64 Kind()
+	{
+		Return 1
+	}
+}
+
+Class LongName : Name
+{
+	Virt UInt_64 Kind()
+	{
+		Return 2
+	}
+}
+
+Class Person
+{
+	UInt_64 id
+	Name name
+	Name *other
+	LongName title
+
+	UInt_64 Bare()
+	{
+		Return name.Len() + this->name.Len() + other->Len()
+	}
+
+	Void Rename(Const UInt_64 n)
+	{
+		name.Set(n)
+	}
+
+	UInt_64 ReadOnly() Const
+	{
+		Return name.Len()
+	}
+}
+
+Class Team
+{
+	UInt_64 pad
+	Person lead
+	Person *members
+}
+
+Person g_person
+
+Name Make()
+{
+	Name n
+	n.Set(9)
+	Return n
+}
+
+UInt_64 Read(Const Person &p)
+{
+	Return p.name.Len()
+}
+
+UInt_8 Check()
+{
+	Person p
+	Name spare
+	spare.Set(30)
+	p.other = &spare
+	If (p.name.Len() != 4 || p.other->Len() != 30 || p.Bare() != 38)
+		Return 1
+	p.name.Set(6)
+	If (p.name.Len() != 6 || p.name.length != 6 || p.id != 0)
+		Return 2
+	p.Rename(7)
+	If (p.ReadOnly() != 7 || Read(p) != 7)
+		Return 3
+	p.other->Set(31)
+	If (spare.Len() != 31)
+		Return 4
+
+	Person *ptr = &p
+	ptr->name.Set(8)
+	If (ptr->name.Len() + 1 != 9 || p.name.Len() * 2 + p.name.Len() != 24)
+		Return 5
+
+	Team t
+	t.lead.name.Set(11)
+	t.members = New Person[2]
+	t.members[1].name.Set(12)
+	If (t.lead.name.Len() != 11 || t.members[1].name.Len() != 12 || t.members[0].name.Len() != 4)
+		Return 6
+	DelArr t.members
+
+	If (Make().Len() != 9 || p.name.Twice().Len() != 16 || p.name.Twice().Twice().Len() != 32)
+		Return 7
+	Name copy = p.name.Twice()
+	If (copy.Len() != 16)
+		Return 8
+	If (p.title.Kind() != 2 || p.name.Kind() != 1)
+		Return 9
+	g_person.name.Set(13)
+	If (g_person.name.Len() != 13)
+		Return 10
+	Return 0
+}
+
+/* Calling through a field, element or pointer makes no copies. */
+Void Calls()
+{
+	Team t
+	t.lead.name.Set(1)
+	t.members = New Person[2]
+	t.members[1].name.Set(t.lead.name.Len())
+	DelArr t.members
+}
+
+UInt_8 Main(Const Char_8 *args)
+{
+	Const UInt_8 result = Check()
+	If (result != 0)
+		Return result
+	Const UInt_64 before = g_live
+	Calls()
+	If (g_live != before)
+		Return 20
+	Return 0
+}

@@ -1,0 +1,15 @@
+/* A struct cannot declare a method. */
+Struct Point
+{
+	UInt_64 x
+
+	UInt_64 Get()
+	{
+		Return this->x
+	}
+}
+
+UInt_8 Main(Const Char_8 *args)
+{
+	Return 0
+}

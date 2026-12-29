@@ -1,0 +1,39 @@
+Class Shape
+{
+	UInt_64 side
+
+	Shape(UInt_64 s)
+	{
+		this->side = s
+	}
+
+	Virt UInt_64 Area()
+	{
+		Return this->side
+	}
+}
+
+Class Square : Shape
+{
+	Square(UInt_64 s)
+	{
+		Shape(s)
+	}
+
+	UInt_64 Area()
+	{
+		Return this->side * this->side
+	}
+}
+
+Const Char_8 *NameB()
+{
+	Return "bravo"
+}
+
+UInt_64 SquareArea(UInt_64 n)
+{
+	Square s(n)
+	Shape *p = &s
+	Return p->Area()
+}

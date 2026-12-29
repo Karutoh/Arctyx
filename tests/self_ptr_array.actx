@@ -1,0 +1,33 @@
+/* A class may hold pointers to itself in an array field. */
+Class Node
+{
+	Node *kids[4]
+	UInt_64 n
+
+	Node()
+	{
+		this->n = 0
+		UInt_64 i = 0
+		While (i < 4)
+		{
+			this->kids[i] = Null
+			++i
+		}
+	}
+}
+
+UInt_8 Main(Const Char_8 *args)
+{
+	Node root
+	Node child
+	child.n = 7
+	root.kids[0] = &child
+	root.n = 1
+	If (root.kids[0] == Null)
+		Return 1
+	If (root.kids[0]->n != 7)
+		Return 2
+	If (SizeOf(root) != 48)
+		Return 3
+	Return 0
+}

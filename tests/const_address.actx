@@ -1,0 +1,6 @@
+UInt_8 Main(Const Char_8 *args)
+{
+	Const UInt_64 k = 3
+	UInt_64 *p = &k
+	Return 0
+}

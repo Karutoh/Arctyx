@@ -1,0 +1,14 @@
+UInt_64 earlier = later + 1
+UInt_64 later = Five()
+
+UInt_64 Five()
+{
+	Return 5
+}
+
+UInt_8 Main(Const Char_8 *args)
+{
+	If (later != 5 || earlier != 6)
+		Return 1
+	Return 0
+}

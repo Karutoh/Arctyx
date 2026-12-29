@@ -182,7 +182,7 @@ target_link_libraries(aarch64Arch PRIVATE Arctyx)
 target_link_libraries(ArctyxLang PRIVATE Arctyx)
 target_link_libraries(ArctyxTools PRIVATE Arctyx)
 
-file(GLOB ARCTYX_HEAP_UNITS CONFIGURE_DEPENDS "${PROJECT_SOURCE_DIR}/Heap*.arc")
+file(GLOB ARCTYX_HEAP_UNITS CONFIGURE_DEPENDS "${PROJECT_SOURCE_DIR}/Heap*.actx")
 set(ARCTYX_HEAP_COPIES)
 foreach (heap_src ${ARCTYX_HEAP_UNITS})
     get_filename_component(heap_name "${heap_src}" NAME)

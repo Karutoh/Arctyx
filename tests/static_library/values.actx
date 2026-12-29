@@ -1,0 +1,40 @@
+UInt_64 g_counter = 7
+
+Priv Static UInt_64 Hidden()
+{
+	Return 100
+}
+
+UInt_64 AddOne(UInt_64 n)
+{
+	Return n + 1
+}
+
+UInt_64 Bump()
+{
+	g_counter = g_counter + 1
+	Return g_counter
+}
+
+Const Char_8 *NameA()
+{
+	Return "alpha"
+}
+
+UInt_64 Tick()
+{
+	Static UInt_64 n = 0
+	n = n + 1
+	Return n + Hidden()
+}
+
+UInt_64 *AllocNine()
+{
+	UInt_64 *p = New UInt_64(9)
+	Return p
+}
+
+UInt_64, UInt_64 Pair(UInt_64 a, UInt_64 b)
+{
+	Return a, b
+}

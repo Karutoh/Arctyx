@@ -1,0 +1,17 @@
+UInt_8 Main(Const Char_8 *args)
+{
+	If (runs != 3)
+		Return 1
+	If (base.v != 1 || bases[1].v != 3 || upper.v != 11)
+		Return 2
+	base.v = 4
+	table[1] = 20
+	If (base.v != 4 || table[1] != 20 || table[2] != 3)
+		Return 3
+	If (*second != 20 || total != 5)
+		Return 4
+	second++
+	If (*second != 3)
+		Return 5
+	Return 0
+}

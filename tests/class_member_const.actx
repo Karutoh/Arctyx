@@ -1,0 +1,26 @@
+/* A Const method cannot assign to an object held in a member. */
+Class Item
+{
+	UInt_64 v
+	Void =(Const Item &o)
+	{
+		this->v = o.v
+	}
+}
+
+Class Box
+{
+	Item item
+	Void Set(Const Item &o) Const
+	{
+		this->item = o
+	}
+}
+
+UInt_8 Main(Const Char_8 *args)
+{
+	Item i
+	Box b
+	b.Set(i)
+	Return 0
+}

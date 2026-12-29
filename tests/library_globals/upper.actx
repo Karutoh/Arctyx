@@ -1,0 +1,10 @@
+Class Upper
+{
+	UInt_64 v
+	Upper()
+	{
+		this->v = base.v + 10
+	}
+}
+
+Upper upper

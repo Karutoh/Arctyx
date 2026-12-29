@@ -1,0 +1,29 @@
+/* A class #If may use SizeOf of that class after the fields before the #If. */
+Class Box
+{
+	UInt_64 a
+	UInt_64 b
+
+	#If (SizeOf(Box) == 24)
+	{
+		UInt_64 Wide()
+		{
+			Return 1
+		}
+	}
+	#Else
+	{
+		UInt_64 Wide()
+		{
+			Return 0
+		}
+	}
+}
+
+UInt_8 Main(Const Char_8 *args)
+{
+	Box box
+	If (box.Wide() != 1)
+		Return 1
+	Return 0
+}

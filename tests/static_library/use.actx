@@ -1,0 +1,65 @@
+Class Animal
+{
+	UInt_64 tag
+
+	Animal()
+	{
+		this->tag = 5
+	}
+
+	Virt UInt_64 Tag()
+	{
+		Return this->tag
+	}
+}
+
+Class Dog : Animal
+{
+	Virt UInt_64 Tag()
+	{
+		Return this->tag + 1
+	}
+}
+
+UInt_8 Main(Const Char_8 *args)
+{
+	Const Char_8 *own = "zulu"
+	If (own[0] != 'z')
+		Return 1
+	If (AddOne(41) != 42)
+		Return 2
+	If (Bump() != 8)
+		Return 3
+	If (g_counter != 8)
+		Return 4
+	g_counter = 20
+	If (Bump() != 21)
+		Return 5
+	Const Char_8 *na = NameA()
+	If (na[0] != 'a')
+		Return 6
+	Const Char_8 *nb = NameB()
+	If (nb[0] != 'b')
+		Return 7
+	If (SquareArea(6) != 36)
+		Return 8
+	Dog d
+	Animal *p = &d
+	If (p->Tag() != 6)
+		Return 9
+	Tick()
+	If (Tick() != 102)
+		Return 10
+	If (AddTwo(3) != 5)
+		Return 11
+	If (g_counter != 22)
+		Return 12
+	UInt_64 *nine = AllocNine()
+	If (*nine != 9)
+		Return 13
+	Del nine
+	UInt_64 x, y = Pair(3, 4)
+	If (x != 3 || y != 4)
+		Return 14
+	Return 0
+}

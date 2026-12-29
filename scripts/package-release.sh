@@ -60,7 +60,7 @@ if [[ $arch_plugins -eq 0 || $lang_plugins -eq 0 ]]; then
 fi
 
 shopt -s nullglob
-for heap in "$source_dir"/Heap*.arc; do
+for heap in "$source_dir"/Heap*.actx; do
 	cp -a "$heap" "$stage_dir/"
 done
 shopt -u nullglob

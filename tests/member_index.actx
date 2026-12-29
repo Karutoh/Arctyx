@@ -1,0 +1,72 @@
+Class Item
+{
+	UInt_64 v
+
+	UInt_64 Get()
+	{
+		Return this->v
+	}
+}
+
+Class Items
+{
+	Item items[3]
+
+	Item &[](UInt_64 i)
+	{
+		Return this->items[i]
+	}
+}
+
+Class Nums
+{
+	UInt_64 n[3]
+
+	UInt_64 &[](UInt_64 i)
+	{
+		Return this->n[i]
+	}
+}
+
+Class Slots
+{
+	UInt_64 n[3]
+
+	UInt_64 *[](UInt_64 i)
+	{
+		Return &this->n[i]
+	}
+}
+
+Class Owner
+{
+	Items items
+	Nums nums
+	Slots slots
+}
+
+UInt_8 Main(Const Char_8 *args)
+{
+	Owner o
+	Owner *p = &o
+	o.items[1].v = 4
+	Item item
+	item.v = 5
+	p->items[2] = item
+	If (o.items.items[1].v != 4 || p->items[2].Get() != 5)
+		Return 1
+	o.nums[1] = 6
+	o.nums[1] += 2
+	p->nums[1]++
+	If (o.nums[1] != 9 || o.nums.n[1] != 9)
+		Return 2
+	p->slots[2] = 3
+	If (o.slots[2] != 3)
+		Return 3
+	Nums n
+	n[0] = 1
+	n[0]++
+	If (n[0] != 2)
+		Return 4
+	Return 0
+}

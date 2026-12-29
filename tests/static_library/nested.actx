@@ -1,0 +1,5 @@
+UInt_64 AddTwo(UInt_64 n)
+{
+	g_counter = g_counter + 1
+	Return AddOne(AddOne(n))
+}

@@ -1,4 +1,4 @@
-#include "alias_owner.arc"
+#include "alias_owner.actx"
 
 Alias Slot64 = Slot<UInt_64>
 

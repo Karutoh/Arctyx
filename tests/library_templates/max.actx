@@ -1,0 +1,6 @@
+T Max<T>(T a, T b)
+{
+	If (a > b)
+		Return a
+	Return b
+}

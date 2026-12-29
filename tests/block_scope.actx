@@ -1,0 +1,106 @@
+Static UInt_64 gone = 0
+Static UInt_64 step = 0
+Class Item
+{
+	UInt_64 v
+	Item(UInt_64 n)
+	{
+		this->v = n
+	}
+	~Item()
+	{
+		gone += this->v
+	}
+}
+Void Bump(UInt_64 n)
+{
+	step = step * 10 + n
+}
+UInt_64 Early(UInt_64 n)
+{
+	Item o(100)
+	{
+		Item a(10)
+		{
+			Item b(1)
+			If (n == 1)
+				Return 5
+		}
+		If (gone != 1)
+			Return 6
+	}
+	Return 7
+}
+UInt_8 Main(Const Char_8 *args)
+{
+	{
+		Item a(1)
+		Defer Bump(1)
+		Bump(2)
+	}
+	If (gone != 1 || step != 21)
+		Return 1
+	{
+		Item a(2)
+		{
+			Item a(4)
+		}
+		If (gone != 5)
+			Return 2
+	}
+	If (gone != 7)
+		Return 3
+	gone = 0
+	If (Early(1) != 5 || gone != 111)
+		Return 4
+	gone = 0
+	If (Early(0) != 7 || gone != 111)
+		Return 5
+	gone = 0
+	For (UInt_64 i = 0; i < 4; ++i)
+	{
+		Item keep(1)
+		{
+			Item in(10)
+			If (i == 1)
+				Continue
+			If (i == 2)
+				Break
+		}
+		Item late(100)
+	}
+	If (gone != 133)
+		Return 6
+	gone = 0
+	Switch (step)
+	{
+		Case 21:
+		{
+			Item s(3)
+			Break
+		}
+		Case 22:
+			gone = 50
+	}
+	If (gone != 3)
+		Return 7
+	Switch (step)
+	{
+		Case 21: {
+			Item s(3)
+		}
+		If (gone != 6)
+			Return 8
+		Break
+		Default:
+			gone = 50
+	}
+	If (gone != 6)
+		Return 9
+	{ Item one(1) }
+	If (gone != 7)
+		Return 10
+	{
+	}
+	Return 0
+}

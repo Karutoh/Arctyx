@@ -1,0 +1,102 @@
+Static UInt_64 made = 0
+Class Item
+{
+	UInt_64 v
+	Item *next
+	Item()
+	{
+		this->v = 1
+		this->next = Null
+	}
+	Item *Self()
+	{
+		Return this
+	}
+	Item *Next() Const
+	{
+		Return this->next
+	}
+	Item &Ref()
+	{
+		Return *this
+	}
+	Void Set(UInt_64 n)
+	{
+		this->v = n
+	}
+	UInt_64 Get() Const
+	{
+		Return this->v
+	}
+	Static Item *Pick(Item *a, Item *b, UInt_64 which)
+	{
+		If (which == 0)
+			Return a
+		Return b
+	}
+}
+Namespace Util
+{
+	Item *Same(Item *p)
+	{
+		Return p
+	}
+}
+Item *Find(Item *p)
+{
+	Return p
+}
+Const Item *Look(Item *p)
+{
+	Return p
+}
+Item *None()
+{
+	Return Null
+}
+UInt_8 Main(Const Char_8 *args)
+{
+	Item a
+	Item b
+	a.next = &b
+	a.v = 5
+	b.v = 7
+	Item *p = Find(&a)
+	If (p->v != 5)
+		Return 1
+	If (Find(&a)->v != 5)
+		Return 2
+	If (a.Self()->v != 5)
+		Return 3
+	If (a.Next()->v != 7)
+		Return 4
+	If (a.Self()->Next()->v != 7)
+		Return 5
+	Find(&a)->Set(9)
+	If (a.v != 9)
+		Return 6
+	If (Find(&b)->Get() != 7)
+		Return 7
+	If (None() != Null)
+		Return 8
+	p = Item::Pick(&a, &b, 1)
+	If (p->v != 7)
+		Return 9
+	If (Util::Same(&b)->v != 7)
+		Return 10
+	Const Item *c = Look(&b)
+	If (c->v != 7)
+		Return 11
+	Find(&a)->v = 11
+	If (a.v != 11)
+		Return 12
+	p = a.Next()
+	If (p != &b)
+		Return 13
+	If (a.Self() != &a)
+		Return 14
+	a.Self()->next = Null
+	If (a.next != Null)
+		Return 15
+	Return 0
+}

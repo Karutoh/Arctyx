@@ -1,4 +1,4 @@
-#include "symbol_fallback_ns_unit.arc"
+#include "symbol_fallback_ns_unit.actx"
 
 UInt_8 Main(Const Char_8 *args)
 {

@@ -92,6 +92,9 @@ public:
 	/// Record one concatenated source line (call once per emitted `\n` line).
 	void MapConcatLine(ehs::UInt_32 fileIndex, ehs::UInt_32 origLine);
 
+	/// Insert a concatenated source line before 0-based index `at`.
+	void InsertConcatLine(ehs::UInt_32 at, ehs::UInt_32 fileIndex, ehs::UInt_32 origLine);
+
 	/// Map 1-based concatenated line → file index + original 1-based line.
 	bool ResolveConcatLine(ehs::UInt_32 concatLine, ehs::UInt_32 &fileIndex, ehs::UInt_32 &origLine) const;
 
@@ -112,5 +115,5 @@ public:
 	bool Empty() const;
 
 	/// Build DWARF 4 sections. textVA is the linked VA of .text byte 0.
-	DwarfSections EmitDwarf4(ehs::UInt_64 textVA) const;
+	DwarfSections EmitDwarf4(ehs::UInt_64 textVA, bool aarch64 = false) const;
 };

@@ -1,0 +1,135 @@
+/* Else If is a condition like ElIf, and a body may be one statement on the same or the next line. */
+UInt_64 F(UInt_64 n)
+{
+	Return n
+}
+
+UInt_64 Braces(UInt_64 z)
+{
+	UInt_64 r = 0
+	If (z == 1)
+	{
+		r = 1
+	}
+	Else If (z == 2)
+	{
+		r = 2
+	}
+	Else
+	{
+		r = 3
+	}
+	Return r
+}
+
+UInt_64 KandR(UInt_64 z)
+{
+	UInt_64 r = 9
+	If (z == 1) {
+		r = 1
+	} Else If (z == 2) {
+		r = 2
+	}
+	Return r
+}
+
+UInt_64 OneLine(UInt_64 z)
+{
+	UInt_64 r = 9
+	If (z == 1) { r = 1 }
+	ElIf (z == 2) { r = 0; r += 2 }
+	Else { r = 3 }
+	Return r
+}
+
+UInt_64 KandRElse(UInt_64 z)
+{
+	UInt_64 r = 9
+	If (z == 1) {
+		r = 1
+	} Else {
+		If (z == 2) {
+			r = 2
+		} Else {
+			r = 3
+		}
+	}
+	Return r
+}
+
+UInt_64 NoBraces(UInt_64 z)
+{
+	UInt_64 r = 0
+	If (z == 1)
+		r = 1
+	Else If (z == 2)
+		r = 2
+	ElIf (z == 3)
+		r = 3
+	Else
+		r = 4
+	Return r
+}
+
+UInt_64 SameLine(UInt_64 z)
+{
+	UInt_64 r = 0
+	If (z == 1) r = F(1)
+	Else If (F(z) == F(2)) r = F(2)
+	Else r = F(3)
+	Return r
+}
+
+UInt_64 Nested(UInt_64 z)
+{
+	UInt_64 r = 0
+	If (z < 3)
+		If (z == 1)
+			r = 1
+		Else
+			r = 2
+	Else
+		For (UInt_64 i = 0; i < z; ++i)
+			If (i != 1)
+				r += 1
+	Return r
+}
+
+UInt_64 ElseNested(UInt_64 z)
+{
+	UInt_64 r = 0
+	If (z == 1)
+		r = 1
+	Else
+		If (z == 2)
+			r = 2
+	Return r
+}
+
+UInt_64 Digits(UInt_64 a, UInt_64 b, UInt_64 c)
+{
+	Return a * 100 + b * 10 + c
+}
+
+UInt_8 Main(Const Char_8 *args)
+{
+	If (Digits(Braces(1), Braces(2), Braces(3)) != 123)
+		Return 1
+	If (Digits(KandR(1), KandR(2), KandR(3)) != 129)
+		Return 2
+	If (Digits(NoBraces(1), NoBraces(2), NoBraces(3)) != 123)
+		Return 3
+	If (NoBraces(4) != 4)
+		Return 4
+	If (Digits(SameLine(1), SameLine(2), SameLine(3)) != 123)
+		Return 5
+	If (Digits(Nested(1), Nested(2), Nested(4)) != 123)
+		Return 6
+	If (Digits(ElseNested(1), ElseNested(2), ElseNested(3)) != 120)
+		Return 7
+	If (Digits(OneLine(1), OneLine(2), OneLine(3)) != 123)
+		Return 8
+	If (Digits(KandRElse(1), KandRElse(2), KandRElse(3)) != 123)
+		Return 9
+	Return 0
+}

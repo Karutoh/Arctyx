@@ -1,0 +1,214 @@
+/* Assigning to an object held in a member runs the class's assignment, and reading one copies it. */
+Static SInt_64 alive = 0
+
+Class Item
+{
+	UInt_64 pad
+	UInt_64 v
+	UInt_64 sets
+
+	Item()
+	{
+		this->pad = 0
+		this->v = 0
+		this->sets = 0
+		alive += 1
+	}
+
+	Item(UInt_64 n)
+	{
+		this->pad = 0
+		this->v = n
+		this->sets = 0
+		alive += 1
+	}
+
+	Item(Const Item &o)
+	{
+		this->pad = 0
+		this->v = o.v
+		this->sets = 0
+		alive += 1
+	}
+
+	~Item()
+	{
+		alive -= 1
+	}
+
+	Void =(Const Item &o)
+	{
+		this->v = o.v
+		this->sets = this->sets + 1
+	}
+
+	Void +=(UInt_64 n)
+	{
+		this->v = this->v + n
+	}
+}
+
+Class Plain
+{
+	UInt_64 a
+	UInt_64 b
+	UInt_64 c
+}
+
+Class Box
+{
+	UInt_64 pad
+	Item item
+	Plain plain
+
+	Box()
+	{
+		this->pad = 77
+	}
+
+	Void SetThis(Const Item &o)
+	{
+		this->item = o
+	}
+
+	Void SetBare(Const Item &o)
+	{
+		item = o
+	}
+
+	Item Get()
+	{
+		Return this->item
+	}
+
+	Item GetBare()
+	{
+		Return item
+	}
+}
+
+Class Outer
+{
+	UInt_64 pad
+	Box box
+}
+
+Item Make(UInt_64 n)
+{
+	Item r(n)
+	Return r
+}
+
+UInt_64 Read(Const Item &o)
+{
+	Return o.v
+}
+
+UInt_8 Check()
+{
+	Item five(5)
+	Box a
+	a.item = five
+	If (a.item.v != 5)
+		Return 1
+	If (a.item.sets != 1)
+		Return 2
+	If (a.pad != 77)
+		Return 3
+
+	Item six(6)
+	a.SetThis(six)
+	If (a.item.v != 6)
+		Return 4
+	a.SetBare(five)
+	If (a.item.v != 5)
+		Return 5
+
+	a.item = Make(8)
+	If (a.item.v != 8)
+		Return 6
+
+	Item x = a.item
+	If (x.v != 8)
+		Return 7
+	Item y(a.item)
+	If (y.v != 8)
+		Return 8
+	y = five
+	x = y
+	If (x.v != 5)
+		Return 9
+	If (a.item.v != 8)
+		Return 10
+
+	Box b
+	b.item = a.item
+	If (b.item.v != 8)
+		Return 11
+
+	/* Returning a member copies it and leaves the member as it was. */
+	Item g = a.Get()
+	Item h = a.GetBare()
+	If (g.v + h.v != 16)
+		Return 12
+	If (a.item.v != 8)
+		Return 13
+
+	Outer o
+	o.box.item = six
+	If (o.box.item.v != 6)
+		Return 14
+	If (Read(o.box.item) != 6)
+		Return 15
+
+	Box many[2]
+	many[1].item = five
+	If (many[1].item.v != 5)
+		Return 16
+	If (many[0].item.v != 0)
+		Return 17
+
+	a.item += 4
+	If (a.item.v != 12)
+		Return 18
+
+	Item arr[3]
+	arr[1] = five
+	a.item = arr[1]
+	If (a.item.v != 5 || arr[0].v != 0 || arr[2].v != 0)
+		Return 20
+
+	Plain p
+	p.a = 1
+	p.b = 2
+	p.c = 3
+	a.plain = p
+	If (a.plain.a * 100 + a.plain.b * 10 + a.plain.c != 123)
+		Return 19
+	Return 0
+}
+
+/* Each object is constructed and destroyed once. */
+Void Balance()
+{
+	Item five(5)
+	Box a
+	a.item = five
+	Item x = a.item
+	Item y(a.item)
+	Item g = a.Get()
+	Item h = a.GetBare()
+	a.item = x
+	a.item += 4
+	Item arr[3]
+	arr[1] = five
+	a.item = arr[1]
+}
+
+UInt_8 Main(Const Char_8 *args)
+{
+	Balance()
+	If (alive != 0)
+		Return 50
+	Return Check()
+}

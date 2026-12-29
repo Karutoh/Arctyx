@@ -30,7 +30,8 @@ static void AppendDwarfElfSections(ELF &executable, const Compiler &compiler, eh
 	if (!compiler.IsDebugEnabled() || compiler.GetDebugInfo().Empty())
 		return;
 
-	DwarfSections dwarf = compiler.GetDebugInfo().EmitDwarf4(textVA);
+	DwarfSections dwarf = compiler.GetDebugInfo().EmitDwarf4(textVA,
+			compiler.GetArchitecture() && compiler.GetArchitecture()->IsAArch64());
 
 	// fileOffset 0 → serializer packs after previous section contents (after .symtab).
 	auto addDebug = [&](const ehs::Str_8 &name, const ehs::Vector<ehs::Byte> &bytes)
@@ -171,10 +172,12 @@ static bool FindImportVarIat(const ehs::Array<ehs::Str_8> *names, const ehs::Arr
 	return false;
 }
 
-static void ApplyRelocs(ehs::Vector<ehs::Byte> &text, ehs::UInt_64 unitTextBase, const ehs::Array<Relocation> &relocs,
+/* Returns false when any symbol is missing; every missing one is reported. */
+static bool ApplyRelocs(ehs::Vector<ehs::Byte> &text, ehs::UInt_64 unitTextBase, const ehs::Array<Relocation> &relocs,
 	const ehs::Array<Symbol> &linkedSymbols, ehs::UInt_64 textVA, ehs::UInt_64 dataVA, bool aarch64,
 	const ehs::Array<ehs::Str_8> *importVarNames = nullptr, const ehs::Array<ehs::UInt_64> *importVarIats = nullptr)
 {
+	bool resolved = true;
 	for (ehs::UInt_64 i = 0; i < relocs.Size(); ++i)
 	{
 		const Relocation &reloc = relocs[i];
@@ -182,6 +185,7 @@ static void ApplyRelocs(ehs::Vector<ehs::Byte> &text, ehs::UInt_64 unitTextBase,
 		if (!FindLinkedSymbol(linkedSymbols, reloc.symbolName, target))
 		{
 			ehs::Console::Write_8("Linker Error: unresolved symbol \"" + reloc.symbolName + "\".");
+			resolved = false;
 			continue;
 		}
 
@@ -220,6 +224,7 @@ static void ApplyRelocs(ehs::Vector<ehs::Byte> &text, ehs::UInt_64 unitTextBase,
 				PatchAbs64(text, at, value);
 		}
 	}
+	return resolved;
 }
 
 bool Linker::WriteArclib(const Compiler &compiler, const ehs::Str_8 &path)
@@ -266,6 +271,8 @@ bool Linker::WriteArclib(const Compiler &compiler, const ehs::Str_8 &path)
 	return lib.WriteFile(path);
 }
 
+static bool IsDllImportSymbol(const Symbol &sym);
+
 bool Linker::LinkExecutable(const Compiler &compiler, const ehs::Str_8 &path)
 {
 	TargetOS os = compiler.GetTargetOS();
@@ -274,14 +281,14 @@ bool Linker::LinkExecutable(const Compiler &compiler, const ehs::Str_8 &path)
 		bool hasExtern = false;
 		const ehs::Array<Symbol> *syms = compiler.GetSymbols();
 		for (ehs::UInt_64 i = 0; i < syms->Size(); ++i)
-			if ((*syms)[i].IsExternal() && (*syms)[i].GetParentName().Size())
+			if (IsDllImportSymbol((*syms)[i]))
 				hasExtern = true;
 		const ehs::Array<ArctyxLib> *libs = compiler.GetLibraries();
 		for (ehs::UInt_64 li = 0; !hasExtern && li < libs->Size(); ++li)
 		{
 			const ehs::Array<Symbol> &ls = (*libs)[li].GetSymbols();
 			for (ehs::UInt_64 i = 0; i < ls.Size(); ++i)
-				if (ls[i].IsExternal() && ls[i].GetParentName().Size())
+				if (IsDllImportSymbol(ls[i]))
 					hasExtern = true;
 		}
 		ehs::Console::Write_8(hasExtern
@@ -341,7 +348,7 @@ bool Linker::LinkElf64(const Compiler &compiler, const ehs::Str_8 &path)
 	ehs::Vector<ehs::Byte> data;
 	ehs::Array<Symbol> linkedSymbols;
 
-	// .data: libraries first so absolute addresses baked at 0x402000 stay valid.
+	// .data: libraries first, then this unit.
 	ehs::Vector<ehs::UInt_64> libDataBases;
 	for (ehs::UInt_64 li = 0; li < libraries->Size(); ++li)
 	{
@@ -369,7 +376,7 @@ bool Linker::LinkElf64(const Compiler &compiler, const ehs::Str_8 &path)
 		for (ehs::UInt_64 i = 0; i < syms.Size(); ++i)
 		{
 			Symbol sym = syms[i];
-			if (sym.IsExternal() && sym.GetParentName().Size())
+			if (IsDllImportSymbol(sym))
 				continue;
 			if (sym.GetType() == SymbolType::FUNCTION || sym.GetType() == SymbolType::CONSTRUCTOR || sym.GetType() == SymbolType::DESTRUCTOR)
 				sym.SetAddress(libTextBases[li] + sym.GetAddress());
@@ -409,39 +416,15 @@ bool Linker::LinkElf64(const Compiler &compiler, const ehs::Str_8 &path)
 
 	constexpr ehs::UInt_64 textFileOff = 0x1000;
 	constexpr ehs::UInt_64 textVA = 0x401000;
-	constexpr ehs::UInt_64 bakedDataVA = 0x402000;
-	const ehs::UInt_64 userDataSize = data.Size();
 	// Keep .data off the executable pages when .text grows past 4KiB.
 	const ehs::UInt_64 dataVA = (textVA + text.Size() + 0xFFFull) & ~0xFFFull;
 
 	const bool aarch64 = compiler.GetArchitecture() && compiler.GetArchitecture()->IsAArch64();
-	ApplyRelocs(text, mainTextBase, *compiler.GetRelocs(), linkedSymbols, textVA, dataVA, aarch64);
+	bool resolved = ApplyRelocs(text, mainTextBase, *compiler.GetRelocs(), linkedSymbols, textVA, dataVA, aarch64);
 	for (ehs::UInt_64 li = 0; li < libraries->Size(); ++li)
-		ApplyRelocs(text, libTextBases[li], (*libraries)[li].GetRelocs(), linkedSymbols, textVA, dataVA, aarch64);
-
-	if (!aarch64 && dataVA != bakedDataVA && userDataSize)
-	{
-		const ehs::UInt_64 oldEnd = bakedDataVA + userDataSize;
-		const ehs::UInt_64 textEnd = textVA + text.Size();
-		const ehs::SInt_64 delta = (ehs::SInt_64)dataVA - (ehs::SInt_64)bakedDataVA;
-		for (ehs::UInt_64 i = 0; i + 8 <= text.Size(); ++i)
-		{
-			ehs::UInt_64 v = 0;
-			for (ehs::UInt_32 b = 0; b < 8; ++b)
-				v |= ((ehs::UInt_64)text[i + b]) << (8 * b);
-			/* FnAddr ABS64 values live in .text; once .text grows past 4KiB they
-			 * overlap the historical baked .data window (0x402000..) and must
-			 * not be treated as data pointers. */
-			if (v >= textVA && v < textEnd)
-				continue;
-			if (v < bakedDataVA || v >= oldEnd)
-				continue;
-			ehs::UInt_64 nv = (ehs::UInt_64)((ehs::SInt_64)v + delta);
-			for (ehs::UInt_32 b = 0; b < 8; ++b)
-				text[i + b] = (ehs::Byte)((nv >> (8 * b)) & 0xFF);
-			i += 7;
-		}
-	}
+		resolved = ApplyRelocs(text, libTextBases[li], (*libraries)[li].GetRelocs(), linkedSymbols, textVA, dataVA, aarch64) && resolved;
+	if (!resolved)
+		return false;
 
 	ehs::UInt_16 elfArch = (compiler.GetArchitecture() && compiler.GetArchitecture()->GetElfMachine())
 		? compiler.GetArchitecture()->GetElfMachine() : ELF_ARCH_X86_64;
@@ -573,8 +556,12 @@ static bool IsCompilerVTableSymbolName(const ehs::Str_8 &name)
 
 static bool IsDllImportSymbol(const Symbol &sym)
 {
-	// Extern "lib…" sets IsExternal + parentName (library id). Inheritance uses parentName only.
+	// Extern "lib…" sets IsExternal + parentName (library id).
 	if (!sym.IsExternal() || !sym.GetParentName().Size())
+		return false;
+	/* The parent name of an imported type is its base class, not a library. */
+	if (sym.GetType() == SymbolType::CLASS || sym.GetType() == SymbolType::STRUCTURE ||
+		sym.GetType() == SymbolType::MEMBER)
 		return false;
 	/* Enum / Const immediates live in library metadata, not as DLL exports. */
 	if (sym.GetType() == SymbolType::VARIABLE &&
@@ -745,22 +732,6 @@ static bool PeLiteralName(const ehs::Str_8 &name)
 {
 	return name.Size() >= 5 && name[0] == '$' && name[1] == 'l' && name[2] == 'i' && name[3] == 't' &&
 		name[4] == '.';
-}
-
-static bool HideSharedExport(const Symbol &sym)
-{
-	if (sym.IsPrivate())
-		return true;
-	ehs::Str_8 name = sym.GetName();
-	if (name.Size() >= 8 && name[0] == '$' && name[1] == 's' && name[2] == 't' && name[3] == 'a' &&
-		name[4] == 't' && name[5] == 'i' && name[6] == 'c' && name[7] == '.')
-		return true;
-	if (!sym.IsStatic())
-		return false;
-	for (ehs::UInt_64 i = 0; i < name.Size(); ++i)
-		if (name[i] == '.')
-			return false;
-	return true;
 }
 
 static int PeNameCmp(const ehs::Str_8 &a, const ehs::Str_8 &b)
@@ -986,7 +957,7 @@ bool Linker::LinkPe64(const Compiler &compiler, const ehs::Str_8 &path)
 			if (sym.GetType() == SymbolType::VARIABLE &&
 				sym.GetAddress() == 18446744073709551615ull)
 				continue;
-			if (PeLiteralName(sym.GetName()) || HideSharedExport(sym))
+			if (PeLiteralName(sym.GetName()) || sym.IsHiddenFromShared())
 				continue;
 			exportIdx.Push(i);
 		}
@@ -1107,7 +1078,8 @@ bool Linker::LinkPe64(const Compiler &compiler, const ehs::Str_8 &path)
 	DwarfSections dwarf;
 	const bool haveDwarf = compiler.IsDebugEnabled() && !compiler.GetDebugInfo().Empty();
 	if (haveDwarf)
-		dwarf = compiler.GetDebugInfo().EmitDwarf4(textVAEarly);
+		dwarf = compiler.GetDebugInfo().EmitDwarf4(textVAEarly,
+			compiler.GetArchitecture() && compiler.GetArchitecture()->IsAArch64());
 
 	const ehs::UInt_32 dataSizePreview = (ehs::UInt_32)data.Size();
 	const bool guiSubsystem = compiler.IsGuiSubsystem();
@@ -1130,7 +1102,7 @@ bool Linker::LinkPe64(const Compiler &compiler, const ehs::Str_8 &path)
 	ehs::UInt_32 rdataVirt = AlignUp32(rdataSize ? rdataSize : 1, sectAlign);
 	const ehs::UInt_32 rdataRaw = AlignUp32(rdataSize ? rdataSize : 1, fileAlign);
 
-	// Small images keep .data at RVA 0x5000 (GetDataBaseVA). Larger images place
+	// Small images keep .data at RVA 0x5000. Larger images place
 	// .data on the next section page; ApplyRelocs writes the real data VA.
 	ehs::UInt_32 dataRva = 0x5000;
 	if (rdataRva + rdataVirt > dataRva)
@@ -1236,11 +1208,13 @@ bool Linker::LinkPe64(const Compiler &compiler, const ehs::Str_8 &path)
 
 	const ehs::UInt_64 textVA = imageBase + textRva;
 	const ehs::UInt_64 dataVA = imageBase + dataRva;
-	ApplyRelocs(text, mainTextBase, *compiler.GetRelocs(), linkedSymbols, textVA, dataVA, aarch64,
+	bool resolved = ApplyRelocs(text, mainTextBase, *compiler.GetRelocs(), linkedSymbols, textVA, dataVA, aarch64,
 		&importVarNames, &importVarIats);
 	for (ehs::UInt_64 li = 0; li < libraries->Size(); ++li)
-		ApplyRelocs(text, libTextBases[li], (*libraries)[li].GetRelocs(), linkedSymbols, textVA, dataVA, aarch64,
-			&importVarNames, &importVarIats);
+		resolved = ApplyRelocs(text, libTextBases[li], (*libraries)[li].GetRelocs(), linkedSymbols, textVA, dataVA, aarch64,
+			&importVarNames, &importVarIats) && resolved;
+	if (!resolved)
+		return false;
 
 	ehs::Vector<ehs::Byte> relocBytes;
 	ehs::UInt_32 relocRva = 0;
@@ -1328,10 +1302,6 @@ bool Linker::LinkPe64(const Compiler &compiler, const ehs::Str_8 &path)
 		coffStrings[2] = (ehs::Byte)((strSize >> 16) & 0xFF);
 		coffStrings[3] = (ehs::Byte)((strSize >> 24) & 0xFF);
 	}
-
-	// Absolute data addresses in Windows libs were baked for Linux 0x402000 — Windows Console
-	// uses lea of locals / GetStdHandle; string literals use GetDataBaseVA. Ensure compiler
-	// data base for Windows matches PE data VA when compiling. (Handled below if needed.)
 
 	ehs::UInt_32 debugRawTotal = 0;
 	if (haveDwarf)

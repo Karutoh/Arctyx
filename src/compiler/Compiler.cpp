@@ -79,7 +79,7 @@ Compiler::Compiler(Compiler &&other) noexcept
 	: architecture(other.architecture), language(other.language), entryPointId(other.entryPointId),
 	entryPointName((ehs::Str_8 &&)other.entryPointName), sourcePath((ehs::Str_8 &&)other.sourcePath),
 	sourceRequest((ehs::Str_8 &&)other.sourceRequest),
-	heapPath((ehs::Str_8 &&)other.heapPath), targetOs(other.targetOs), mode(other.mode),
+	heapPath((ehs::Str_8 &&)other.heapPath), libraryName((ehs::Str_8 &&)other.libraryName), targetOs(other.targetOs), mode(other.mode),
 	debugEnabled(other.debugEnabled), guiSubsystem(other.guiSubsystem), debugInfo((DebugInfo &&)other.debugInfo),
 	globalSymbols((ehs::Array<Symbol> &&)other.globalSymbols),
 	symbolIndex(other.symbolIndex), shortNameIndex(other.shortNameIndex),
@@ -87,7 +87,7 @@ Compiler::Compiler(Compiler &&other) noexcept
 	libraries((ehs::Array<ArctyxLib> &&)other.libraries),
 	linkLibraries((ehs::Array<ehs::Str_8> &&)other.linkLibraries), relocs((ehs::Array<Relocation> &&)other.relocs),
 	libraryTextSize(other.libraryTextSize), libraryDataSize(other.libraryDataSize),
-	templateSource((ehs::Str_8 &&)other.templateSource)
+	templateSource((ehs::Str_8 &&)other.templateSource), failed(other.failed)
 {
 	other.architecture = nullptr;
 	other.language = nullptr;
@@ -101,12 +101,12 @@ Compiler::Compiler(Compiler &&other) noexcept
 Compiler::Compiler(const Compiler &other)
 	: architecture(other.architecture), language(other.language), entryPointId(other.entryPointId),
 	entryPointName(other.entryPointName), sourcePath(other.sourcePath), sourceRequest(other.sourceRequest),
-	heapPath(other.heapPath),
+	heapPath(other.heapPath), libraryName(other.libraryName),
 	targetOs(other.targetOs), mode(other.mode), debugEnabled(other.debugEnabled), guiSubsystem(other.guiSubsystem), debugInfo(other.debugInfo),
 	globalSymbols(other.globalSymbols), symbolIndex(other.symbolIndex), shortNameIndex(other.shortNameIndex),
 	sections(other.sections), includedIds(other.includedIds),
 	libraries(other.libraries), linkLibraries(other.linkLibraries), relocs(other.relocs), libraryTextSize(other.libraryTextSize),
-	libraryDataSize(other.libraryDataSize), templateSource(other.templateSource)
+	libraryDataSize(other.libraryDataSize), templateSource(other.templateSource), failed(other.failed)
 {
 }
 
@@ -122,6 +122,7 @@ Compiler &Compiler::operator=(Compiler &&other) noexcept
 	sourcePath = (ehs::Str_8 &&)other.sourcePath;
 	sourceRequest = (ehs::Str_8 &&)other.sourceRequest;
 	heapPath = (ehs::Str_8 &&)other.heapPath;
+	libraryName = (ehs::Str_8 &&)other.libraryName;
 	targetOs = other.targetOs;
 	mode = other.mode;
 	debugEnabled = other.debugEnabled;
@@ -138,6 +139,7 @@ Compiler &Compiler::operator=(Compiler &&other) noexcept
 	libraryTextSize = other.libraryTextSize;
 	libraryDataSize = other.libraryDataSize;
 	templateSource = (ehs::Str_8 &&)other.templateSource;
+	failed = other.failed;
 
 	other.architecture = nullptr;
 	other.language = nullptr;
@@ -162,6 +164,7 @@ Compiler &Compiler::operator=(const Compiler &other)
 	sourcePath = other.sourcePath;
 	sourceRequest = other.sourceRequest;
 	heapPath = other.heapPath;
+	libraryName = other.libraryName;
 	targetOs = other.targetOs;
 	mode = other.mode;
 	debugEnabled = other.debugEnabled;
@@ -178,6 +181,7 @@ Compiler &Compiler::operator=(const Compiler &other)
 	libraryTextSize = other.libraryTextSize;
 	libraryDataSize = other.libraryDataSize;
 	templateSource = other.templateSource;
+	failed = other.failed;
 
 	return *this;
 }
@@ -205,6 +209,16 @@ const ehs::Array<Section> *Compiler::GetSections() const
 void Compiler::SetSourcePath(ehs::Str_8 path)
 {
 	sourcePath = (ehs::Str_8 &&)path;
+}
+
+void Compiler::SetLibraryName(ehs::Str_8 name)
+{
+	libraryName = (ehs::Str_8 &&)name;
+}
+
+ehs::Str_8 Compiler::GetLibraryName() const
+{
+	return libraryName;
 }
 
 ehs::Str_8 Compiler::GetSourcePath() const
@@ -329,6 +343,22 @@ bool Compiler::AddSymbol(Symbol symbol)
 		/* A local definition replaces an earlier shared-library or Extern import. */
 		if (globalSymbols[*existing].IsExternal() && !symbol.IsExternal())
 		{
+			/* Instantiating a library class re-parses its fields. Keep the imported layout. */
+			const Symbol &imported = globalSymbols[*existing];
+			if (symbol.GetType() == SymbolType::MEMBER)
+			{
+				symbol.SetAddress(imported.GetAddress());
+				if (imported.GetSize())
+					symbol.SetSize(imported.GetSize());
+				if (imported.IsArray())
+					symbol.SetArray(true);
+				if (symbol.GetReturnKind() == ReturnKind::UNKNOWN &&
+					imported.GetReturnKind() != ReturnKind::UNKNOWN)
+					symbol.SetReturnKind(imported.GetReturnKind());
+			}
+			else if ((symbol.GetType() == SymbolType::CLASS || symbol.GetType() == SymbolType::STRUCTURE) &&
+				imported.GetSize())
+				symbol.SetSize(imported.GetSize());
 			globalSymbols[*existing] = symbol;
 			return true;
 		}
@@ -418,32 +448,115 @@ const ehs::Array<ehs::Str_8> &Compiler::GetLinkLibraries() const
 	return linkLibraries;
 }
 
-bool Compiler::AddLibrary(ArctyxLib lib)
-{
-	libraryTextSize += lib.GetText().Size();
-	libraryDataSize += lib.GetData().Size();
-
-	const ehs::Array<Symbol> &syms = lib.GetSymbols();
-	for (ehs::UInt_64 i = 0; i < syms.Size(); ++i)
-	{
-		Symbol imported = syms[i];
-		if (imported.GetType() != SymbolType::FUNCTION && imported.GetType() != SymbolType::VARIABLE &&
-			imported.GetType() != SymbolType::CONSTRUCTOR && imported.GetType() != SymbolType::DESTRUCTOR)
-			continue;
-
-		imported.SetExternal(true);
-		AddSymbol((Symbol &&)imported);
-	}
-
-	libraries.Push((ArctyxLib &&)lib);
-	return true;
-}
-
 static bool IsCompilerVTableSymbolName(const ehs::Str_8 &name)
 {
 	if (name == "$vtable_init" || name == "$vtables_ready")
 		return true;
 	return name.Size() > 8 && ehs::Str_8(&name[name.Size() - 8], 8) == ".$vtable";
+}
+
+static bool NameStartsWith(const ehs::Str_8 &name, const ehs::Str_8 &prefix)
+{
+	return name.Size() >= prefix.Size() && ehs::Str_8(&name[0], prefix.Size()) == prefix;
+}
+
+/* Names the compiler generates for one unit. Every unit has its own $lit.0 and
+   $vtable_init, so these never refer to another unit's symbol. */
+static bool IsUnitLocalSymbolName(const ehs::Str_8 &name)
+{
+	return NameStartsWith(name, "$lit.") || NameStartsWith(name, "$static.") || IsCompilerVTableSymbolName(name);
+}
+
+/* The $lit. prefix keeps the renamed symbol out of shared exports and metadata. */
+static ehs::Str_8 LibraryLocalName(const ehs::UInt_64 libIndex, const ehs::Str_8 &name)
+{
+	return ehs::Str_8("$lit.lib") + ehs::Str_8::FromNum(libIndex) + "." + name + ".local";
+}
+
+static Symbol RenameSymbol(const Symbol &sym, ehs::Str_8 name)
+{
+	Symbol renamed(sym.GetType(), (ehs::Str_8 &&)name, sym.GetLine());
+	renamed.SetAddress(sym.GetAddress());
+	renamed.SetSize(sym.GetSize());
+	renamed.SetValueType(sym.GetValueType());
+	renamed.SetParentName(sym.GetParentName());
+	for (ehs::UInt_64 i = 0; i < sym.GetParams().Size(); ++i)
+		renamed.AddParam(sym.GetParams()[i]);
+	for (ehs::UInt_64 i = 0; i < sym.GetReturns().Size(); ++i)
+		renamed.AddReturn(sym.GetReturns()[i]);
+	renamed.SetExternal(sym.IsExternal());
+	renamed.SetFlags(sym.GetFlags());
+	renamed.SetReturnKind(sym.GetReturnKind());
+	renamed.SetSlot(sym.GetSlot());
+	return renamed;
+}
+
+bool Compiler::AddLibrary(ArctyxLib lib)
+{
+	libraryTextSize += lib.GetText().Size();
+	libraryDataSize += lib.GetData().Size();
+
+	const ehs::UInt_64 libIndex = libraries.Size();
+	const ehs::Array<Symbol> &syms = lib.GetSymbols();
+	ehs::Array<Symbol> kept;
+	for (ehs::UInt_64 i = 0; i < syms.Size(); ++i)
+	{
+		const bool linkable = syms[i].GetType() == SymbolType::FUNCTION ||
+			syms[i].GetType() == SymbolType::VARIABLE || syms[i].GetType() == SymbolType::CONSTRUCTOR ||
+			syms[i].GetType() == SymbolType::DESTRUCTOR;
+		if (!linkable)
+		{
+			kept.Push(syms[i]);
+			/* The consumer needs the layout of each type. An archive may repeat a type of another one. */
+			if (syms[i].GetType() == SymbolType::CLASS || syms[i].GetType() == SymbolType::STRUCTURE ||
+				syms[i].GetType() == SymbolType::MEMBER)
+			{
+				Symbol imported = syms[i];
+				imported.SetExternal(true);
+				AddSymbol((Symbol &&)imported);
+			}
+			continue;
+		}
+
+		/* Renaming keeps the library bound to its own strings and vtables, and
+		   the consumer never sees them. */
+		if (IsUnitLocalSymbolName(syms[i].GetName()))
+		{
+			kept.Push(RenameSymbol(syms[i], LibraryLocalName(libIndex, syms[i].GetName())));
+			continue;
+		}
+
+		const bool immConst = syms[i].GetType() == SymbolType::VARIABLE &&
+			syms[i].GetAddress() == 18446744073709551615ull;
+
+		/* The library only references this one. Its address belongs to another
+		   archive, so the linker has to find the definition by name. */
+		if (syms[i].IsExternal() && !syms[i].GetParentName().Size() && !immConst)
+			continue;
+
+		kept.Push(syms[i]);
+		Symbol imported = syms[i];
+		if (!immConst)
+			imported.SetExternal(true);
+		AddSymbol((Symbol &&)imported);
+	}
+	lib.GetSymbols() = (ehs::Array<Symbol> &&)kept;
+
+	ehs::Array<Relocation> &libRelocs = lib.GetRelocs();
+	for (ehs::UInt_64 i = 0; i < libRelocs.Size(); ++i)
+		if (IsUnitLocalSymbolName(libRelocs[i].symbolName))
+			libRelocs[i].symbolName = LibraryLocalName(libIndex, libRelocs[i].symbolName);
+
+	libraries.Push((ArctyxLib &&)lib);
+	return true;
+}
+
+/* A symbol with storage or code that a shared library keeps to itself. */
+static bool IsHiddenExport(const Symbol &sym)
+{
+	return (sym.GetType() == SymbolType::FUNCTION || sym.GetType() == SymbolType::CONSTRUCTOR ||
+		sym.GetType() == SymbolType::DESTRUCTOR || sym.GetType() == SymbolType::VARIABLE ||
+		sym.GetType() == SymbolType::METHOD) && sym.IsHiddenFromShared();
 }
 
 bool Compiler::AddSharedLibrary(ArctyxLib lib, ehs::Str_8 soname)
@@ -481,10 +594,14 @@ bool Compiler::AddSharedLibrary(ArctyxLib lib, ehs::Str_8 soname)
 			imported.GetAddress() == 18446744073709551615ull;
 		if (!immConst)
 		{
+			/* The library does not export these, and the loader rejects a program that asks for one. A Priv
+			   name stays known so that a use of it reports why it fails. */
+			if (IsHiddenExport(imported) && !imported.IsPrivate())
+				continue;
 			imported.SetExternal(true);
-			if (imported.GetType() == SymbolType::FUNCTION || imported.GetType() == SymbolType::CONSTRUCTOR ||
+			if (!IsHiddenExport(imported) && (imported.GetType() == SymbolType::FUNCTION || imported.GetType() == SymbolType::CONSTRUCTOR ||
 				imported.GetType() == SymbolType::DESTRUCTOR ||
-				imported.GetType() == SymbolType::VARIABLE || imported.GetType() == SymbolType::METHOD)
+				imported.GetType() == SymbolType::VARIABLE || imported.GetType() == SymbolType::METHOD))
 				imported.SetParentName(soname);
 		}
 		AddSymbol((Symbol &&)imported);
@@ -495,6 +612,11 @@ bool Compiler::AddSharedLibrary(ArctyxLib lib, ehs::Str_8 soname)
 	   Mark exported callables as imports so CollectImage emits PLT thunks
 	   instead of treating the empty library as statically linked code. */
 	ehs::Array<Symbol> &libSyms = lib.GetSymbols();
+	ehs::Array<Symbol> exported;
+	for (ehs::UInt_64 i = 0; i < libSyms.Size(); ++i)
+		if (!IsHiddenExport(libSyms[i]))
+			exported.Push(libSyms[i]);
+	libSyms = (ehs::Array<Symbol> &&)exported;
 	for (ehs::UInt_64 i = 0; i < libSyms.Size(); ++i)
 	{
 		if (libSyms[i].IsExternal())
@@ -545,14 +667,14 @@ const ehs::Str_8 &Compiler::GetTemplateSource() const
 	return templateSource;
 }
 
-ehs::UInt_64 Compiler::GetDataBaseVA() const
+void Compiler::SetFailed()
 {
-	// Platform fixed .data VAs used by the object format linkers.
-	if (targetOs == TargetOS::Windows)
-		return 0x140005000ull + libraryDataSize;
-	if (targetOs == TargetOS::MacOS)
-		return 0x100002000ull + libraryDataSize;
-	return 0x402000ull + libraryDataSize;
+	failed = true;
+}
+
+bool Compiler::HasFailed() const
+{
+	return failed;
 }
 
 void Compiler::AddReloc(Relocation reloc)
@@ -618,6 +740,7 @@ ehs::Vector<ehs::Byte> Compiler::Compile(const ehs::Str_8 &code)
 	libraryTextSize = 0;
 	libraryDataSize = 0;
 	templateSource = {};
+	failed = false;
 
 	if (sourcePath.Size())
 	{

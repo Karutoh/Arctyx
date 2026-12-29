@@ -1,0 +1,12 @@
+UInt_8 Main(Const Char_8 *args)
+{
+	Box<UInt_64> box
+	If (box.Get() != 0)
+		Return 1
+	box.Set(7)
+	If (box.Get() != 7)
+		Return 2
+	If (box.value != 7)
+		Return 3
+	Return 0
+}

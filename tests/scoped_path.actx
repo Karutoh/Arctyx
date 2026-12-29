@@ -1,0 +1,72 @@
+Class In
+{
+	UInt_64 v
+	UInt_64 w
+	In()
+	{
+		this->v = 5
+		this->w = 6
+	}
+	UInt_64 Get()
+	{
+		Return this->v
+	}
+}
+
+Namespace Sp
+{
+	In obj
+	In objs[2]
+	UInt_64 one = 4
+	UInt_64 n[3] = {7, 8, 9}
+
+	UInt_64 Sum()
+	{
+		Return obj.v + n[0] + one
+	}
+}
+
+UInt_64 arr[4] = {1, 2, 3, 4}
+
+UInt_8 Main(Const Char_8 *args)
+{
+	If (Sp::obj.v != 5 || Sp::obj.Get() != 5 || Sp::n[1] != 8 || Sp::one != 4)
+		Return 1
+	Sp::obj.v = 6
+	Sp::obj.v += 6
+	Sp::n[0] = 3
+	Sp::one++
+	If (Sp::Sum() != 20)
+		Return 2
+	UInt_64 i = 1
+	Sp::objs[i].v = 4
+	Sp::n[i + 1] += 3
+	If (Sp::objs[1].Get() != 4 || Sp::objs[0].v != 5 || Sp::n[2] != 12)
+		Return 3
+	In c = Sp::obj
+	c.v = 1
+	If (Sp::obj.v != 12 || c.w != 6)
+		Return 4
+	In *p = &Sp::obj
+	p->v = 2
+	If (Sp::obj.v != 2)
+		Return 5
+
+	/* Pointer arithmetic inside * and before -> or [. */
+	UInt_64 *q = &arr[0]
+	If (*(q + 1) != 2 || *(q + i) * 2 != 4 || (q + 1)[1] != 3)
+		Return 6
+	*(q + 2) = 40
+	*(q + 2) += 2
+	q = &arr[3]
+	If (*(q - 1) != 42)
+		Return 7
+	p = &Sp::objs[0]
+	(p + 1)->v = 8
+	If (Sp::objs[1].v != 8)
+		Return 8
+	UInt_64 a = 3
+	If (a *(i + 1) != 6)
+		Return 9
+	Return 0
+}

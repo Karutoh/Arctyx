@@ -1,0 +1,46 @@
+UInt_64 made = 0
+UInt_64 sum = 1 + 2
+UInt_64 again = sum * 2
+UInt_8 letter = 'A'
+UInt_64 called = Five()
+
+UInt_64 Five()
+{
+	Return 5
+}
+
+Class Item
+{
+	UInt_64 v
+	Item()
+	{
+		made += 1
+	}
+}
+
+Class User
+{
+	Static UInt_64 count = 3 * 4
+	UInt_64 v
+	User()
+	{
+		Static Item item
+		this->v = made
+	}
+}
+
+UInt_8 Main(Const Char_8 *args)
+{
+	If (sum != 3 || again != 6 || letter != 65 || called != 5)
+		Return 1
+	If (User.count != 12)
+		Return 2
+	/* The Static of the constructor is built when a constructor first runs. */
+	If (made != 0)
+		Return 3
+	User a
+	User b
+	If (made != 1 || b.v != 1)
+		Return 4
+	Return 0
+}

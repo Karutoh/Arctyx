@@ -1,0 +1,51 @@
+Class Box
+{
+	UInt_64 v
+
+	Box()
+	{
+		this->v = 0
+	}
+}
+
+Class Bag
+{
+	UInt_64 *slots[2]
+	Box *objs[1]
+}
+
+UInt_64 *gptrs[2]
+
+UInt_8 Main(Const Char_8 *args)
+{
+	UInt_64 a = 1
+	UInt_64 b = 2
+	UInt_64 *ptrs[2]
+	ptrs[0] = &a
+	ptrs[1] = &b
+	If (*ptrs[0] != 1 || *ptrs[1] != 2)
+		Return 1
+	If (SizeOf(ptrs) != 16)
+		Return 2
+	gptrs[0] = &a
+	If (*gptrs[0] != 1)
+		Return 3
+	Bag bag
+	bag.slots[0] = &b
+	If (*bag.slots[0] != 2)
+		Return 4
+	Box one
+	one.v = 5
+	Box *locals[1]
+	locals[0] = &one
+	If (locals[0]->v != 5)
+		Return 5
+	bag.objs[0] = &one
+	If (bag.objs[0]->v != 5)
+		Return 6
+	Const UInt_64 k = 3
+	Const UInt_64 *kp = &k
+	If (*kp != 3)
+		Return 7
+	Return 0
+}

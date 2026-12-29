@@ -1,0 +1,8 @@
+UInt_64 one = 5
+Const UInt_64 *ptr = &one
+
+UInt_8 Main(Const Char_8 *args)
+{
+	*ptr = 3
+	Return 0
+}

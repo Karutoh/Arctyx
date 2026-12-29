@@ -1,0 +1,81 @@
+Class Cube : Square
+{
+	Virt UInt_64 Volume()
+	{
+		Return this->size * this->Area()
+	}
+
+	Virt UInt_64 Name()
+	{
+		Return 6
+	}
+}
+
+Class Tag : Named
+{
+	Virt UInt_64 Name()
+	{
+		Return 9
+	}
+}
+
+Class Bell : Sound
+{
+	Virt UInt_64 Play()
+	{
+		Return 8
+	}
+}
+
+UInt_64 table[2] = {5, 6}
+
+UInt_64 Scope()
+{
+	Cube c
+	c.size = 2
+	c.part.v = 2
+	If (AreaOf(&c) != 4 || c.Volume() != 8 || NameOf(&c) != 6)
+		Return 1
+	Return 0
+}
+
+UInt_8 Main(Const Char_8 *args)
+{
+	If (MakeInside() != 9 || destroyed != 1)
+		Return 1
+	If (Scope() || destroyed != 12)
+		Return 2
+
+	Shape s
+	s.size = 3
+	s.values = table
+	s.values[1] = 7
+	s.next = &s
+	If (table[1] != 7 || *s.values != 5 || s.next->values[1] != 7)
+		Return 3
+	If (s.Scaled() != 110 || s.Scaled(1) != 101 || s.Scaled(1, "cd") != 103)
+		Return 4
+
+	Square q
+	q.size = 5
+	Shape *p = &q
+	If (p->Area() != 25 || p->Sides() != 0 || AreaOf(p) != 25 || NameOf(&q) != 4)
+		Return 5
+	If (p != Square || p != Named || p == Cube)
+		Return 6
+	Tag tag
+	If (NameOf(&tag) != 9)
+		Return 7
+
+	Sound sound
+	Bell bell
+	If (PlayIt(&sound) != 7 || PlayIt(&bell) != 8)
+		Return 8
+
+	Num a(3)
+	Num b(4)
+	Num sum = a + b
+	If (sum.v != 7)
+		Return 9
+	Return 0
+}

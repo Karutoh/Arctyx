@@ -1,0 +1,8 @@
+/* #If needs a compile-time condition. */
+UInt_8 Main(Const Char_8 *args)
+{
+	UInt_64 n = 1
+	#If (n == 1)
+		Return 0
+	Return 1
+}

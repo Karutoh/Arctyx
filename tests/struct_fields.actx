@@ -1,0 +1,31 @@
+/* A struct is a group of fields, with no constructor or method. */
+Struct Point
+{
+	UInt_64 x
+	UInt_64 y
+}
+
+Struct Pair<T>
+{
+	T first
+	T second
+}
+
+UInt_8 Main(Const Char_8 *args)
+{
+	Point p
+	p.x = 2
+	p.y = 3
+	Point *q = &p
+	If (q->x + q->y != 5)
+		Return 1
+	If (SizeOf(Point) != 16)
+		Return 2
+
+	Pair<UInt_64> n
+	n.first = 4
+	n.second = 6
+	If (n.first + n.second != 10)
+		Return 3
+	Return 0
+}

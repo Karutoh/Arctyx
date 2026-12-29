@@ -1,0 +1,6 @@
+UInt_64 Missing()
+
+UInt_8 Main(Const Char_8 *args)
+{
+	Return (UInt_8)Missing()
+}

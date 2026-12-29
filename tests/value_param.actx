@@ -1,0 +1,108 @@
+Static UInt_64 copies = 0
+Static UInt_64 gone = 0
+
+Class In
+{
+	UInt_64 v
+	UInt_64 w
+	In()
+	{
+		this->v = 1
+		this->w = 6
+	}
+	In(UInt_64 n)
+	{
+		this->v = n
+		this->w = 6
+	}
+}
+
+Class Own
+{
+	UInt_64 v
+	Own(UInt_64 n)
+	{
+		this->v = n
+	}
+	Own(Own &other)
+	{
+		this->v = other.v
+		copies += 1
+	}
+	~Own()
+	{
+		gone += 1
+	}
+}
+
+Class Plain
+{
+	UInt_64 v
+	~Plain()
+	{
+		gone += 1
+	}
+}
+
+UInt_64 Change(In x)
+{
+	x.v = 99
+	Return x.v + x.w
+}
+
+UInt_64 Both(In x, In y)
+{
+	x.v += 10
+	y.v += 20
+	Return x.v * 100 + y.v
+}
+
+UInt_64 ChangeOwn(Own x)
+{
+	x.v += 1
+	Return x.v
+}
+
+UInt_64 ChangePlain(Plain x)
+{
+	x.v = 9
+	Return x.v
+}
+
+UInt_64 Loop()
+{
+	Own a(4)
+	UInt_64 sum = 0
+	For (UInt_64 i = 0; i < 3; ++i)
+		sum += ChangeOwn(a)
+	Return sum * 10 + a.v
+}
+
+UInt_8 Main(Const Char_8 *args)
+{
+	In a(1)
+	In *p = &a
+	If (Change(a) != 105 || a.v != 1 || Change(*p) != 105 || a.v != 1)
+		Return 1
+	If (Both(a, a) != 1121 || a.v != 1 || Change(In(4)) != 105)
+		Return 2
+	In items[2]
+	If (Change(items[1]) != 105 || items[1].v != 1)
+		Return 3
+
+	/* The copy constructor makes each copy, and each copy is destroyed once. */
+	If (Loop() != 154 || copies != 3 || gone != 4)
+		Return 4
+
+	/* Without one, the copy shares what the original owns, so only the original is destroyed. */
+	gone = 0
+	{
+		Plain d
+		d.v = 1
+		If (ChangePlain(d) != 9 || d.v != 1 || gone != 0)
+			Return 5
+	}
+	If (gone != 1)
+		Return 6
+	Return 0
+}

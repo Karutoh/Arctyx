@@ -54,6 +54,8 @@ ehs::Str_8 Target::Name(TargetOS os)
 
 static bool SourceExists(const ehs::Str_8 &path);
 
+static const char *kSourceExt = ".actx";
+
 static ehs::Str_8 ExecutableDir()
 {
 #if defined(__APPLE__)
@@ -117,23 +119,23 @@ static bool HeapUnitPresent(const ehs::Str_8 &dir)
 		return false;
 
 	static const char *kNames[] = {
-		"Heap.arc",
-		"Heap_Windows.arc",
-		"Heap_Linux.arc",
-		"Heap_MacOS.arc",
-		"Heap_X64.arc",
-		"Heap_AARCH64.arc",
-		"Heap_X64_Linux.arc",
-		"Heap_X64_Windows.arc",
-		"Heap_X64_MacOS.arc",
-		"Heap_AARCH64_Linux.arc",
-		"Heap_AARCH64_Windows.arc",
-		"Heap_AARCH64_MacOS.arc",
+		"Heap",
+		"Heap_Windows",
+		"Heap_Linux",
+		"Heap_MacOS",
+		"Heap_X64",
+		"Heap_AARCH64",
+		"Heap_X64_Linux",
+		"Heap_X64_Windows",
+		"Heap_X64_MacOS",
+		"Heap_AARCH64_Linux",
+		"Heap_AARCH64_Windows",
+		"Heap_AARCH64_MacOS",
 	};
 
 	for (ehs::UInt_64 i = 0; i < sizeof(kNames) / sizeof(kNames[0]); ++i)
 	{
-		if (SourceExists(dir + kNames[i]))
+		if (SourceExists(dir + kNames[i] + kSourceExt))
 			return true;
 	}
 	return false;
@@ -277,16 +279,24 @@ static ehs::Str_8 FileNameOf(const ehs::Str_8 &path)
 	return ehs::Str_8(&path[dir.Size()], path.Size() - dir.Size());
 }
 
-static bool SplitArcName(const ehs::Str_8 &fileName, ehs::Str_8 &stem, ehs::Str_8 &ext)
+static bool SplitSourceName(const ehs::Str_8 &fileName, ehs::Str_8 &stem, ehs::Str_8 &ext)
 {
-	if (fileName.Size() < 4)
+	const ehs::Str_8 known(kSourceExt);
+	if (fileName.Size() <= known.Size())
 		return false;
-	ehs::Str_8 tail(&fileName[fileName.Size() - 4], 4);
-	if (tail.GetLower() != ".arc")
+	ehs::Str_8 tail(&fileName[fileName.Size() - known.Size()], known.Size());
+	if (tail.GetLower() != known)
 		return false;
-	stem = ehs::Str_8(&fileName[0], fileName.Size() - 4);
+	stem = ehs::Str_8(&fileName[0], fileName.Size() - known.Size());
 	ext = tail;
-	return stem.Size() > 0;
+	return true;
+}
+
+bool Target::HasSourceExtension(const ehs::Str_8 &path)
+{
+	ehs::Str_8 stem;
+	ehs::Str_8 ext;
+	return SplitSourceName(FileNameOf(path), stem, ext);
 }
 
 static bool StemEndsWithI(const ehs::Str_8 &stem, const char *suffix)
@@ -390,7 +400,7 @@ ehs::Str_8 Target::SelectSource(const ehs::Str_8 &requestedPath, const ehs::Str_
 	ehs::Str_8 fileName = FileNameOf(requestedPath);
 	ehs::Str_8 stem;
 	ehs::Str_8 ext;
-	if (!SplitArcName(fileName, stem, ext))
+	if (!SplitSourceName(fileName, stem, ext))
 		return requestedPath;
 
 	ehs::Str_8 arch = archName.GetLower();

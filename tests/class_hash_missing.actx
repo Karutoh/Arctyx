@@ -1,0 +1,24 @@
+/* A member from an untaken class #If branch is absent. */
+Class Test<T>
+{
+	#If (T == UInt_64)
+	{
+		T Add(T a, T b)
+		{
+			Return a + b
+		}
+	}
+	#Else
+	{
+		T Mult(T a, T b)
+		{
+			Return a * b
+		}
+	}
+}
+
+UInt_8 Main(Const Char_8 *args)
+{
+	Test<UInt_64> wide
+	Return (UInt_8)wide.Mult(2, 3)
+}

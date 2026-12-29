@@ -1,0 +1,367 @@
+/* A Const T & parameter binds an lvalue in place and any other argument through a temporary. */
+Static UInt_64 made = 0
+Static UInt_64 gone = 0
+
+Class Basic<T>
+{
+	UInt_64 len
+	UInt_64 live
+	T first
+
+	Basic()
+	{
+		this->len = 0
+		this->first = 0
+		this->live = 1
+		made += 1
+	}
+
+	Basic(Const Basic<T> &src)
+	{
+		this->len = src.len
+		this->first = src.first
+		this->live = 1
+		made += 1
+	}
+
+	Basic(Const T *src)
+	{
+		UInt_64 n = 0
+		While (src[n])
+			n += 1
+		this->len = n
+		this->first = src[0]
+		this->live = 1
+		made += 1
+	}
+
+	~Basic()
+	{
+		/* Returning an object moves it and leaves zeros behind. */
+		If (this->live)
+			gone += 1
+	}
+
+	Void =(Const Basic<T> &src)
+	{
+		this->len = src.len
+		this->first = src.first
+	}
+
+	Basic<T> +(Const T *src) Const
+	{
+		Basic<T> result(src)
+		result.len = result.len + this->len
+		result.first = this->first
+		Return result
+	}
+
+	Basic<T> Copy() Const
+	{
+		Basic<T> result(*this)
+		Return result
+	}
+
+	UInt_64 Same(Const Basic<T> &other) Const
+	{
+		If (this->len == other.len)
+			Return 1
+		Return 0
+	}
+}
+
+Basic<T> +<T>(Const T *left, Const Basic<T> &right)
+{
+	Basic<T> result(left)
+	result.len = result.len + right.len
+	Return result
+}
+
+Alias Text = Basic<Char_8>
+
+Class Holder
+{
+	Text name
+	UInt_64 total
+	UInt_32 small
+
+	Holder(Const Text &src, Const UInt_64 &n)
+	{
+		this->name = src
+		this->total = n
+		this->small = 7
+	}
+}
+
+UInt_64 Len(Const Text &t)
+{
+	Return t.len
+}
+
+/* Writes through a pointer, then reads the reference. Both name one object when it is bound in place. */
+UInt_64 LenAfter(Const Text &t, Text *source)
+{
+	source->len = 90
+	Return t.len
+}
+
+UInt_64 LenLine(Const Text &t)
+{
+	Return Len(t + "!")
+}
+
+UInt_64 LenWrapped(Const Text &t)
+{
+	Return Len("<" + t + ">")
+}
+
+/* A long chain has to compile in linear time. */
+UInt_64 LongChain(UInt_64 v)
+{
+	If (v == 1 || v == 2 || v == 3 || v == 4 || v == 5 || v == 6 || v == 7 || v == 8 || v == 9 || v == 10 || v == 11 || v == 12 || v == 13 || v == 14 || v == 15 || v == 16 || v == 17 || v == 18 || v == 19 || v == 20 || v == 21 || v == 22 || v == 23 || v == 24 || v == 25 || v == 26 || v == 27 || v == 28 || v == 29 || v == 30 || v == 31 || v == 32)
+		Return 1
+	Return v + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1
+}
+
+UInt_64 Twice(Const UInt_64 &v)
+{
+	Return v * 2
+}
+
+UInt_64 ValueAfter(Const UInt_64 &v, UInt_64 *source)
+{
+	*source = 90
+	Return v
+}
+
+Float_64 Half(Const Float_64 &v)
+{
+	Return v / 2.0
+}
+
+SInt_64 Signed(Const SInt_64 &v)
+{
+	Return v
+}
+
+UInt_64 Sum(Const UInt_64 &a, Const UInt_64 &b, Const UInt_64 &c)
+{
+	Return a * 100 + b * 10 + c
+}
+
+UInt_64 Five()
+{
+	Return 5
+}
+
+Text Greeting()
+{
+	Text t("greet")
+	Return t
+}
+
+UInt_64 Pick(Const Text &t)
+{
+	Return 1
+}
+
+UInt_64 Pick(UInt_64 v)
+{
+	Return 2
+}
+
+Void Bump(UInt_64 &v)
+{
+	v += 1
+}
+
+UInt_64 Classes()
+{
+	Text a("abc")
+	If (Len(a) != 3)
+		Return 1
+	Text *ptr = &a
+	If (LenAfter(a, ptr) != 90)
+		Return 2
+	a.len = 3
+	If (Len("four") != 4)
+		Return 3
+	If (Len("") != 0)
+		Return 4
+	If (Len(a + "de") != 5)
+		Return 5
+	If (Len(Greeting()) != 5)
+		Return 6
+	If (Len(Text("seven77")) != 7)
+		Return 7
+	If (LenLine(a) != 4)
+		Return 8
+	If (LenLine("literal") != 8)
+		Return 9
+	Const Char_8 *raw = "raw"
+	If (Len(raw) != 3)
+		Return 10
+	If (Len(*ptr) != 3)
+		Return 11
+	If (!a.Same("xyz"))
+		Return 12
+	If (a.Same("xy"))
+		Return 13
+
+	Holder h("holder", 40 + 2)
+	If (h.name.len != 6 || h.total != 42)
+		Return 14
+	If (Len(h.name) != 6)
+		Return 15
+	Text *inner = &h.name
+	If (LenAfter(h.name, inner) != 90)
+		Return 16
+	If (Len(a.Copy()) != 3)
+		Return 19
+	If (Len(a + "d" + "ef") != 6)
+		Return 21
+	If (Len(a.Copy() + "d") != 4)
+		Return 22
+	If (Len("xy" + a) != 5)
+		Return 23
+	If (Len("xy" + a + "z") != 6)
+		Return 24
+	If (Len("xy" + (a + "z")) != 6)
+		Return 25
+	If (LenWrapped(a) != 5 || LenWrapped("lit") != 5)
+		Return 26
+	If (LongChain(32) != 1 || LongChain(40) != 70)
+		Return 27
+	If (Pick("text") != 1)
+		Return 17
+	If (Pick(3) != 2)
+		Return 18
+	Return 0
+}
+
+UInt_64 Primitives()
+{
+	UInt_64 x = 21
+	If (Twice(x) != 42)
+		Return 30
+	UInt_64 *where = &x
+	If (ValueAfter(x, where) != 90)
+		Return 31
+	x = 21
+	If (ValueAfter(x + 0, where) != 21)
+		Return 48
+	x = 21
+	If (Twice(4) != 8)
+		Return 32
+	If (Twice(x + 1) != 44)
+		Return 33
+	If (Twice(Five()) != 10)
+		Return 34
+	If (Twice(Twice(3)) != 12)
+		Return 35
+	If (Sum(1, x - 19, Five()) != 125)
+		Return 36
+
+	UInt_64 a[2]
+	a[0] = 600
+	a[1] = 70000
+	If (Twice(a[1]) != 140000)
+		Return 37
+	If (Twice(a[0] + a[1]) != 141200)
+		Return 38
+	where = &a[1]
+	If (ValueAfter(a[1], where) != 90)
+		Return 39
+
+	/* A narrower variable is widened, not read past its end. */
+	UInt_32 guardA = 4294967295
+	UInt_32 narrow = 9
+	UInt_32 guardB = 4294967295
+	If (Twice(narrow) != 18)
+		Return 40
+	If (guardA != guardB)
+		Return 41
+	If (Signed(-5) != -5)
+		Return 42
+	If (Half(5.0) != 2.5)
+		Return 43
+	If (Half(3) != 1.5)
+		Return 44
+	Holder h("h", 1)
+	If (Twice(h.small) != 14)
+		Return 45
+	If (Twice(h.total) != 2)
+		Return 46
+
+	Bump(x)
+	If (x != 22)
+		Return 47
+	Return 0
+}
+
+UInt_64 Dirty()
+{
+	UInt_64 junk[64]
+	For (UInt_64 i = 0; i < 64; ++i)
+		junk[i] = i + 1
+	Return junk[3]
+}
+
+/* A temporary the condition never reached is not destroyed. */
+UInt_64 Skipped(UInt_64 on)
+{
+	If (on && Len("abc") == 3)
+		Return 1
+	UInt_64 picked = on ? Len("abc") : 7
+	Return picked - 7
+}
+
+UInt_64 Loops()
+{
+	UInt_64 total = 0
+	For (UInt_64 i = 0; i < 10; ++i)
+		total += Len("ab")
+	If (total != 20)
+		Return 60
+
+	/* The condition builds a new temporary on each pass. */
+	UInt_64 passes = 0
+	While (passes < Len("abc"))
+		passes += 1
+	If (passes != 3)
+		Return 62
+
+	/* Built on the first passes, skipped on the rest. */
+	For (UInt_64 k = 0; k < 6; ++k)
+	{
+		If (k < 2 && Len("abc") != 3)
+			Return 63
+	}
+
+	Dirty()
+	If (Skipped(0))
+		Return 64
+	If (Skipped(1) != 1)
+		Return 65
+	Return 0
+}
+
+UInt_8 Main(Const Char_8 *args)
+{
+	UInt_64 r = Classes()
+	If (r)
+		Return (UInt_8)r
+	If (made != gone)
+		Return 20
+	r = Primitives()
+	If (r)
+		Return (UInt_8)r
+	If (made != gone)
+		Return 50
+	r = Loops()
+	If (r)
+		Return (UInt_8)r
+	If (made != gone)
+		Return 61
+	Return 0
+}

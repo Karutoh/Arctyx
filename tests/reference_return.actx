@@ -1,0 +1,116 @@
+Class In
+{
+	UInt_64 v
+	UInt_64 w
+	In()
+	{
+		this->v = 5
+		this->w = 6
+	}
+	UInt_64 Get()
+	{
+		Return this->v
+	}
+	UInt_64 &Slot()
+	{
+		Return this->w
+	}
+	In &Self()
+	{
+		Return *this
+	}
+}
+In g
+In many[3]
+UInt_64 arr[4] = {1, 2, 3, 4}
+SInt_16 small[2] = {-5, 6}
+
+UInt_64 &At(UInt_64 i)
+{
+	Return arr[i]
+}
+
+SInt_16 &Small(UInt_64 i)
+{
+	Return small[i]
+}
+
+UInt_64 &Again(UInt_64 i)
+{
+	Return At(i)
+}
+
+UInt_64 Value(UInt_64 i)
+{
+	Return At(i)
+}
+
+In &Ref()
+{
+	Return g
+}
+
+In &Elem(UInt_64 i)
+{
+	Return many[i]
+}
+
+In Copy()
+{
+	Return Ref()
+}
+
+UInt_8 Main(Const Char_8 *args)
+{
+	UInt_64 v = At(1)
+	If (v != 2 || At(1) * 3 + At(2) != 9 || Value(3) != 4 || Again(3) != 4)
+		Return 1
+	At(2) = 7
+	At(2) += 7
+	At(2)++
+	If (arr[2] != 15)
+		Return 2
+	UInt_64 &r = At(2)
+	r = 3
+	UInt_64 *p = &At(0)
+	*p = 8
+	If (arr[2] != 3 || arr[0] != 8)
+		Return 3
+	If (Small(0) >= 0 || Small(0) != -5)
+		Return 4
+	g.Slot() = 7
+	If (g.w != 7 || Ref().Slot() != 7)
+		Return 5
+
+	/* The result is the object itself. */
+	Ref().v = 3
+	Ref().v += 3
+	If (g.v != 6 || Ref().Get() != 6 || g.Self().Self().v != 6)
+		Return 6
+	Elem(1).v = 4
+	If (many[1].v != 4 || many[2].v != 5)
+		Return 7
+
+	/* A new object is a copy, and the original keeps its value. */
+	In c = Ref()
+	c.v = 1
+	If (g.v != 6 || c.w != 7)
+		Return 8
+	In d = Copy()
+	d.v = 1
+	If (g.v != 6 || g.w != 7 || d.w != 7)
+		Return 9
+	c = Ref()
+	If (c.v != 6 || g.v != 6)
+		Return 10
+
+	In &local = many[2]
+	local.v = 9
+	If (many[2].v != 9 || local.Get() != 9)
+		Return 11
+	In e = local
+	e.v = 1
+	If (many[2].v != 9)
+		Return 12
+	Return 0
+}

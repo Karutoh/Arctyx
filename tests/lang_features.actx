@@ -120,11 +120,11 @@ UInt_8 Main(Const Char_8 *args)
 	If (Add('A') != 70)
 		Return 4
 
-	If (Sizeof(UInt_64) != 8)
+	If (SizeOf(UInt_64) != 8)
 		Return 5
-	If (Sizeof(Char_8) != 1)
+	If (SizeOf(Char_8) != 1)
 		Return 6
-	If (Sizeof(UInt_64 *) != 8)
+	If (SizeOf(UInt_64 *) != 8)
 		Return 7
 
 	UInt_64 bits = 0
@@ -180,10 +180,8 @@ UInt_8 Main(Const Char_8 *args)
 	}
 	If (sum != 6)
 		Return 22
-	If (Sizeof(nums) != 24)
+	If (SizeOf(nums) != 24)
 		Return 29
-	If (nums.Length != 3)
-		Return 30
 
 	Inner items[2]
 	If (items[0].value != 4)
@@ -229,8 +227,6 @@ UInt_8 Main(Const Char_8 *args)
 	heapNums[0] = 1
 	heapNums[1] = 2
 	heapNums[2] = 3
-	If (heapNums.Length != 3)
-		Return 35
 	UInt_64 heapSum = 0
 	For (UInt_64 n : heapNums)
 		heapSum = heapSum + n

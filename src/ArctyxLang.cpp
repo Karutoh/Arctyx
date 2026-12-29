@@ -68,7 +68,7 @@ ARCTYX_PLUGIN_API bool InitializePlugin()
     arctyx.AddOperator({"[]", "Index"});
 
     arctyx.AddKeyword("If");
-    arctyx.AddKeyword("Elif");
+    arctyx.AddKeyword("ElIf");
     arctyx.AddKeyword("Else");
     arctyx.AddKeyword("While");
     arctyx.AddKeyword("For");
@@ -93,13 +93,12 @@ ARCTYX_PLUGIN_API bool InitializePlugin()
 	arctyx.AddKeyword("Namespace");
 	arctyx.AddKeyword("Syscall");
 	arctyx.AddKeyword("Extern");
-	arctyx.AddKeyword("IsA");
 	arctyx.AddKeyword("TypeOf");
 	arctyx.AddKeyword("FnAddr");
 	arctyx.AddKeyword("DataAddr");
 	arctyx.AddKeyword("Mv");
 	arctyx.AddKeyword("Alias");
-	arctyx.AddKeyword("Sizeof");
+	arctyx.AddKeyword("SizeOf");
 	arctyx.AddKeyword("Interface");
 
     arctyx.SetCompileIntoTokensCb(CompileIntoTokens);

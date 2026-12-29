@@ -1,0 +1,13 @@
+/* A struct cannot declare a method template. */
+Struct Calc
+{
+	T Add<T>(T a, T b)
+	{
+		Return a + b
+	}
+}
+
+UInt_8 Main(Const Char_8 *args)
+{
+	Return 0
+}

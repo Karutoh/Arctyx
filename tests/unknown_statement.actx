@@ -1,0 +1,7 @@
+/* A statement the compiler does not recognise is an error, not skipped. */
+UInt_8 Main(Const Char_8 *args)
+{
+	UInt_64 a = 1
+	a 2
+	Return 0
+}

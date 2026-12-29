@@ -12,10 +12,30 @@ static void WriteSizedStr(ehs::Serializer<ehs::UInt_64> &out, const ehs::Str_8 &
 		out.Write<ehs::UInt_64>(0);
 }
 
+/* A read past the end moves the offset beyond the size, so every later read fails too. */
+static bool IsDamaged(const ehs::Serializer<ehs::UInt_64> &in)
+{
+	return in.GetOffset() > in.Size();
+}
+
+static bool HasBytes(ehs::Serializer<ehs::UInt_64> &in, ehs::UInt_64 count)
+{
+	if (!IsDamaged(in) && count <= in.Size() - in.GetOffset())
+		return true;
+	in.SetOffset(in.Size() + 1);
+	return false;
+}
+
+template<typename T>
+static T ReadValue(ehs::Serializer<ehs::UInt_64> &in)
+{
+	return HasBytes(in, sizeof(T)) ? in.Read<T>() : (T)0;
+}
+
 static ehs::Str_8 ReadSizedStr(ehs::Serializer<ehs::UInt_64> &in)
 {
-	ehs::UInt_64 len = in.Read<ehs::UInt_64>();
-	if (!len)
+	ehs::UInt_64 len = ReadValue<ehs::UInt_64>(in);
+	if (!len || !HasBytes(in, len))
 		return {};
 
 	ehs::Str_8 str(len);
@@ -42,47 +62,88 @@ static void WriteSymbol(ehs::Serializer<ehs::UInt_64> &out, const Symbol &sym)
 		out.Write<ehs::UInt_8>(sym.GetParams()[i].move ? 1 : 0);
 		out.Write<ehs::UInt_8>(sym.GetParams()[i].pointeeConst ? 1 : 0);
 		out.Write<ehs::UInt_8>(sym.GetParams()[i].reference ? 1 : 0);
+		const ehs::Vector<Token> &defaultArg = sym.GetParams()[i].defaultArg;
+		out.Write<ehs::UInt_64>(sym.GetParams()[i].hasDefault ? defaultArg.Size() : 0);
+		for (ehs::UInt_64 t = 0; sym.GetParams()[i].hasDefault && t < defaultArg.Size(); ++t)
+		{
+			out.Write<ehs::UInt_8>((ehs::UInt_8)defaultArg[t].GetType());
+			WriteSizedStr(out, defaultArg[t].GetLiteral());
+		}
+	}
+	out.Write<ehs::UInt_64>(sym.GetReturns().Size());
+	for (ehs::UInt_64 i = 0; i < sym.GetReturns().Size(); ++i)
+	{
+		WriteSizedStr(out, sym.GetReturns()[i].typeName);
+		out.Write<ehs::UInt_8>(sym.GetReturns()[i].pointer ? 1 : 0);
+		out.Write<ehs::UInt_8>(sym.GetReturns()[i].reference ? 1 : 0);
 	}
 	out.Write<ehs::UInt_8>(sym.IsExternal() ? 1 : 0);
 	out.Write<ehs::UInt_8>(sym.GetFlags());
+	out.Write<ehs::UInt_8>((ehs::UInt_8)sym.GetReturnKind());
+	out.Write<ehs::UInt_32>(sym.GetSlot());
 }
 
 static Symbol ReadSymbol(ehs::Serializer<ehs::UInt_64> &in, ehs::UInt_32 version)
 {
-	SymbolType type = (SymbolType)in.Read<ehs::UInt_8>();
+	SymbolType type = (SymbolType)ReadValue<ehs::UInt_8>(in);
 	ehs::Str_8 name = ReadSizedStr(in);
-	ehs::UInt_64 line = in.Read<ehs::UInt_64>();
+	ehs::UInt_64 line = ReadValue<ehs::UInt_64>(in);
 	Symbol sym(type, (ehs::Str_8 &&)name, line);
-	sym.SetAddress(in.Read<ehs::UInt_64>());
-	sym.SetSize(in.Read<ehs::UInt_64>());
+	sym.SetAddress(ReadValue<ehs::UInt_64>(in));
+	sym.SetSize(ReadValue<ehs::UInt_64>(in));
 	sym.SetValueType(ReadSizedStr(in));
 	sym.SetParentName(ReadSizedStr(in));
 
-	ehs::UInt_64 paramCount = in.Read<ehs::UInt_64>();
-	for (ehs::UInt_64 i = 0; i < paramCount; ++i)
+	ehs::UInt_64 paramCount = ReadValue<ehs::UInt_64>(in);
+	for (ehs::UInt_64 i = 0; i < paramCount && !IsDamaged(in); ++i)
 	{
 		ehs::Str_8 typeName = ReadSizedStr(in);
 		ehs::Str_8 paramName = ReadSizedStr(in);
-		bool pointer = in.Read<ehs::UInt_8>() != 0;
+		bool pointer = ReadValue<ehs::UInt_8>(in) != 0;
 		bool move = false;
 		if (version >= 3)
-			move = in.Read<ehs::UInt_8>() != 0;
+			move = ReadValue<ehs::UInt_8>(in) != 0;
 		SymbolParam loaded{(ehs::Str_8 &&)typeName, (ehs::Str_8 &&)paramName, pointer, move};
 		if (version >= 6)
 		{
-			loaded.pointeeConst = in.Read<ehs::UInt_8>() != 0;
-			loaded.reference = in.Read<ehs::UInt_8>() != 0;
+			loaded.pointeeConst = ReadValue<ehs::UInt_8>(in) != 0;
+			loaded.reference = ReadValue<ehs::UInt_8>(in) != 0;
+		}
+		const ehs::UInt_64 defaultSize = version >= 7 ? ReadValue<ehs::UInt_64>(in) : 0;
+		loaded.hasDefault = defaultSize > 0;
+		for (ehs::UInt_64 t = 0; t < defaultSize && !IsDamaged(in); ++t)
+		{
+			const TokenT tokenType = (TokenT)ReadValue<ehs::UInt_8>(in);
+			loaded.defaultArg.Push(Token(tokenType, ReadSizedStr(in)));
 		}
 		sym.AddParam((SymbolParam &&)loaded);
 	}
 
+	if (version >= 8)
+	{
+		ehs::UInt_64 returnCount = ReadValue<ehs::UInt_64>(in);
+		for (ehs::UInt_64 i = 0; i < returnCount && !IsDamaged(in); ++i)
+		{
+			SymbolParam loaded;
+			loaded.typeName = ReadSizedStr(in);
+			loaded.pointer = ReadValue<ehs::UInt_8>(in) != 0;
+			loaded.reference = ReadValue<ehs::UInt_8>(in) != 0;
+			sym.AddReturn((SymbolParam &&)loaded);
+		}
+	}
+
 	if (version >= 2)
-		sym.SetExternal(in.Read<ehs::UInt_8>() != 0);
+		sym.SetExternal(ReadValue<ehs::UInt_8>(in) != 0);
 	else if (sym.GetParentName().Contains(".dll") || sym.GetParentName().Contains(".DLL"))
 		sym.SetExternal(true);
 
 	if (version >= 5)
-		sym.SetFlags(in.Read<ehs::UInt_8>());
+		sym.SetFlags(ReadValue<ehs::UInt_8>(in));
+	if (version >= 7)
+	{
+		sym.SetReturnKind((ReturnKind)ReadValue<ehs::UInt_8>(in));
+		sym.SetSlot(ReadValue<ehs::UInt_32>(in));
+	}
 
 	return sym;
 }
@@ -176,7 +237,7 @@ ehs::Serializer<ehs::UInt_64> ArctyxLib::Serialize() const
 	ehs::Serializer<ehs::UInt_64> out(ehs::Endianness::LE);
 
 	out.Write<ehs::UInt_32>(0x4C435241); // "ARCL" LE
-	out.Write<ehs::UInt_32>(6);
+	out.Write<ehs::UInt_32>(8);
 	out.Write<ehs::UInt_64>(symbols.Size());
 	out.Write<ehs::UInt_64>(relocs.Size());
 
@@ -205,6 +266,12 @@ ehs::Serializer<ehs::UInt_64> ArctyxLib::Serialize() const
 	return out;
 }
 
+static bool ReportDamaged()
+{
+	ehs::Console::Write_8("ArctyxLib: the library is damaged. Build it again.");
+	return false;
+}
+
 bool ArctyxLib::Deserialize(ehs::Serializer<ehs::UInt_64> &in)
 {
 	text.Clear();
@@ -213,48 +280,52 @@ bool ArctyxLib::Deserialize(ehs::Serializer<ehs::UInt_64> &in)
 	relocs.Clear();
 	templates = {};
 
-	ehs::UInt_32 magic = in.Read<ehs::UInt_32>();
+	ehs::UInt_32 magic = ReadValue<ehs::UInt_32>(in);
 	if (magic != 0x4C435241)
 	{
 		ehs::Console::Write_8("ArctyxLib: bad magic.");
 		return false;
 	}
 
-	ehs::UInt_32 version = in.Read<ehs::UInt_32>();
-	if (version != 1 && version != 2 && version != 3 && version != 4 && version != 5 && version != 6)
+	ehs::UInt_32 version = ReadValue<ehs::UInt_32>(in);
+	if (version < 1 || version > 8)
 	{
 		ehs::Console::Write_8("ArctyxLib: unsupported version.");
 		return false;
 	}
 
-	ehs::UInt_64 symbolCount = in.Read<ehs::UInt_64>();
-	ehs::UInt_64 relocCount = in.Read<ehs::UInt_64>();
+	ehs::UInt_64 symbolCount = ReadValue<ehs::UInt_64>(in);
+	ehs::UInt_64 relocCount = ReadValue<ehs::UInt_64>(in);
 
-	ehs::UInt_64 textSize = in.Read<ehs::UInt_64>();
+	ehs::UInt_64 textSize = ReadValue<ehs::UInt_64>(in);
+	if (!HasBytes(in, textSize))
+		return ReportDamaged();
 	text.Resize(textSize);
 	for (ehs::UInt_64 i = 0; i < textSize; ++i)
-		text[i] = in.Read<ehs::Byte>();
+		text[i] = ReadValue<ehs::Byte>(in);
 
-	ehs::UInt_64 dataSize = in.Read<ehs::UInt_64>();
+	ehs::UInt_64 dataSize = ReadValue<ehs::UInt_64>(in);
+	if (!HasBytes(in, dataSize))
+		return ReportDamaged();
 	data.Resize(dataSize);
 	for (ehs::UInt_64 i = 0; i < dataSize; ++i)
-		data[i] = in.Read<ehs::Byte>();
+		data[i] = ReadValue<ehs::Byte>(in);
 
-	for (ehs::UInt_64 i = 0; i < symbolCount; ++i)
+	for (ehs::UInt_64 i = 0; i < symbolCount && !IsDamaged(in); ++i)
 		symbols.Push(ReadSymbol(in, version));
 
-	for (ehs::UInt_64 i = 0; i < relocCount; ++i)
+	for (ehs::UInt_64 i = 0; i < relocCount && !IsDamaged(in); ++i)
 	{
-		ehs::UInt_64 offset = in.Read<ehs::UInt_64>();
+		ehs::UInt_64 offset = ReadValue<ehs::UInt_64>(in);
 		ehs::Str_8 name = ReadSizedStr(in);
-		RelocType type = (RelocType)in.Read<ehs::UInt_8>();
+		RelocType type = (RelocType)ReadValue<ehs::UInt_8>(in);
 		relocs.Push({offset, (ehs::Str_8 &&)name, type});
 	}
 
 	if (version >= 4)
 		templates = ReadSizedStr(in);
 
-	return true;
+	return !IsDamaged(in) || ReportDamaged();
 }
 
 bool ArctyxLib::WriteFile(const ehs::Str_8 &path) const

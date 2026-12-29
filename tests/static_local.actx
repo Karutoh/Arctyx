@@ -1,0 +1,82 @@
+Static UInt_64 made = 0
+
+Class In
+{
+	UInt_64 v
+	UInt_64 w
+	UInt_64 z
+	In()
+	{
+		this->v = 5
+		this->w = 6
+		made += 1
+	}
+	In(UInt_64 n)
+	{
+		this->v = n
+		made += 1
+	}
+}
+
+UInt_64 Count(UInt_64 first)
+{
+	Static In s(first)
+	s.v += 1
+	Return s.v
+}
+
+UInt_64 Table(UInt_64 i)
+{
+	Static UInt_64 t[4] = {10, 20, 30, 40}
+	t[i] += 1
+	Return t[i]
+}
+
+UInt_64 Objects(UInt_64 i)
+{
+	Static In t[3]
+	t[i].v += 1
+	Return t[i].v
+}
+
+/* Each block has its own n. */
+UInt_64 Two(Bool first)
+{
+	If (first)
+	{
+		Static UInt_64 n = 1
+		n += 1
+		Return n
+	}
+	Static UInt_64 n = 50
+	n += 1
+	Return n
+}
+
+UInt_8 Main(Const Char_8 *args)
+{
+	If (made != 0)
+		Return 1
+	If (Count(3) != 4 || Count(90) != 5 || made != 1)
+		Return 2
+	If (Table(1) != 21 || Table(1) != 22 || Table(2) != 31)
+		Return 3
+	If (Objects(1) != 6 || Objects(1) != 7 || Objects(0) != 6 || made != 4)
+		Return 4
+	If (Two(True) != 2 || Two(False) != 51 || Two(True) != 3)
+		Return 5
+	Static SInt_16 small[] = {-3, 4}
+	If (small[0] != -3 || SizeOf(small) != 4)
+		Return 6
+	UInt_64 sum = 0
+	Static UInt_64 plain[3]
+	plain[1] = 6
+	For (UInt_64 e : plain)
+		sum += e
+	If (sum != 6)
+		Return 7
+	Static In from = In(4)
+	If (from.v != 4)
+		Return 8
+	Return 0
+}

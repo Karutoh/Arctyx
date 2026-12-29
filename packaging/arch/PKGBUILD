@@ -1,0 +1,33 @@
+# Maintainer: Karutoh <https://github.com/Karutoh>
+pkgname=arctyx
+pkgver=1.2.0
+pkgrel=1
+pkgdesc="Compiler and linker for the Arctyx language"
+arch=('x86_64' 'aarch64')
+url="https://github.com/Karutoh/Arctyx"
+license=('GPL-3.0-only')
+depends=('glibc' 'libgcc' 'libstdc++')
+makedepends=('cmake' 'ninja')
+source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
+sha256sums=('85cf1855af470eb393bab7f2f06d84d1ea458aa322bdf20e61e83693c699c9c8')
+
+build() {
+	cmake -S "Arctyx-$pkgver" -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+	cmake --build build
+}
+
+check() {
+	bash "Arctyx-$pkgver/scripts/run-tests.sh" build/ArctyxTools "Arctyx-$pkgver/tests" test-out
+}
+
+package() {
+	# ArctyxTools finds its plugins and heap units next to the real executable,
+	# so everything stays in one folder and /usr/bin only links to it.
+	install -d "$pkgdir/usr/lib" "$pkgdir/usr/bin"
+	bash "Arctyx-$pkgver/scripts/package-release.sh" build "$pkgdir/usr/lib/$pkgname" "Arctyx-$pkgver"
+	ln -s "../lib/$pkgname/ArctyxTools" "$pkgdir/usr/bin/ArctyxTools"
+
+	install -d "$pkgdir/usr/share/doc/$pkgname" "$pkgdir/usr/share/licenses/$pkgname"
+	mv "$pkgdir/usr/lib/$pkgname/README.md" "$pkgdir/usr/share/doc/$pkgname/"
+	mv "$pkgdir/usr/lib/$pkgname/LICENSE" "$pkgdir/usr/share/licenses/$pkgname/"
+}

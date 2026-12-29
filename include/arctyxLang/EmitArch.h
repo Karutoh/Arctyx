@@ -75,6 +75,6 @@ void A64_EmitCsetW0(Section *sect, ehs::UInt_8 cond);
 void A64_EmitIntToFloat(Section *sect, ehs::UInt_8 width, bool uns, bool int64);
 void A64_EmitFloatToInt(Section *sect, ehs::UInt_8 width, bool uns, bool int64);
 void A64_EmitFloatCvt(Section *sect, ehs::UInt_8 fromW, ehs::UInt_8 toW);
-void A64_EmitIntBinOp(Section *sect, bool wide, const char *op);
+void A64_EmitIntBinOp(Section *sect, bool wide, const char *op, bool isSigned = false);
 void A64_EmitNegX0(Section *sect, bool wide);
 void A64_EmitAndX0ImmSignClear(Section *sect, ehs::UInt_8 floatW);

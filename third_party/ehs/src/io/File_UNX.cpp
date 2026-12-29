@@ -55,7 +55,7 @@ namespace ehs
 		switch (disposition)
 		{
 		case Disposition::CREATE_PERSISTENT:
-			linuxDisp = O_CREAT;
+			linuxDisp = O_CREAT | O_TRUNC;
 			break;
 		case Disposition::CREATE:
 			linuxDisp = O_CREAT | O_EXCL;

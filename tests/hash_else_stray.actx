@@ -1,0 +1,7 @@
+/* #Else must follow #If. */
+UInt_8 Main(Const Char_8 *args)
+{
+	#Else
+		Return 0
+	Return 1
+}

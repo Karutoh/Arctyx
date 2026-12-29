@@ -1,0 +1,103 @@
+Class Node
+{
+	UInt_64 v
+	Node *next
+
+	UInt_64 Get() Const
+	{
+		Return this->v
+	}
+
+	Void Set(UInt_64 n)
+	{
+		this->v = n
+	}
+}
+
+UInt_64 one = 5
+UInt_64 list[4] = {1, 2, 3, 4}
+Node node
+Node nodes[3]
+
+UInt_64 *ptr
+UInt_64 *third = &list[2]
+Const Char_8 *text = "abc"
+UInt_64 * Const fixed = &one
+Node *obj
+
+Namespace Sp
+{
+	UInt_64 *ptr = Null
+}
+
+Class Holder
+{
+	Static Node *shared
+}
+
+UInt_64 ReadNode(Const Node *n)
+{
+	Return n->v
+}
+
+UInt_64 Next()
+{
+	Static UInt_64 *at = &list[0]
+	Static Node *kept
+	If (!kept)
+		kept = &nodes[2]
+	kept->v += 1
+	UInt_64 v = *at
+	at++
+	Return v * 10 + kept->v
+}
+
+UInt_8 Main(Const Char_8 *args)
+{
+	If (ptr || Sp::ptr != Null || obj)
+		Return 1
+	ptr = &one
+	*ptr += 2
+	If (one != 7 || *ptr != 7)
+		Return 2
+	ptr = list
+	ptr++
+	ptr[1] = 30
+	If (*ptr != 2 || list[2] != 30 || *(ptr + 2) != 4 || ptr - &list[0] != 1)
+		Return 3
+	If (*third != 30 || text[1] != 98)
+		Return 4
+	*fixed = 9
+	If (one != 9)
+		Return 5
+
+	obj = &node
+	obj->v = 4
+	obj->Set(obj->Get() + 1)
+	obj->next = &nodes[1]
+	obj->next->v = 8
+	If (node.v != 5 || ReadNode(obj) != 5 || nodes[1].Get() != 8)
+		Return 6
+	Node copy = *obj
+	copy.v = 1
+	If (node.v != 5)
+		Return 7
+	obj = obj->next
+	obj++
+	If (obj != &nodes[2])
+		Return 8
+
+	Sp::ptr = &list[0]
+	Sp::ptr[0] = 6
+	If (*Sp::ptr != 6 || list[0] != 6)
+		Return 9
+	Holder.shared = New Node()
+	Holder.shared->v = 3
+	If (Holder.shared->Get() != 3)
+		Return 10
+	Del Holder.shared
+	list[0] = 1
+	If (Next() != 11 || Next() != 22)
+		Return 11
+	Return 0
+}

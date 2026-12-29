@@ -1,0 +1,18 @@
+UInt_64 runs = 0
+UInt_64 table[3] = {1, 2, 3}
+
+Class Base
+{
+	UInt_64 v
+	Base()
+	{
+		runs += 1
+		this->v = runs
+	}
+}
+
+Base base
+Base bases[2]
+
+UInt_64 *second = &table[1]
+UInt_64 total = 2 + 3

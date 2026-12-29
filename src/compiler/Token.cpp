@@ -57,5 +57,11 @@ TokenT Token::GetType() const
 
 const ehs::Str_8 &Token::GetValue() const
 {
+	static const ehs::Str_8 quote("\"");
+	return type == TokenT::STRING || type == TokenT::CHARACTER ? quote : value;
+}
+
+const ehs::Str_8 &Token::GetLiteral() const
+{
 	return value;
 }

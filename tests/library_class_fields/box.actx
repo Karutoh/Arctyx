@@ -1,0 +1,25 @@
+/* A class template whose fields a consumer instantiates from the library. */
+Class Box<T>
+{
+	T value
+
+	Box()
+	{
+		value = 0
+	}
+
+	Void Set(T next)
+	{
+		value = next
+	}
+
+	T Get()
+	{
+		Return value
+	}
+}
+
+UInt_64 BoxSeed()
+{
+	Return 1
+}

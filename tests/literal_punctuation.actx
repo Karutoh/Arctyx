@@ -1,0 +1,73 @@
+/* The contents of a string or character are never read as punctuation or keywords. */
+Char_8 First(Const Char_8 *s)
+{
+	Return s[0]
+}
+
+UInt_64 Count(Const Char_8 *a, Const Char_8 *b)
+{
+	UInt_64 n = 0
+	While (a[n] && b[n])
+		n += 1
+	Return n
+}
+
+Class Wrap<T>
+{
+	Char_8 Quote()
+	{
+		Return First("\"")
+	}
+
+	Char_8 Comma()
+	{
+		Char_8 c = ','
+		Return c
+	}
+
+	Char_8 Slash()
+	{
+		Return First("\\")
+	}
+}
+
+UInt_8 Main(Const Char_8 *args)
+{
+	If (First("[") != '[')
+		Return 1
+	If (First("]") != ']')
+		Return 2
+	If (First("(") != '(')
+		Return 3
+	If (First(")") != ')')
+		Return 4
+	If (First("{") != '{')
+		Return 5
+	If (First("}") != '}')
+		Return 6
+	If (First(",") != ',')
+		Return 7
+	If (First("=") != '=')
+		Return 8
+	If (First(".") != '.')
+		Return 9
+	If (First("*") != 42)
+		Return 10
+	If (First("&") != '&')
+		Return 11
+	If (First("+") + 1 != ',')
+		Return 12
+	If (Count(",", "Return") != 1)
+		Return 13
+	Const Char_8 *open = "("
+	If (open[0] != '(')
+		Return 14
+	Wrap<UInt_8> w
+	If (w.Quote() != 34)
+		Return 15
+	If (w.Comma() != ',')
+		Return 16
+	If (w.Slash() != 92)
+		Return 17
+	Return 0
+}

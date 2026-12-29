@@ -1,0 +1,70 @@
+Class Box
+{
+	UInt_64 v
+}
+
+Class Bag
+{
+	Box items[3]
+
+	Box &[](UInt_64 i)
+	{
+		Return this->items[i]
+	}
+}
+
+SInt_64 neg = -8
+UInt_64 nums[2] = {4, 5}
+Box box
+
+UInt_64 *Pick(UInt_64 *p)
+{
+	Return p
+}
+
+SInt_64 Pick(SInt_64 n)
+{
+	Return n
+}
+
+SInt_64 Pick(SInt_64 n, SInt_64 m)
+{
+	Return n + m
+}
+
+UInt_64 Kind(Box *b)
+{
+	Return 1
+}
+
+UInt_64 Kind(UInt_64 *p)
+{
+	Return 2
+}
+
+UInt_64 Kind(UInt_64 n)
+{
+	Return 3
+}
+
+UInt_8 Main(Const Char_8 *args)
+{
+	If (Pick(neg) / 2 != -4 || Pick(neg, neg) / 2 != -8)
+		Return 1
+	If (Pick(&nums[0])[1] != 5 || *Pick(&nums[1]) != 5)
+		Return 2
+	If (Kind(&box) != 1 || Kind(&nums[1]) != 2 || Kind(&box.v) != 2 || Kind(box.v) != 3)
+		Return 3
+
+	Bag bag
+	box.v = 5
+	bag[1] = box
+	bag[2].v = 6
+	If (bag.items[1].v != 5 || bag.items[2].v != 6)
+		Return 4
+	Box copy = bag[2]
+	copy.v = 1
+	If (bag[2].v != 6)
+		Return 5
+	Return 0
+}

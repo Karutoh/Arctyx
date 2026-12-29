@@ -1,0 +1,17 @@
+/* A Const method cannot write an element of an array field. */
+Class Holder
+{
+	UInt_64 values[3]
+
+	Void Clear() Const
+	{
+		values[0] = 0
+	}
+}
+
+UInt_8 Main(Const Char_8 *args)
+{
+	Holder h
+	h.Clear()
+	Return 0
+}

@@ -1,0 +1,25 @@
+Class B
+{
+	UInt_64 v
+
+	B()
+	{
+		this->v = 0
+	}
+}
+
+UInt_8 Main(Const Char_8 *args)
+{
+	UInt_64 nums[2] = {4, 9}
+	UInt_64 *p = &nums[0]
+	If (*(UInt_64 *)p != 4)
+		Return 1
+	If (((UInt_64 *)p)[1] != 9)
+		Return 2
+	B b
+	b.v = 7
+	B *bp = &b
+	If (((B *)bp)->v != 7)
+		Return 3
+	Return 0
+}

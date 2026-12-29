@@ -1,0 +1,11 @@
+/* A reference without Const still needs an lvalue. */
+Void Bump(UInt_64 &v)
+{
+	v += 1
+}
+
+UInt_8 Main(Const Char_8 *args)
+{
+	Bump(4)
+	Return 0
+}

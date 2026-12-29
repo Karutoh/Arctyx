@@ -47,7 +47,8 @@ namespace ehs
 				isConsole = true;
 			}
 		#elif defined(EHS_OS_LINUX)
-			hdlOut = open("/dev/stdout", O_WRONLY | O_SYNC);
+			// Opening /dev/stdout again would write a redirected log from its own position.
+			hdlOut = STDOUT_FILENO;
 		#endif
     }
 
@@ -66,7 +67,10 @@ namespace ehs
                 {
                     DWORD written = 0;
                     if (!WriteConsoleW(hdlOut, &r[offset], (DWORD)r.Size() - offset, &written, nullptr))
+                    {
                         EHS_LOG_INT(LogType::ERR, 0, "Failed with error #" + Str_8::FromNum(GetLastError()) + ".");
+                        return;
+                    }
 
                     offset += written;
                 }
@@ -84,7 +88,10 @@ namespace ehs
                 {
                     DWORD written = 0;
                     if (!WriteFile(hdlOut, &r[offset], (DWORD)r.Size() - offset, &written, nullptr))
+                    {
                         EHS_LOG_INT(LogType::ERR, 0, "Failed with error #" + Str_8::FromNum(GetLastError()) + ".");
+                        return;
+                    }
 
 					offset += written;
                 }
@@ -97,9 +104,12 @@ namespace ehs
 
             UInt_64 offset = 0;
             do {
-                ssize_t written = write(hdlOut, result, result.Size());
+                ssize_t written = write(hdlOut, &result[offset], result.Size() - offset);
                 if (written == -1)
                 {
+                    if (errno == EINTR)
+                        continue;
+
                     EHS_LOG_INT(LogType::ERR, 0, "Failed to write to console with error #" + Str_8::FromNum(errno) + ".");
                     return;
                 }

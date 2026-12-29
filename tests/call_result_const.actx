@@ -1,0 +1,12 @@
+/* A Const pointer returned by a call cannot be written through. */
+Const UInt_64 *Look(UInt_64 *p)
+{
+	Return p
+}
+
+UInt_8 Main(Const Char_8 *args)
+{
+	UInt_64 a[3] = {1, 2, 3}
+	Look(a)[1] = 20
+	Return 0
+}

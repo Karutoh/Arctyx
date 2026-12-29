@@ -1,0 +1,24 @@
+Const UInt_64 count = 4
+UInt_64 list[count]
+UInt_64 expr[2 + 2]
+
+Enum N
+{
+	Four = 4
+}
+
+UInt_64 enums[N::Four]
+
+UInt_8 Main(Const Char_8 *args)
+{
+	Const UInt_64 local = 3
+	UInt_64 inner[local]
+	If (SizeOf(list) != 32 || SizeOf(expr) != 32 || SizeOf(enums) != 32)
+		Return 1
+	If (SizeOf(inner) != 24)
+		Return 2
+	list[3] = 9
+	If (list[3] != 9)
+		Return 3
+	Return 0
+}

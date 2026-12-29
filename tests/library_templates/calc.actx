@@ -1,0 +1,7 @@
+Class Calc
+{
+	T Add<T>(T a, T b)
+	{
+		Return a + b
+	}
+}

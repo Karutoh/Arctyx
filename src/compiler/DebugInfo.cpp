@@ -121,6 +121,20 @@ static bool TypeNameIsArray(const ehs::Str_8 &typeName)
 	return false;
 }
 
+/* Splits a type name such as UInt_64[3] or [] into the element type and the count. */
+static ehs::Str_8 ArrayElementType(const ehs::Str_8 &typeName, ehs::UInt_64 &count)
+{
+	ehs::UInt_64 open = typeName.Size();
+	while (open > 0 && typeName[open - 1] != '[')
+		--open;
+	count = 0;
+	for (ehs::UInt_64 i = open; i < typeName.Size() && typeName[i] >= '0' && typeName[i] <= '9'; ++i)
+		count = count * 10 + (typeName[i] - '0');
+	if (open <= 1)
+		return "UInt_8";
+	return ehs::Str_8(&typeName[0], open - 1);
+}
+
 static bool TypeNameIsPointer(const ehs::Str_8 &typeName)
 {
 	for (ehs::UInt_64 i = 0; i < typeName.Size(); ++i)
@@ -217,6 +231,17 @@ void DebugInfo::MapConcatLine(ehs::UInt_32 fileIndex, ehs::UInt_32 origLine)
 	sourceMap.Push({fileIndex, origLine});
 }
 
+void DebugInfo::InsertConcatLine(ehs::UInt_32 at, ehs::UInt_32 fileIndex, ehs::UInt_32 origLine)
+{
+	if (!fileIndex)
+		fileIndex = 1;
+	if (!origLine)
+		origLine = 1;
+	if (at > sourceMap.Size())
+		at = (ehs::UInt_32)sourceMap.Size();
+	sourceMap.Insert(at, {fileIndex, origLine});
+}
+
 bool DebugInfo::ResolveConcatLine(ehs::UInt_32 concatLine, ehs::UInt_32 &fileIndex, ehs::UInt_32 &origLine) const
 {
 	if (!concatLine || concatLine > sourceMap.Size())
@@ -277,13 +302,13 @@ bool DebugInfo::Empty() const
 	return !functions.Size() && !lines.Size();
 }
 
-DwarfSections DebugInfo::EmitDwarf4(ehs::UInt_64 textVA) const
+DwarfSections DebugInfo::EmitDwarf4(ehs::UInt_64 textVA, bool aarch64) const
 {
 	DwarfSections out;
 	AppendByte(out.str, 0);
 
 	ehs::UInt_32 producerOff = AddString(out.str, "Arctyx");
-	ehs::Str_8 cuName = compileUnitPath.Size() ? FileNameOnly(compileUnitPath) : ehs::Str_8("unknown.arc");
+	ehs::Str_8 cuName = compileUnitPath.Size() ? FileNameOnly(compileUnitPath) : ehs::Str_8("unknown.actx");
 	ehs::Str_8 cuDir = compileUnitPath.Size() ? DirNameOnly(compileUnitPath) : ehs::Str_8(".");
 	ehs::UInt_32 nameOff = AddString(out.str, cuName);
 	ehs::UInt_32 compDirOff = AddString(out.str, cuDir);
@@ -317,6 +342,11 @@ DwarfSections DebugInfo::EmitDwarf4(ehs::UInt_64 textVA) const
 	ehs::Array<ehs::UInt_8> typeEnc;
 	ehs::Array<ehs::UInt_32> typeNameStrOff;
 
+	/* Size and element size of each array type; both 0 for the others. */
+	ehs::Array<ehs::UInt_32> arrayBytes;
+	ehs::Array<ehs::UInt_32> arrayElemBytes;
+	ehs::Array<ehs::UInt_8> pointerTypes;
+
 	auto findOrAddType = [&](const ehs::Str_8 &tn, ehs::UInt_32 sz) -> ehs::UInt_32
 	{
 		ehs::Str_8 key = tn.Size() ? tn : ehs::Str_8("UInt_64");
@@ -328,7 +358,23 @@ DwarfSections DebugInfo::EmitDwarf4(ehs::UInt_64 textVA) const
 		typeSizes.Push(want);
 		typeEnc.Push(BaseTypeEncoding(key));
 		typeNameStrOff.Push(AddString(out.str, key));
+		arrayBytes.Push(0);
+		arrayElemBytes.Push(0);
+		pointerTypes.Push(0);
 		return (ehs::UInt_32)typeNames.Size();
+	};
+
+	auto findOrAddPointer = [&](const ehs::Str_8 &key)
+	{
+		ehs::Str_8 pointee = key;
+		while (pointee.Size() && pointee[pointee.Size() - 1] == '*')
+			pointee = ehs::Str_8(&pointee[0], pointee.Size() - 1);
+		if (!pointee.Size())
+			pointee = "UInt_8";
+		if (!FindStructType(types, pointee) && !TypeNameIsPointer(pointee) && !TypeNameIsArray(pointee))
+			findOrAddType(pointee, BaseTypeSize(pointee, 8));
+		const ehs::UInt_32 at = findOrAddType(key, 8) - 1;
+		pointerTypes[at] = 1;
 	};
 
 	auto findOrAddValueType = [&](const ehs::Str_8 &tn, ehs::UInt_32 sz)
@@ -336,7 +382,28 @@ DwarfSections DebugInfo::EmitDwarf4(ehs::UInt_64 textVA) const
 		ehs::Str_8 key = tn.Size() ? tn : ehs::Str_8("UInt_64");
 		if (!TypeNameIsPointer(key) && !TypeNameIsArray(key) && FindStructType(types, key))
 			return;
-		findOrAddType(key, sz);
+		if (TypeNameIsPointer(key) && !TypeNameIsArray(key))
+		{
+			findOrAddPointer(key);
+			return;
+		}
+		if (!TypeNameIsArray(key))
+		{
+			findOrAddType(key, sz);
+			return;
+		}
+		ehs::UInt_64 count = 0;
+		const ehs::Str_8 elem = ArrayElementType(key, count);
+		const DebugType *elemStruct = TypeNameIsPointer(elem) ? nullptr : FindStructType(types, elem);
+		const ehs::UInt_32 elemSize = elemStruct ? elemStruct->size :
+			BaseTypeSize(elem, count ? sz / (ehs::UInt_32)count : 1);
+		if (TypeNameIsPointer(elem))
+			findOrAddPointer(elem);
+		else if (!elemStruct)
+			findOrAddType(elem, elemSize);
+		const ehs::UInt_32 at = findOrAddType(key, sz) - 1;
+		arrayBytes[at] = count ? (ehs::UInt_32)count * elemSize : sz;
+		arrayElemBytes[at] = elemSize ? elemSize : 1;
 	};
 
 	for (ehs::UInt_64 fi = 0; fi < functions.Size(); ++fi)
@@ -429,6 +496,31 @@ DwarfSections DebugInfo::EmitDwarf4(ehs::UInt_64 textVA) const
 	AppendUleb(out.abbrev, 0); AppendUleb(out.abbrev, 0);
 
 	// abbrev 6 defined above (leaf subprogram)
+
+	/* DW_TAG_array_type with its name and total size, then DW_TAG_subrange_type */
+	AppendUleb(out.abbrev, 9);
+	AppendUleb(out.abbrev, 0x01);
+	AppendByte(out.abbrev, 1);
+	AppendUleb(out.abbrev, 0x03); AppendUleb(out.abbrev, 0x0e);
+	AppendUleb(out.abbrev, 0x49); AppendUleb(out.abbrev, 0x13);
+	AppendUleb(out.abbrev, 0x0b); AppendUleb(out.abbrev, 0x0f); // byte_size udata
+	AppendUleb(out.abbrev, 0); AppendUleb(out.abbrev, 0);
+
+	AppendUleb(out.abbrev, 10);
+	AppendUleb(out.abbrev, 0x21);
+	AppendByte(out.abbrev, 0);
+	AppendUleb(out.abbrev, 0x22); AppendUleb(out.abbrev, 0x0b); // lower_bound data1
+	AppendUleb(out.abbrev, 0x37); AppendUleb(out.abbrev, 0x0f); // count udata
+	AppendUleb(out.abbrev, 0); AppendUleb(out.abbrev, 0);
+
+	/* DW_TAG_pointer_type */
+	AppendUleb(out.abbrev, 11);
+	AppendUleb(out.abbrev, 0x0f);
+	AppendByte(out.abbrev, 0);
+	AppendUleb(out.abbrev, 0x03); AppendUleb(out.abbrev, 0x0e);
+	AppendUleb(out.abbrev, 0x49); AppendUleb(out.abbrev, 0x13);
+	AppendUleb(out.abbrev, 0x0b); AppendUleb(out.abbrev, 0x0b);
+	AppendUleb(out.abbrev, 0); AppendUleb(out.abbrev, 0);
 
 	AppendUleb(out.abbrev, 0);
 
@@ -564,9 +656,33 @@ DwarfSections DebugInfo::EmitDwarf4(ehs::UInt_64 textVA) const
 	AppendU32(infoBody, 0);
 
 	ehs::Array<ehs::UInt_32> typeDieOff;
+	ehs::Array<ehs::UInt_64> arrayElemRefAt;
+	ehs::Array<ehs::UInt_64> pointerRefAt;
 	for (ehs::UInt_64 i = 0; i < typeNames.Size(); ++i)
 	{
 		typeDieOff.Push(infoHeaderSize + (ehs::UInt_32)infoBody.Size());
+		if (pointerTypes[i])
+		{
+			AppendUleb(infoBody, 11);
+			AppendU32(infoBody, typeNameStrOff[i]);
+			pointerRefAt.Push(infoBody.Size());
+			AppendU32(infoBody, 0);
+			AppendByte(infoBody, 8);
+			continue;
+		}
+		if (arrayElemBytes[i])
+		{
+			AppendUleb(infoBody, 9);
+			AppendU32(infoBody, typeNameStrOff[i]);
+			arrayElemRefAt.Push(infoBody.Size());
+			AppendU32(infoBody, 0); // patched once the struct offsets are known
+			AppendUleb(infoBody, arrayBytes[i]);
+			AppendUleb(infoBody, 10);
+			AppendByte(infoBody, 0);
+			AppendUleb(infoBody, arrayBytes[i] / arrayElemBytes[i]);
+			AppendUleb(infoBody, 0);
+			continue;
+		}
 		AppendUleb(infoBody, 5);
 		AppendU32(infoBody, typeNameStrOff[i]);
 		AppendU16(infoBody, typeSizes[i]);
@@ -625,6 +741,31 @@ DwarfSections DebugInfo::EmitDwarf4(ehs::UInt_64 textVA) const
 		return typeDieOff[0];
 	};
 
+	for (ehs::UInt_64 i = 0, a = 0; i < typeNames.Size(); ++i)
+	{
+		if (!arrayElemBytes[i])
+			continue;
+		ehs::UInt_64 count = 0;
+		const ehs::UInt_32 ref = typeRefFor(ArrayElementType(typeNames[i], count), arrayElemBytes[i]);
+		for (ehs::UInt_64 b = 0; b < 4; ++b)
+			infoBody[arrayElemRefAt[a] + b] = (ehs::Byte)((ref >> (8 * b)) & 0xFF);
+		++a;
+	}
+	for (ehs::UInt_64 i = 0, p = 0; i < typeNames.Size(); ++i)
+	{
+		if (!pointerTypes[i])
+			continue;
+		ehs::Str_8 pointee = typeNames[i];
+		while (pointee.Size() && pointee[pointee.Size() - 1] == '*')
+			pointee = ehs::Str_8(&pointee[0], pointee.Size() - 1);
+		if (!pointee.Size())
+			pointee = "UInt_8";
+		const ehs::UInt_32 ref = typeRefFor(pointee, BaseTypeSize(pointee, 8));
+		for (ehs::UInt_64 b = 0; b < 4; ++b)
+			infoBody[pointerRefAt[p] + b] = (ehs::Byte)((ref >> (8 * b)) & 0xFF);
+		++p;
+	}
+
 	for (ehs::UInt_64 ti = 0; ti < types.Size(); ++ti)
 	{
 		if (!types[ti].isStruct)
@@ -657,7 +798,7 @@ DwarfSections DebugInfo::EmitDwarf4(ehs::UInt_64 textVA) const
 		AppendU64(infoBody, fn.highPc > fn.lowPc ? fn.highPc - fn.lowPc : 0);
 
 		AppendUleb(infoBody, 1);
-		AppendByte(infoBody, 0x56); // DW_OP_reg6 rbp
+		AppendByte(infoBody, aarch64 ? 0x6D : 0x56); // DW_OP_reg29 x29 or DW_OP_reg6 rbp
 
 		for (ehs::UInt_64 li = 0; li < fn.locals.Size(); ++li)
 		{

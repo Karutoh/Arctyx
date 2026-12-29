@@ -1,0 +1,31 @@
+UInt_8 Main(Const Char_8 *args)
+{
+	SInt_64 a = -7
+	SInt_64 b = 2
+	SInt_32 c = -7
+	SInt_32 d = 2
+	SInt_8 e = -1
+	UInt_64 big = 0 - 1
+	If (a > b || c > d)
+		Return 1
+	If (a / b != -3 || c / d != -3)
+		Return 2
+	If (a % b != -1 || c % d != -1)
+		Return 3
+	If (e >= 0)
+		Return 4
+	If (big < 5 || big / 2 != 9223372036854775807)
+		Return 5
+	If (a >> 1 != -4)
+		Return 6
+	SInt_64 wide = e
+	If (wide != -1)
+		Return 7
+	a /= 2
+	If (a != -3)
+		Return 8
+	a -= 5 - 2
+	If (a != -6)
+		Return 9
+	Return 0
+}

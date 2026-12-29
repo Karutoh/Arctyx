@@ -1,0 +1,16 @@
+/* A class that holds itself through another class has no finite size. */
+Class Leaf
+{
+	Tree owner
+}
+
+Class Tree
+{
+	UInt_64 value
+	Leaf leaves[2]
+}
+
+UInt_8 Main(Const Char_8 *args)
+{
+	Return 0
+}

@@ -7,7 +7,14 @@ namespace ehs
 {
     void Log::DefaultRaisedCb(const Log &log)
     {
+        // A failed console write raises a log of its own.
+        thread_local bool writing = false;
+        if (writing)
+            return;
+
+        writing = true;
         Console::Write_8(log.ToStr());
+        writing = false;
     }
 
     void Log::DefaultOutputCb(const Array<Log> &logs)

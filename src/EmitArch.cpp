@@ -311,6 +311,10 @@ void A64_EmitSetccW0(Section *sect, ehs::UInt_8 x86SetOpcode)
 	case 0x93: cond = 0x2; break; // HS/CS
 	case 0x96: cond = 0x9; break; // LS
 	case 0x97: cond = 0x8; break; // HI
+	case 0x9C: cond = 0xB; break; // LT
+	case 0x9D: cond = 0xA; break; // GE
+	case 0x9E: cond = 0xD; break; // LE
+	case 0x9F: cond = 0xC; break; // GT
 	default: cond = 0x0; break;
 	}
 	A64_EmitCsetCond(sect, cond);
@@ -383,6 +387,8 @@ void A64_EmitStoreArgToLocal(Section *sect, bool sysv, ehs::UInt_8 argReg, ehs::
 		A64_EmitInsn(sect, 0xF9000120u | rs); // str xs, [x9]
 	else if (size == 4)
 		A64_EmitInsn(sect, 0xB9000120u | rs);
+	else if (size == 2)
+		A64_EmitInsn(sect, 0x79000120u | rs);
 	else
 		A64_EmitInsn(sect, 0x39000120u | rs);
 }
@@ -552,7 +558,7 @@ void A64_EmitFloatCvt(Section *sect, ehs::UInt_8 fromW, ehs::UInt_8 toW)
 	A64_EmitFpToBits(sect, toW, 0);
 }
 
-void A64_EmitIntBinOp(Section *sect, bool wide, const char *op)
+void A64_EmitIntBinOp(Section *sect, bool wide, const char *op, bool isSigned)
 {
 	const bool add = op && op[0] == '+' && !op[1];
 	const bool sub = op && op[0] == '-' && !op[1];
@@ -572,11 +578,11 @@ void A64_EmitIntBinOp(Section *sect, bool wide, const char *op)
 	else if (mul)
 		A64_EmitInsn(sect, wide ? 0x9B017C00u : 0x1B017C00u);
 	else if (div)
-		A64_EmitInsn(sect, wide ? 0x9AC10800u : 0x1AC10800u); /* udiv x0, x0, x1 */
+		A64_EmitInsn(sect, (wide ? 0x9AC10800u : 0x1AC10800u) | (isSigned ? 0x400u : 0u)); /* udiv/sdiv x0, x0, x1 */
 	else if (rem)
 	{
 		A64_EmitInsn(sect, wide ? 0xAA0003E3u : 0x2A0003E3u); /* mov x3/w3, x0/w0 */
-		A64_EmitInsn(sect, wide ? 0x9AC10802u : 0x1AC10802u); /* udiv x2/w2, x0/w0, x1/w1 */
+		A64_EmitInsn(sect, (wide ? 0x9AC10802u : 0x1AC10802u) | (isSigned ? 0x400u : 0u)); /* udiv/sdiv x2/w2, x0/w0, x1/w1 */
 		A64_EmitInsn(sect, wide ? 0x9B018C40u : 0x1B018C40u); /* msub x0, x2, x1, x3 */
 	}
 	else if (band)
@@ -588,7 +594,7 @@ void A64_EmitIntBinOp(Section *sect, bool wide, const char *op)
 	else if (shl)
 		A64_EmitInsn(sect, wide ? 0x9AC12000u : 0x1AC12000u);
 	else if (shr)
-		A64_EmitInsn(sect, wide ? 0x9AC12400u : 0x1AC12400u);
+		A64_EmitInsn(sect, (wide ? 0x9AC12400u : 0x1AC12400u) + (isSigned ? 0x400u : 0u)); /* lsr/asr */
 	else
 	{
 		A64_EmitInsn(sect, wide ? 0xEB01001Fu : 0x6B01001Fu); /* cmp */
@@ -596,13 +602,13 @@ void A64_EmitIntBinOp(Section *sect, bool wide, const char *op)
 		if (op && op[0] == '!' )
 			setOp = 0x95;
 		else if (op && op[0] == '<' && !op[1])
-			setOp = 0x92;
+			setOp = isSigned ? 0x9C : 0x92;
 		else if (op && op[0] == '>' && !op[1])
-			setOp = 0x97;
+			setOp = isSigned ? 0x9F : 0x97;
 		else if (op && op[0] == '<' && op[1] == '=')
-			setOp = 0x96;
+			setOp = isSigned ? 0x9E : 0x96;
 		else if (op && op[0] == '>' && op[1] == '=')
-			setOp = 0x93;
+			setOp = isSigned ? 0x9D : 0x93;
 		A64_EmitSetccW0(sect, setOp);
 	}
 }

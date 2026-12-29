@@ -1,0 +1,9 @@
+UInt_8 Main(Const Char_8 *args)
+{
+	UInt_64 nums[3]
+	UInt_64 *heap = New UInt_64[3]
+	If (nums.Length != 3 || heap.Length != 3)
+		Return 1
+	DelArr heap
+	Return 0
+}

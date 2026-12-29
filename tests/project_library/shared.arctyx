@@ -1,0 +1,5 @@
+name=use
+entry=use.actx
+arch=x64
+kind=executable
+library=math

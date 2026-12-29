@@ -1,0 +1,13 @@
+/* Numbers its Virt methods without knowing the other library. */
+Class Sound
+{
+	Virt UInt_64 Play()
+	{
+		Return 7
+	}
+}
+
+UInt_64 PlayIt(Sound *s)
+{
+	Return s->Play()
+}

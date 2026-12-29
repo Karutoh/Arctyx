@@ -1,0 +1,102 @@
+/* Type names compare at compile time. #If selects a branch and skips the other. */
+UInt_64 Kind<T>()
+{
+	#If (T == UInt_64)
+	{
+		Return 1
+	}
+	#ElIf (T == Char_8)
+	{
+		Return 2
+	}
+	#Else
+	{
+		Return 3
+	}
+}
+
+UInt_64 PtrKind<T>()
+{
+	#If (T == UInt_64 *)
+	{
+		Return 4
+	}
+	#Else
+	{
+		T value
+		Return value.missing
+	}
+}
+
+UInt_64 OnlyInt<T>()
+{
+	#If (T == UInt_64)
+	{
+		Return 7
+	}
+	#Else
+	{
+		T value
+		Return value.missing
+	}
+}
+
+UInt_8 Main(Const Char_8 *args)
+{
+	If (UInt_64 != UInt_64)
+		Return 1
+	If (UInt_64 == Char_8)
+		Return 2
+	If (UInt_64 != Char_8 == False)
+		Return 3
+	Bool same = UInt_64 == UInt_64
+	If (!same)
+		Return 4
+	If (UInt_64 * != UInt_64 *)
+		Return 5
+
+	#If (UInt_64 == Char_8)
+	{
+		Unknown skipped
+		Return 6
+	}
+	#ElIf (SizeOf(UInt_64) == 8 && UInt_64 == UInt_64)
+	{
+		If (Kind<UInt_64>() != 1)
+			Return 7
+	}
+	#Else
+	{
+		Return 8
+	}
+
+	#If (Char_8 == UInt_64)
+	{
+		Return 9
+	}
+	#Else If (Char_8 == Char_8)
+	{
+		If (Kind<Char_8>() != 2)
+			Return 10
+	}
+	#Else
+	{
+		Return 11
+	}
+
+	#If (False)
+	{
+		Return 12
+	}
+	#Else
+	{
+		If (Kind<UInt_8>() != 3)
+			Return 13
+	}
+
+	If (PtrKind<UInt_64 *>() != 4)
+		Return 14
+	If (OnlyInt<UInt_64>() != 7)
+		Return 15
+	Return 0
+}

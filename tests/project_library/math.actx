@@ -1,0 +1,4 @@
+UInt_64 AddOne(UInt_64 value)
+{
+	Return value + 1
+}

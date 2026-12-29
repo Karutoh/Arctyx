@@ -40,8 +40,11 @@ namespace Target
 	/// Binding real OS C libraries later still requires a matching host to link.
 	EHS_LIB_IO bool RequireTargetMatch(TargetOS unitOs, TargetOS targetOs, const ehs::Str_8 &path);
 
+	/// True for a name that ends in .actx.
+	EHS_LIB_IO bool HasSourceExtension(const ehs::Str_8 &path);
+
 	/// Pick the source for this arch/OS from filename tags.
-	/// Console.arc tries Console_X64_Linux.arc, Console_Linux.arc, Console_X64.arc, then Console.arc.
+	/// Console.actx tries Console_X64_Linux.actx, Console_Linux.actx, Console_X64.actx, then Console.actx.
 	/// A name that already carries a tag is loaded as written and must match --arch/--target.
 	/// Returns empty and writes error when nothing matches.
 	EHS_LIB_IO ehs::Str_8 SelectSource(const ehs::Str_8 &requestedPath, const ehs::Str_8 &archName,

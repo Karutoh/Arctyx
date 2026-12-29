@@ -116,6 +116,37 @@ static bool IsLibraryFile(const ehs::Str_8 &path)
 		EndsWithIgnoreCase(path, ".dll") || EndsWithIgnoreCase(path, ".dylib");
 }
 
+static const char *SharedLibraryExt(TargetOS os)
+{
+	if (os == TargetOS::Windows)
+		return ".dll";
+	if (os == TargetOS::MacOS)
+		return ".dylib";
+	return ".so";
+}
+
+/// Project files name a shared library without its extension. A static library keeps .arclib.
+/// A shared extension written by an older project file is replaced with the target's.
+static ehs::Str_8 ProjectLibraryFile(const ehs::Str_8 &value, TargetOS os)
+{
+	if (EndsWithIgnoreCase(value, ".arclib"))
+		return value;
+
+	static const char *kSharedExts[] = {".so", ".dll", ".dylib"};
+	ehs::UInt_64 size = value.Size();
+	for (const char *ext : kSharedExts)
+	{
+		if (!EndsWithIgnoreCase(value, ext))
+			continue;
+		while (*ext++)
+			--size;
+		break;
+	}
+	if (!size)
+		return value;
+	return ehs::Str_8(&value[0], size) + SharedLibraryExt(os);
+}
+
 static ehs::Str_8 DirectoryOf(const ehs::Str_8 &path)
 {
 	ehs::UInt_64 slash = 0;
@@ -332,7 +363,7 @@ int main()
 
 	Arctyx::Initialize();
 
-	ehs::Str_8 inputPath = "../Main.arc";
+	ehs::Str_8 inputPath = "../Main.actx";
 	ehs::Str_8 outputPath = "Main";
 	ehs::Str_8 heapPath;
 	ehs::Str_8 archName = HostArchName();
@@ -577,7 +608,12 @@ int main()
 		if (!linksSet)
 		{
 			for (ehs::UInt_64 li = 0; li < project.libraries.Size(); ++li)
-				linkLibraries.Push(ResolveCwdPath(JoinPath(projectDir, project.libraries[li])));
+			{
+				if (!project.libraries[li].Size())
+					continue;
+				ehs::Str_8 libraryFile = ProjectLibraryFile(project.libraries[li], targetOs);
+				linkLibraries.Push(ResolveCwdPath(JoinPath(projectDir, libraryFile)));
+			}
 		}
 
 		ehs::Str_8 entryPath = project.entry;
@@ -610,23 +646,9 @@ int main()
 		else if (sharedMode)
 		{
 			if (!projectBuild)
-			{
-				if (targetOs == TargetOS::Windows)
-					outputPath = "out.dll";
-				else if (targetOs == TargetOS::MacOS)
-					outputPath = "out.dylib";
-				else
-					outputPath = "out.so";
-			}
+				outputPath = ehs::Str_8("out") + SharedLibraryExt(targetOs);
 			else if (!EndsWithKnownOutputExt(outputPath))
-			{
-				if (targetOs == TargetOS::Windows)
-					outputPath += ".dll";
-				else if (targetOs == TargetOS::MacOS)
-					outputPath += ".dylib";
-				else
-					outputPath += ".so";
-			}
+				outputPath += SharedLibraryExt(targetOs);
 		}
 		else if (projectBuild && targetOs == TargetOS::Windows &&
 			!EndsWithIgnoreCase(outputPath, ".exe"))
@@ -647,6 +669,9 @@ int main()
 	}
 	(void)archSet;
 	(void)heapSet;
+
+	if (!Target::HasSourceExtension(inputPath))
+		return FailCli("Source files use the .actx extension: " + inputPath);
 
 	ehs::Str_8 sourceRequest = inputPath;
 	ehs::Str_8 selectError;
@@ -680,6 +705,16 @@ int main()
 	arctyxCompiler.SetTargetOS(targetOs);
 	arctyxCompiler.SetDebugEnabled(debugEnabled);
 	arctyxCompiler.SetGuiSubsystem(guiSubsystem);
+	{
+		ehs::UInt_64 nameAt = 0;
+		for (ehs::UInt_64 i = 0; i < outputPath.Size(); ++i)
+			if (outputPath[i] == '/' || outputPath[i] == '\\')
+				nameAt = i + 1;
+		ehs::UInt_64 nameEnd = nameAt;
+		while (nameEnd < outputPath.Size() && outputPath[nameEnd] != '.')
+			++nameEnd;
+		arctyxCompiler.SetLibraryName(outputPath.Sub(nameAt, nameEnd - nameAt));
+	}
 	if (libraryMode)
 		arctyxCompiler.SetMode(CompileMode::Library);
 	else if (sharedMode)
@@ -696,7 +731,9 @@ int main()
 		(debugEnabled ? ", debug" : "") + ")...");
 	ehs::Vector<ehs::Byte> machineCode = arctyxCompiler.Compile(code);
 
-	if (!machineCode.Size() && !(libraryMode && arctyxCompiler.GetTemplateSource().Size()))
+	/* A library that holds only templates has no machine code. */
+	const bool templatesOnly = libraryMode && arctyxCompiler.GetTemplateSource().Size();
+	if (arctyxCompiler.HasFailed() || (!machineCode.Size() && !templatesOnly))
 	{
 		ehs::Console::Write_8("Compile failed: no machine code produced.");
 		Arctyx::Uninitialize();

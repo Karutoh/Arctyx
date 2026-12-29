@@ -1,0 +1,242 @@
+/* Type name[N] fields: layout, construction, element access, copies and destruction. */
+UInt_64 g_live = 0
+UInt_64 g_log = 0
+
+Struct Point
+{
+	UInt_8 x
+	UInt_8 y
+	UInt_8 z
+}
+
+Class Item
+{
+	Public:
+	UInt_64 value
+	UInt_8 tag
+
+	Item()
+	{
+		value = 7
+		tag = 1
+		g_live = g_live + 1
+	}
+
+	~Item()
+	{
+		g_live = g_live - 1
+		g_log = g_log * 10 + value
+	}
+
+	Void Set(Const UInt_64 v)
+	{
+		value = v
+	}
+
+	UInt_64 Get() Const
+	{
+		Return value
+	}
+}
+
+Class Big
+{
+	Public:
+	UInt_64 data[40]
+	UInt_8 tail
+
+	Big()
+	{
+		tail = 3
+	}
+}
+
+Class Bag
+{
+	Public:
+	UInt_8 head
+	UInt_64 nums[3]
+	Item items[3]
+	Point points[2]
+	Float_64 reals[2]
+	Float_32 small[2]
+	SInt_16 shorts[4]
+	Big bigs[2]
+	Char_8 text[8]
+	UInt_8 last
+
+	Bag()
+	{
+		head = 9
+		last = 8
+		For (UInt_64 i = 0; i < 3; i += 1)
+			nums[i] = i + 1
+	}
+
+	UInt_64 Sum() Const
+	{
+		UInt_64 total = 0
+		For (UInt_64 n : nums)
+			total += n
+		Return total
+	}
+
+	UInt_64 ItemSum()
+	{
+		UInt_64 total = 0
+		For (UInt_64 i = 0; i < 3; i += 1)
+			total += items[i].Get() + this->items[i].value
+		Return total
+	}
+}
+
+Class Outer
+{
+	Public:
+	Bag bag
+	Bag *link
+}
+
+UInt_64 Add(Const UInt_64 *p, Const UInt_64 count)
+{
+	UInt_64 total = 0
+	For (UInt_64 i = 0; i < count; i += 1)
+		total += p[i]
+	Return total
+}
+
+Void Bump(UInt_64 &v)
+{
+	v = v + 1
+}
+
+UInt_64 Peek(Const Item &item)
+{
+	Return item.Get()
+}
+
+UInt_8 Check()
+{
+	Outer o
+	If (g_live != 3)
+		Return 1
+	If (o.bag.head != 9 || o.bag.last != 8 || o.bag.Sum() != 6)
+		Return 2
+	If (SizeOf(o.bag.nums) != 24)
+		Return 3
+	If (o.bag.ItemSum() != 42)
+		Return 4
+
+	o.bag.nums[1] = 20
+	o.bag.nums[2] += 5
+	o.bag.nums[0]++
+	If (o.bag.nums[0] != 2 || o.bag.nums[1] != 20 || o.bag.nums[2] != 8)
+		Return 5
+	If (Add(o.bag.nums, 3) != 30 || Add(&o.bag.nums[1], 2) != 28)
+		Return 6
+	Bump(o.bag.nums[0])
+	UInt_64 &ref = o.bag.nums[0]
+	ref = ref + 1
+	If (o.bag.nums[0] != 4)
+		Return 7
+
+	o.bag.items[1].Set(5)
+	o.bag.items[2].value = 6
+	If (Peek(o.bag.items[1]) != 5 || o.bag.items[2].Get() != 6 || o.bag.items[0].value != 7)
+		Return 8
+	Item *second = &o.bag.items[1]
+	If (second->Get() != 5)
+		Return 9
+
+	o.bag.points[1].y = 4
+	o.bag.points[1].z = 5
+	Point copy = o.bag.points[1]
+	If (copy.y != 4 || copy.z != 5 || copy.x != 0 || o.bag.points[0].y != 0 || o.bag.points[1].y != 4)
+		Return 10
+	o.bag.points[0] = copy
+	If (o.bag.points[0].z != 5 || o.bag.points[0].x != 0)
+		Return 11
+
+	o.bag.reals[1] = 2
+	o.bag.reals[1] += 0.5
+	o.bag.small[0] = 1.5
+	If (o.bag.reals[1] * 2.0 != 5.0 || o.bag.small[0] + o.bag.reals[1] != 4.0)
+		Return 12
+
+	o.bag.shorts[3] = 1000
+	If (o.bag.shorts[3] != 1000 || o.bag.shorts[2] != 0)
+		Return 13
+
+	o.bag.bigs[1].data[39] = 77
+	If (o.bag.bigs[1].data[39] != 77 || o.bag.bigs[0].data[39] != 0 || o.bag.bigs[1].tail != 3 || o.bag.bigs[0].tail != 3)
+		Return 14
+	Big big = o.bag.bigs[1]
+	If (big.data[39] != 77 || big.tail != 3 || big.data[38] != 0)
+		Return 15
+
+	o.link = &o.bag
+	o.link->nums[2] = 50
+	UInt_64 at = 1
+	If (o.bag.nums[at + 1] != 50 || o.link->items[at].Get() != 5 || o.link->bigs[at].data[at + 38] != 77)
+		Return 16
+
+	o.bag.text[0] = 'H'
+	If (o.bag.text[0] != 'H' || o.bag.text[1] != 0 || o.bag.last != 8 || o.bag.head != 9)
+		Return 17
+
+	Bag *heap = New Bag()
+	heap->nums[0] = 100
+	If (g_live != 6 || heap->Sum() != 105)
+		Return 18
+	Del heap
+	If (g_live != 3)
+		Return 19
+	g_log = 0
+	Return 0
+}
+
+Void Three()
+{
+	Item arr[3]
+	arr[0].value = 1
+	arr[1].value = 2
+	arr[2].value = 3
+}
+
+UInt_8 Locals()
+{
+	Three()
+	If (g_log != 321 || g_live != 0)
+		Return 40
+	For (UInt_64 i = 0; i < 4; i += 1)
+	{
+		Item arr[2]
+		If (i == 1)
+			Continue
+		If (i == 2)
+			Break
+	}
+	If (g_live != 0)
+		Return 41
+	Bag bags[2]
+	If (g_live != 6 || bags[1].nums[2] != 3 || bags[1].items[2].Get() != 7)
+		Return 42
+	Return 0
+}
+
+UInt_8 Main(Const Char_8 *args)
+{
+	Const UInt_8 first = Check()
+	If (first != 0)
+		Return first
+	/* items are destroyed last to first */
+	If (g_live != 0 || g_log != 657)
+		Return 30
+	g_log = 0
+	Const UInt_8 second = Locals()
+	If (second != 0)
+		Return second
+	If (g_live != 0)
+		Return 43
+	Return 0
+}

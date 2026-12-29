@@ -1,0 +1,36 @@
+Class Counter
+{
+	UInt_64 v
+	UInt_64 values[3]
+
+	UInt_64 Plus(UInt_64 n = 2)
+	{
+		Return this->v + n
+	}
+
+	UInt_64 Twice(UInt_64 n = 3)
+	{
+		Return Plus() + Plus(n)
+	}
+
+	UInt_64 *At(UInt_64 i = 2)
+	{
+		Return &this->values[i]
+	}
+}
+
+UInt_8 Main(Const Char_8 *args)
+{
+	Counter c
+	c.v = 10
+	Counter *p = &c
+	If (c.Plus() != 12 || p->Plus() != 12 || c.Plus(5) != 15)
+		Return 1
+	If (c.Twice() != 25 || c.Twice(4) != 26)
+		Return 2
+	*c.At() = 7
+	c.At(0)[1] = 8
+	If (c.values[2] != 7 || c.values[1] != 8)
+		Return 3
+	Return 0
+}

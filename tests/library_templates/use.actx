@@ -1,0 +1,9 @@
+UInt_8 Main(Const Char_8 *args)
+{
+	If (Max<UInt_64>(3, 5) != 5)
+		Return 1
+	Calc c
+	If (c.Add<UInt_64>(2, 3) != 5)
+		Return 2
+	Return 0
+}

@@ -1,0 +1,130 @@
+Static UInt_64 live = 0
+Class Base
+{
+	UInt_64 b
+	Virt UInt_64 Kind() Const
+	{
+		Return 1
+	}
+}
+Class Sub
+{
+	UInt_64 s
+	Sub()
+	{
+		this->s = 6
+	}
+}
+Class In : Base
+{
+	UInt_64 v
+	UInt_8 small
+	Sub sub
+	UInt_32 list[3]
+	In()
+	{
+		this->v = 4
+		this->b = 2
+		live += 1
+	}
+	UInt_64 Get() Const
+	{
+		Return this->v
+	}
+	Void Put(UInt_64 n)
+	{
+		this->v = n
+	}
+	Virt UInt_64 Kind() Const
+	{
+		Return 2
+	}
+}
+Class Plain
+{
+	UInt_64 x
+	Sub sub
+}
+Static In gs[3]
+In open[2]
+Static Plain ps[2]
+Static UInt_8 pad = 7
+Static In last[1]
+Class Own
+{
+	Static In pool[2]
+	UInt_64 Sum()
+	{
+		pool[1].v = 8
+		Return pool[0].v + pool[1].v
+	}
+}
+Namespace Sp
+{
+	Static In ns[2]
+	UInt_64 First()
+	{
+		Return ns[0].v
+	}
+}
+UInt_64 Total(In *p, UInt_64 n)
+{
+	UInt_64 t = 0
+	For (UInt_64 i = 0; i < n; ++i)
+		t += p[i].v
+	Return t
+}
+Void Reset(In &r)
+{
+	r.v = 1
+}
+UInt_8 Main(Const Char_8 *args)
+{
+	If (live != 10)
+		Return 1
+	gs[1].v = 9
+	If (gs[0].v != 4 || gs[1].v != 9 || gs[2].v != 4)
+		Return 2
+	UInt_64 i = 2
+	gs[i].Put(20)
+	If (gs[i].Get() != 20 || gs[2].v != 20)
+		Return 3
+	If (gs[1].Kind() != 2 || gs[2].b != 2)
+		Return 4
+	If (Total(gs, 3) != 33 || Total(&gs[1], 2) != 29)
+		Return 5
+	UInt_64 t = 0
+	For (In e : gs)
+		t += e.v
+	If (t != 33)
+		Return 6
+	gs[0] = gs[1]
+	If (gs[0].v != 9)
+		Return 7
+	Reset(gs[2])
+	If (gs[2].v != 1)
+		Return 8
+	gs[1].list[2] = 77
+	gs[1].v += 3
+	++gs[1].v
+	If (gs[1].list[2] != 77 || gs[1].v != 13 || gs[2].list[0] != 0)
+		Return 9
+	If (ps[1].sub.s != 6 || ps[0].x != 0 || gs[2].sub.s != 6)
+		Return 10
+	In *p = &gs[1]
+	p->v = 5
+	If (gs[1].v != 5 || open[1].v != 4 || pad != 7 || last[0].v != 4)
+		Return 11
+	Own o
+	If (o.Sum() != 12)
+		Return 12
+	If (Sp::First() != 4)
+		Return 13
+	In copy = gs[0]
+	If (copy.v != 9)
+		Return 14
+	p = gs
+	If (p->v != 9)
+		Return 15
+	Return 0
+}

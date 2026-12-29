@@ -1,0 +1,90 @@
+/* Classes that a program creates, extends and calls through a library. */
+UInt_64 destroyed = 0
+
+Interface Named
+{
+	Virt UInt_64 Name() = Null
+}
+
+Class Part
+{
+	UInt_64 v
+
+	~Part()
+	{
+		destroyed = destroyed * 10 + this->v
+	}
+}
+
+/* No constructor: the program that creates one builds its vtable. */
+Class Shape
+{
+	UInt_64 size
+	UInt_64 *values
+	Shape *next
+	Part part
+
+	Virt UInt_64 Area()
+	{
+		Return this->size
+	}
+
+	Virt UInt_64 Sides()
+	{
+		Return 0
+	}
+
+	UInt_64 Scaled(UInt_64 by = 2 * 2, Const Char_8 *text = "ab")
+	{
+		Return this->size * by + text[1]
+	}
+}
+
+Class Square : Shape, Named
+{
+	Virt UInt_64 Area()
+	{
+		Return this->size * this->size
+	}
+
+	Virt UInt_64 Name()
+	{
+		Return 4
+	}
+}
+
+Class Num
+{
+	UInt_64 v
+	UInt_64 pad
+
+	Num(UInt_64 n)
+	{
+		this->v = n
+		this->pad = 0
+	}
+
+	Num +(Const Num &o) Const
+	{
+		Num sum(this->v + o.v)
+		Return sum
+	}
+}
+
+UInt_64 AreaOf(Shape *s)
+{
+	Return s->Area()
+}
+
+UInt_64 NameOf(Named *n)
+{
+	Return n->Name()
+}
+
+UInt_64 MakeInside()
+{
+	Square s
+	s.size = 3
+	s.part.v = 1
+	Return AreaOf(&s)
+}

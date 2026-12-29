@@ -1,0 +1,56 @@
+/* A class that is not a template can declare operators that return the class itself. */
+Class Num
+{
+	UInt_64 v
+	UInt_64 pad
+
+	Num()
+	{
+		this->v = 0
+		this->pad = 0
+	}
+
+	Num(UInt_64 n)
+	{
+		this->v = n
+		this->pad = 0
+	}
+
+	Num +(Const Num &o) Const
+	{
+		Num r(this->v + o.v)
+		Return r
+	}
+
+	Num *(UInt_64 n) Const
+	{
+		Num r(this->v * n)
+		Return r
+	}
+
+	Void +=(UInt_64 n)
+	{
+		this->v = this->v + n
+	}
+}
+
+UInt_8 Main(Const Char_8 *args)
+{
+	Num a(3)
+	Num b(4)
+	Num c = a + b
+	If (c.v != 7)
+		Return 1
+	c = a * 5
+	If (c.v != 15)
+		Return 2
+	c += 2
+	If (c.v != 17)
+		Return 3
+	Num d = a + b + c
+	If (d.v != 24)
+		Return 4
+	If (a.v != 3)
+		Return 5
+	Return 0
+}
