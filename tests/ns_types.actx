@@ -1,0 +1,336 @@
+/* Types and templates of a namespace are used by their full name outside of it, and may share short names. */
+Class Base
+{
+	Public:
+	UInt_64 id
+
+	Base()
+	{
+		id = 1
+	}
+
+	Virt UInt_64 Kind()
+	{
+		Return 1
+	}
+}
+
+Namespace A
+{
+	UInt_64 Helper()
+	{
+		Return 100
+	}
+
+	Enum Mode
+	{
+		OFF,
+		ON
+	}
+
+	Struct Pair
+	{
+		UInt_64 x
+		UInt_64 y
+	}
+
+	Class Box
+	{
+		Public:
+		UInt_64 v
+		Static UInt_64 made = 0
+
+		Box()
+		{
+			v = 1
+			Box.made = Box.made + 1
+		}
+
+		Box(UInt_64 start)
+		{
+			v = start
+			Box.made = Box.made + 1
+		}
+
+		Box(Const Box &src)
+		{
+			v = src.v + 1000
+			Box.made = Box.made + 1
+		}
+
+		~Box()
+		{
+			Box.made = Box.made - 1
+		}
+
+		Static UInt_64 Count()
+		{
+			Return Box.made
+		}
+
+		UInt_64 Get() Const
+		{
+			Return v
+		}
+	}
+
+	/* A parent from the global namespace, and one from this one. */
+	Class Derived : Base
+	{
+		Public:
+		UInt_64 extra
+
+		Derived()
+		{
+			extra = 5
+		}
+
+		UInt_64 Kind()
+		{
+			Return 2
+		}
+	}
+
+	Class Cell<T>
+	{
+		Public:
+		T value
+
+		Cell()
+		{
+		}
+
+		Cell(Const T &start)
+		{
+			value = start
+		}
+
+		Cell<T> Copy()
+		{
+			Cell<T> out(this->value)
+			Return out
+		}
+
+		/* Code of a template sees the functions of its namespace. */
+		UInt_64 Help()
+		{
+			Return Helper()
+		}
+
+		Static T Zero()
+		{
+			T out
+			Return out
+		}
+	}
+
+	T Twice<T>(T a)
+	{
+		Return a + a + Helper()
+	}
+
+	Alias Cell_64 = Cell<UInt_64>
+
+	/* No qualification inside the namespace. */
+	UInt_64 Inside()
+	{
+		Box b(3)
+		Box *p = &b
+		Cell<UInt_64> c(4)
+		Cell_64 d(5)
+		Pair r
+		r.x = 6
+		Return p->v + c.value + d.value + r.x + Twice<UInt_64>(1)
+	}
+
+	Namespace Deep
+	{
+		Class Leaf<T>
+		{
+			Public:
+			Cell<T> cell
+			Box box
+		}
+
+		UInt_64 Reach()
+		{
+			Leaf<UInt_64> leaf
+			leaf.cell.value = 8
+			Return leaf.cell.value + leaf.box.v
+		}
+	}
+}
+
+Namespace B
+{
+	UInt_64 Helper()
+	{
+		Return 200
+	}
+
+	Class Box
+	{
+		Public:
+		UInt_8 pad[24]
+		UInt_64 v
+
+		Box()
+		{
+			v = 2
+		}
+
+		UInt_64 Get() Const
+		{
+			Return v * 10
+		}
+	}
+
+	Class Cell<T>
+	{
+		Public:
+		T value
+		UInt_64 tag
+
+		Cell(Const T &start)
+		{
+			value = start
+			tag = Helper()
+		}
+	}
+
+	T Twice<T>(T a)
+	{
+		Return a + a + Helper()
+	}
+
+	Class Child : A::Derived
+	{
+		Public:
+		UInt_64 Kind()
+		{
+			Return 3
+		}
+	}
+}
+
+/* Overloads that differ only in the namespace of the type. */
+UInt_64 Read(Const A::Box &box)
+{
+	Return box.Get()
+}
+
+UInt_64 Read(Const B::Box &box)
+{
+	Return box.Get()
+}
+
+A::Box Make(UInt_64 v)
+{
+	A::Box out(v)
+	Return out
+}
+
+UInt_64 Sum(Const A::Cell<UInt_64> *cells, UInt_64 count)
+{
+	UInt_64 total = 0
+	For (UInt_64 i = 0; i < count; ++i)
+		total += cells[i].value
+	Return total
+}
+
+A::Cell<UInt_64> g_cell(12)
+B::Box *g_box = Null
+
+Class Holder
+{
+	Public:
+	A::Box a
+	B::Box b
+	A::Cell<A::Box> nested
+	A::Cell<UInt_64> *link
+
+	Holder()
+	{
+		link = Null
+	}
+}
+
+UInt_64 Run()
+{
+	A::Box a
+	B::Box b
+	If (a.v != 1 || b.v != 2 || a.Get() != 1 || b.Get() != 20)
+		Return 1
+	If (Read(a) != 1 || Read(b) != 20)
+		Return 2
+	UInt_64 small = SizeOf(A::Box)
+	UInt_64 large = SizeOf(B::Box)
+	If (small != 16 || large != 40)
+		Return 3
+
+	A::Box *heap = New A::Box(7)
+	If (heap->v != 7 || heap->Get() != 7)
+		Return 4
+	Del heap
+	A::Box *many = New A::Box[3]
+	If (many[2].v != 1 || A::Box::Count() != 4 || A::Box.made != 4)
+		Return 5
+	DelArr many
+	A::Box items[2]
+	If (items[1].v != 1)
+		Return 6
+	A::Box made = Make(9)
+	made = A::Box(11)
+	If (made.v != 11)
+		Return 7
+
+	A::Cell<UInt_64> c(3)
+	B::Cell<UInt_64> d(4)
+	If (c.value != 3 || c.Help() != 100 || c.Copy().value != 3 || d.value != 4 || d.tag != 200)
+		Return 8
+	A::Cell_64 e = c
+	If (e.value != 3 || Sum(&e, 1) != 3)
+		Return 9
+	A::Cell<A::Cell<UInt_64>> outer(c)
+	If (outer.value.value != 3)
+		Return 10
+	If (A::Twice<UInt_64>(4) != 108 || B::Twice<UInt_64>(4) != 208)
+		Return 11
+	If (A::Inside() != 120 || A::Deep::Reach() != 9)
+		Return 12
+	A::Deep::Leaf<UInt_64> leaf
+	leaf.cell.value = 2
+	If (leaf.cell.value != 2 || leaf.box.v != 1)
+		Return 13
+
+	B::Child child
+	Base *base = &child
+	If (base->Kind() != 3 || child.extra != 5 || child.id != 1)
+		Return 14
+	A::Pair pair
+	pair.y = 4
+	If (pair.y != 4)
+		Return 15
+	If (g_cell.value != 12 || g_box)
+		Return 16
+	g_box = &b
+	If (g_box->v != 2)
+		Return 17
+	Holder h
+	h.link = &c
+	If (h.a.v != 1 || h.b.v != 2 || h.nested.value.v != 1 || h.link->value != 3)
+		Return 18
+	A::Mode mode = A::Mode::ON
+	If (mode != 1)
+		Return 19
+	UInt_64 raw = (UInt_64)&c
+	If (((A::Cell<UInt_64> *)raw)->value != 3)
+		Return 20
+	Return 0
+}
+
+UInt_8 Main(Const Char_8 *args)
+{
+	UInt_64 result = Run()
+	Return (UInt_8)result
+}

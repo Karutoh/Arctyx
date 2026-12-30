@@ -43,7 +43,7 @@ ehs::Str_8 ErrorLocationPrefix()
 
 	ehs::UInt_32 fileIndex = 0;
 	ehs::UInt_32 origLine = 0;
-	if (!g_errCompiler->GetDebugInfo().ResolveConcatLine((ehs::UInt_32)(g_errLine + 1), fileIndex, origLine))
+	if (!g_errCompiler->GetDebugInfo().ResolveConcatLine((ehs::UInt_32)(g_errLine + 1), fileIndex, origLine) || !origLine)
 		return {};
 
 	ehs::Str_8 path = g_errCompiler->GetDebugInfo().GetFilePath(fileIndex);
@@ -57,11 +57,6 @@ void LangErr(const ehs::Str_8 &msg)
 	if (g_errCompiler)
 		g_errCompiler->SetFailed();
 	EHS_LOG(ehs::LogType::ERR, 0, ErrorLocationPrefix() + msg);
-}
-
-void LangWarn(const ehs::Str_8 &msg)
-{
-	EHS_LOG(ehs::LogType::WARN, 0, ErrorLocationPrefix() + msg);
 }
 
 void LangErrAt(const ehs::Str_8 &filePath, ehs::UInt_32 line, const ehs::Str_8 &msg)
@@ -92,6 +87,8 @@ ehs::Str_8 StripOverloadSuffix(const ehs::Str_8 &name);
 ehs::Str_8 CallableShortName(const ehs::Str_8 &full);
 bool FunctionVisibleUnscoped(Compiler *compiler, const ehs::Str_8 &fullName);
 Symbol *FindGlobalVariable(Compiler *compiler, const ehs::Str_8 &name);
+bool NamespaceVisibleUnscoped(const ehs::Str_8 &fnNs);
+ehs::Str_8 CallableNamespaceOf(const ehs::Str_8 &fullName);
 Symbol *FindClassByName(Compiler *compiler, const ehs::Str_8 &typeName);
 bool CtorBelongsToClass(Compiler *compiler, Symbol *sym, const ehs::Str_8 &className);
 ehs::UInt_64 MemberArrayCount(Compiler *compiler, const ehs::Array<Token> &decl);
@@ -332,7 +329,7 @@ bool LineEmitsTokens(const ehs::Str_8 &line, bool &inBlockComment)
 	return emitted;
 }
 
-/* Expand #include into out. Maps each emitted line to filePath:origLine for DWARF. */
+/* Expand #Include into out. Maps each emitted line to filePath:origLine for DWARF. */
 bool AppendIncludes(Compiler *compiler, const ehs::Str_8 &filePath, const ehs::Str_8 &code, SourceBuf &out)
 {
 	if (!compiler->AddIncluded(filePath))
@@ -355,12 +352,18 @@ bool AppendIncludes(Compiler *compiler, const ehs::Str_8 &filePath, const ehs::S
 		while (trim < line.Size() && (line[trim] == ' ' || line[trim] == '\t'))
 			++trim;
 
-		const ehs::Str_8 includeDir = "#include";
+		const ehs::Str_8 includeDir = "#Include";
+		const ehs::Str_8 oldIncludeDir = "#include";
 		const ehs::Str_8 libraryDir = "#library";
 
 		if (MatchDirective(line, trim, libraryDir))
 		{
 			LangErrAt(filePath, origLine, "#library was removed; pass the library on the command line or list library= in the project file.");
+			return false;
+		}
+		else if (MatchDirective(line, trim, oldIncludeDir))
+		{
+			LangErrAt(filePath, origLine, "Use #Include.");
 			return false;
 		}
 		else if (MatchDirective(line, trim, includeDir))
@@ -1522,7 +1525,8 @@ ehs::Str_8 ConversionShortName(const ehs::Str_8 &destType, bool destPtr, bool de
 	ehs::Str_8 name = ehs::Str_8("$cast_");
 	if (destPtr && destPointeeConst)
 		name += "C";
-	name += destType;
+	/* '::' separates the class from this name, so a type spells it "$$". */
+	name += MangleScope(destType);
 	if (destPtr)
 		name += "_p";
 	return name;
@@ -1807,7 +1811,33 @@ bool ScopeIsCallable(Scope *scope)
 			scope->GetType() == ScopeType::CONSTRUCTOR || scope->GetType() == ScopeType::DESTRUCTOR);
 }
 
-bool ReadConstInit(const Language *lang, const ehs::Array<Token> &decl, ehs::UInt_64 typeAt, ehs::UInt_64 &outVal)
+struct LocalVar;
+
+/* The language of this compile, with the enums of the program and its libraries. */
+static const Language *g_pathLang = nullptr;
+
+/* The enum with this name, or null for a built-in type. */
+static const Primitive *EnumOf(const Language *lang, const ehs::Str_8 &typeName)
+{
+	const Primitive *found = lang ? lang->GetPrimitive(typeName) : nullptr;
+	const Language *shared = found ? Language::Get(lang->GetId()) : nullptr;
+	return shared && !shared->HasPrimitive(typeName) ? found : nullptr;
+}
+
+/* The type of a constant. A value of an enum names the enum as its parent. */
+static ehs::Str_8 ConstTypeName(const Symbol *constant)
+{
+	return constant->GetParentName().Size() ? constant->GetParentName() : constant->GetValueType();
+}
+
+bool TypeIsUnsigned(const Language *lang, const ehs::Str_8 &typeName);
+bool TypeIsFloat(const ehs::Str_8 &typeName);
+ehs::UInt_8 PrimitiveSize(const Language *lang, const ehs::Str_8 &typeName);
+
+static bool EvalConstTokens(Compiler *compiler, ehs::Vector<LocalVar> *locals, const ehs::Array<Token> &toks,
+	ehs::UInt_64 from, ehs::UInt_64 to, ehs::SInt_64 &out);
+
+bool ReadConstInit(Compiler *compiler, const Language *lang, const ehs::Array<Token> &decl, ehs::UInt_64 typeAt, ehs::UInt_64 &outVal)
 {
 	/* Type name = literal  /  Type name = -literal  /  Type name = true */
 	if (decl.Size() < typeAt + 4 || decl[typeAt + 2].GetValue() != "=")
@@ -1829,7 +1859,13 @@ bool ReadConstInit(const Language *lang, const ehs::Array<Token> &decl, ehs::UIn
 		outVal = decl[typeAt + 3].GetValue() == "True" ? 1 : 0;
 		return true;
 	}
-	return false;
+	/* Type name = Mode::READ | Mode::WRITE */
+	ehs::SInt_64 result = 0;
+	if (!lang->GetPrimitive(dest) || TypeIsFloat(dest) ||
+		!EvalConstTokens(compiler, nullptr, decl, typeAt + 3, decl.Size(), result))
+		return false;
+	outVal = (ehs::UInt_64)result;
+	return true;
 }
 
 bool NameEqIgnoreCase(const ehs::Str_8 &left, const ehs::Str_8 &right)
@@ -1849,14 +1885,11 @@ bool RejectWrongCaseReservedName(const Language *lang, const ehs::Str_8 &name)
 		{
 			if (keywords[i] == name)
 				return true;
-			if (NameEqIgnoreCase(keywords[i], name))
-			{
-				LangErr("'" + name + "' is not valid; the keyword is '" + keywords[i] + "'.");
-				return false;
-			}
 		}
 
-		const ehs::Array<Primitive> primitives = lang->GetPrimitives();
+		/* Only built-in types are reserved. The compile's own copy also lists enums, and Side side is fine. */
+		const Language *shared = Language::Get(lang->GetId());
+		const ehs::Array<Primitive> primitives = (shared ? shared : lang)->GetPrimitives();
 		for (ehs::UInt_64 i = 0; i < primitives.Size(); ++i)
 		{
 			const ehs::Str_8 primName = primitives[i].GetName();
@@ -1896,6 +1929,161 @@ bool RejectWrongCaseReservedTokens(const Language *lang, const ehs::Array<Token>
 			return false;
 	}
 	return true;
+}
+
+/* Read what follows the name in Enum Name : UInt_8 {. The type is UInt_64 when none is given. */
+static bool ReadEnumHead(const Language *lang, const ehs::Array<Token> &decl, const ehs::Str_8 &enumName,
+	ehs::Str_8 &base, bool &opens)
+{
+	base = "UInt_64";
+	ehs::UInt_64 at = 2;
+	bool ok = true;
+	if (at < decl.Size() && decl[at].GetValue() == ":")
+	{
+		const ehs::Str_8 type = at + 1 < decl.Size() ? decl[at + 1].GetValue() : ehs::Str_8();
+		const Primitive *primitive = lang->GetPrimitive(type);
+		if (primitive && type.Size() > 5 && (ehs::Str_8(&type[0], 5) == "UInt_" || ehs::Str_8(&type[0], 5) == "SInt_"))
+		{
+			base = type;
+			at += 2;
+		}
+		else
+		{
+			LangErr("Enum '" + enumName + "' needs an integer type after ':', as in Enum " + decl[1].GetValue() +
+				" : UInt_8.");
+			ok = false;
+		}
+	}
+	for (ehs::UInt_64 t = at; t < decl.Size(); ++t)
+		if (decl[t].GetValue() == "{")
+			opens = true;
+	if (ok && at < decl.Size() && decl[at].GetValue() != "{")
+	{
+		LangErr("Unexpected '" + decl[at].GetValue() + "' after the name of enum '" + enumName + "'.");
+		ok = false;
+	}
+	return ok;
+}
+
+/* Add the values between the braces of an enum. Commas are optional at the end of a line. */
+static bool AddEnumValues(Compiler *compiler, const Language *lang, const ehs::Vector<ehs::Array<Token>> &lines,
+	ehs::UInt_64 bodyStart, ehs::UInt_64 bodyEnd, const ehs::Str_8 &enumName, const ehs::Str_8 &base,
+	const DeclMods &mods)
+{
+	const bool uns = TypeIsUnsigned(lang, base);
+	const ehs::UInt_64 width = PrimitiveSize(lang, base) * 8;
+	const ehs::UInt_64 most = ~0ull >> (64 - width + (uns ? 0 : 1));
+	const ehs::Str_8 range = uns ? "0 to " + ehs::Str_8::FromNum(most) :
+		"-" + ehs::Str_8::FromNum(most + 1) + " to " + ehs::Str_8::FromNum(most);
+	bool ok = true;
+	ehs::UInt_64 next = 0;
+	bool nextNeg = false;
+	bool nextKnown = true;
+	/* The value after the largest UInt_64 wraps to 0. */
+	bool nextWraps = false;
+	ehs::Vector<ehs::Str_8> names;
+	bool inside = false;
+	for (ehs::UInt_64 i = bodyStart; i <= bodyEnd && i < lines.Size(); ++i)
+	{
+		SetErrorLine(i);
+		const ehs::Array<Token> &line = lines[i];
+		ehs::UInt_64 at = 0;
+		while (!inside && at < line.Size())
+			inside = line[at++].GetValue() == "{";
+		while (inside && at < line.Size())
+		{
+			if (line[at].GetValue() == "}")
+				return ok;
+			if (line[at].GetValue() == ",")
+			{
+				++at;
+				continue;
+			}
+			if (line[at].GetType() != TokenT::IDENTIFIER)
+			{
+				LangErr("'" + line[at].GetValue() + "' cannot name a value of enum '" + enumName + "'.");
+				ok = false;
+				break;
+			}
+			const ehs::Str_8 name = line[at++].GetValue();
+			for (ehs::UInt_64 n = 0; n < names.Size(); ++n)
+			{
+				if (names[n] != name)
+					continue;
+				LangErr("Enum '" + enumName + "' already has a value named '" + name + "'.");
+				ok = false;
+				break;
+			}
+			names.Push(name);
+			ehs::UInt_64 bits = next;
+			bool neg = nextNeg;
+			bool known = nextKnown;
+			bool wraps = nextWraps;
+			if (at < line.Size() && line[at].GetValue() == "=")
+			{
+				const ehs::UInt_64 from = ++at;
+				ehs::UInt_64 depth = 0;
+				wraps = false;
+				for (; at < line.Size(); ++at)
+				{
+					const ehs::Str_8 &tok = line[at].GetValue();
+					if (!depth && (tok == "," || tok == "}"))
+						break;
+					if (tok == "(")
+						++depth;
+					else if (tok == ")" && depth)
+						--depth;
+				}
+				/* READ stands for Mode::READ in the enum that declares it. */
+				ehs::Array<Token> init(&line[0], at);
+				for (ehs::UInt_64 t = from; t < at; ++t)
+				{
+					if (init[t].GetType() != TokenT::IDENTIFIER || init[t - 1].GetValue() == "::" ||
+						(t + 1 < at && init[t + 1].GetValue() == "::"))
+						continue;
+					for (ehs::UInt_64 n = 0; n + 1 < names.Size(); ++n)
+						if (names[n] == init[t].GetValue())
+							init[t] = Token(TokenT::IDENTIFIER, enumName + "::" + names[n]);
+				}
+				ehs::SInt_64 result = 0;
+				known = EvalConstTokens(compiler, nullptr, init, from, at, result);
+				bits = (ehs::UInt_64)result;
+				/* A single literal such as 18446744073709551615 is never negative. */
+				neg = result < 0 && !(at == from + 1 && line[from].GetType() == TokenT::NUMBER);
+				if (!known)
+				{
+					LangErr("Value '" + name + "' of enum '" + enumName +
+						"' needs a whole number that is known when compiling.");
+					ok = false;
+				}
+			}
+			/* A value that does not fit is reported once, and the ones after it need no error. */
+			const bool fits = !wraps && (neg ? !uns && (ehs::SInt_64)bits >= -(ehs::SInt_64)most - 1 : bits <= most);
+			if (known && !fits)
+			{
+				LangErr("Value '" + name + "' of enum '" + enumName + "' does not fit. " + base + " holds " + range +
+					".");
+				ok = false;
+			}
+			next = bits + 1;
+			nextNeg = neg && next;
+			nextWraps = !neg && !next;
+			nextKnown = known && fits;
+
+			Symbol var(SymbolType::VARIABLE, enumName + "::" + name, i);
+			var.SetValueType(base);
+			/* Stash enum value in size until CompileGlobalSymbol; address set later. */
+			var.SetSize(bits);
+			var.SetAddress(18446744073709551615ull); /* mark as enum const */
+			var.SetConst(true);
+			/* A Const in a namespace looks the same otherwise, and tools need to tell them apart. */
+			var.SetParentName(enumName);
+			var.SetPrivate(mods.isPriv);
+			var.SetProtected(mods.isProt);
+			compiler->AddSymbol((Symbol &&)var);
+		}
+	}
+	return ok;
 }
 
 void ParseGlobalSymbols(Compiler *compiler, const Language *lang, const ehs::Vector<ehs::Array<Token>> &lines)
@@ -2294,7 +2482,10 @@ void ParseGlobalSymbols(Compiler *compiler, const Language *lang, const ehs::Vec
 			ehs::UInt_64 nameAt = 0;
 			ehs::UInt_64 openAt = 0;
 			ehs::Vector<FnRetSlot> declRets;
-			ParseFnHead(decl, 0, nameAt, openAt, declRets);
+			ehs::Str_8 freeOp;
+			if (!ParseFnHead(decl, 0, nameAt, openAt, declRets) && !ScopeIsType(currentScope) &&
+				ParseOperatorDecl(decl, freeOp, openAt))
+				nameAt = openAt - 1;
 
 			const bool inCallable = currentScope->IsValid() &&
 				(currentScope->GetType() == ScopeType::FUNCTION || currentScope->GetType() == ScopeType::METHOD ||
@@ -2422,12 +2613,12 @@ void ParseGlobalSymbols(Compiler *compiler, const Language *lang, const ehs::Vec
 				const bool classStatic = mods.isStatic && ScopeIsType(currentScope);
 				const bool constLiteral = mods.isConst && !inCallable;
 				ehs::UInt_64 constVal = 0;
-				const bool haveConstLiteral = constLiteral && ReadConstInit(lang, decl, 0, constVal);
+				const bool haveConstLiteral = constLiteral && ReadConstInit(compiler, lang, decl, 0, constVal);
 
 				if (mods.isConst && !inCallable && !haveConstLiteral && !ScopeIsType(currentScope))
 				{
 					LangErr("Const '" + decl[1].GetValue() +
-						"' needs a literal initializer.");
+						"' needs a value that is known when compiling.");
 					g_declParseFailed = true;
 				}
 				else if (haveConstLiteral && (!ScopeIsType(currentScope) || mods.isStatic))
@@ -2566,8 +2757,6 @@ void ParseGlobalSymbols(Compiler *compiler, const Language *lang, const ehs::Vec
 								break;
 							}
 							ehs::Str_8 parent = decl[pi].GetValue();
-							if (currentScope->IsValid() && !parent.Contains("::") && !parent.Contains("."))
-								parent = currentScope->ToStr() + parent;
 							if (firstParent)
 							{
 								cls.SetParentName((ehs::Str_8 &&)parent);
@@ -2627,41 +2816,36 @@ void ParseGlobalSymbols(Compiler *compiler, const Language *lang, const ehs::Vec
 			}
 			else if (kw == "Enum")
 			{
-				/* Enum Name { A  B = 5  C } → UInt_64 constants in .data */
-				ehs::Str_8 enumName = currentScope->IsValid() ? currentScope->ToStr() + decl[1].GetValue()
-					: decl[1].GetValue();
-				ehs::UInt_64 bodyStart = i;
+				/* Enum Name : UInt_8 { A, B = 5, C } → constants that carry no storage */
+				ehs::Str_8 enumName = decl[1].GetValue();
+				/* The enum of a class template already has its full name. A class is a scope for it like a
+				   namespace, so the name is the path that a program writes. */
+				if (!enumName.Contains("::") && currentScope->IsValid())
+				{
+					const ehs::Str_8 scope = currentScope->ToStr();
+					enumName = {};
+					for (ehs::UInt_64 c = 0; c < scope.Size(); ++c)
+					{
+						if (scope[c] == '.')
+							enumName += "::";
+						else
+							enumName.Push(scope[c]);
+					}
+					enumName += decl[1].GetValue();
+				}
 				bool opens = false;
-				for (ehs::UInt_64 t = 2; t < decl.Size(); ++t)
-					if (decl[t].GetValue() == "{")
-						opens = true;
+				ehs::Str_8 base;
+				if (!ReadEnumHead(lang, decl, enumName, base, opens))
+					g_declParseFailed = true;
+				ehs::UInt_64 bodyStart = i;
 				if (!opens && i + 1 < lines.Size() && lines[i + 1].Size() && lines[i + 1][0].GetValue() == "{")
 					bodyStart = i + 1;
-				ehs::UInt_64 bodyEnd = FindBodyEnd(lines, bodyStart);
-				ehs::UInt_64 nextVal = 0;
-				for (ehs::UInt_64 bi = bodyStart + 1; bi < bodyEnd; ++bi)
-				{
-					const ehs::Array<Token> &bl = lines[bi];
-					if (!bl.Size() || bl[0].GetType() != TokenT::IDENTIFIER)
-						continue;
-					ehs::Str_8 memName = enumName + "::" + bl[0].GetValue();
-					ehs::UInt_64 val = nextVal;
-					if (bl.Size() >= 3 && bl[1].GetValue() == "=" && bl[2].GetType() == TokenT::NUMBER)
-					{
-						bool ok = false;
-						val = ParseLiteral(bl[2], ok);
-						if (!ok)
-							val = nextVal;
-					}
-					nextVal = val + 1;
-					Symbol var(SymbolType::VARIABLE, (ehs::Str_8 &&)memName, bi);
-					var.SetValueType(ehs::Str_8("UInt_64"));
-					/* Stash enum value in size until CompileGlobalSymbol; address set later. */
-					var.SetSize(val);
-					var.SetAddress(18446744073709551615ull); /* mark as enum const */
-					var.SetConst(true);
-					compiler->AddSymbol((Symbol &&)var);
-				}
+				const ehs::UInt_64 bodyEnd = FindBodyEnd(lines, bodyStart);
+				if (!AddEnumValues(compiler, lang, lines, bodyStart, bodyEnd, enumName, base, mods))
+					g_declParseFailed = true;
+				/* The brace on the line of the name is counted, and its end is skipped here. */
+				if (opens && encapsulators)
+					--encapsulators;
 				i = bodyEnd;
 			}
 		}
@@ -3158,6 +3342,8 @@ struct LocalVar
 	ehs::Str_8 fnPtrSym;
 	/* Frame slot that is 1 while a temporary holds a constructed object. 0 → not tracked. */
 	ehs::UInt_32 liveOff = 0;
+	/* The object now belongs to another variable, which destroys it. */
+	bool handedOver = false;
 };
 
 ehs::Str_8 StackArrayDebugType(const ehs::Str_8 &elemType, ehs::UInt_32 bytes)
@@ -3205,8 +3391,9 @@ bool TypeNameIsArray(const ehs::Str_8 &typeName)
 
 ehs::Str_8 MakeArrayTypeName(const Language *lang, const ehs::Str_8 &elemType)
 {
-	/* Signed bytes keep their type so elements keep their sign. */
-	if (lang && lang->GetPrimitive(elemType) && PrimitiveSize(lang, elemType) <= 1 && elemType != "SInt_8")
+	/* Signed bytes and enums keep their type, and with it their sign and their overloads. */
+	if (lang && lang->GetPrimitive(elemType) && PrimitiveSize(lang, elemType) <= 1 && elemType != "SInt_8" &&
+		!EnumOf(lang, elemType))
 		return ehs::Str_8("[]");
 	ehs::Str_8 t = elemType;
 	t += "[]";
@@ -3288,8 +3475,8 @@ bool CtorBelongsToClass(Compiler *compiler, Symbol *sym, const ehs::Str_8 &class
 	Symbol *cls = FindClassByName(compiler, className);
 	ehs::Str_8 owner = cls ? cls->GetName() : className;
 	ehs::Str_8 ctorOwner = CtorClassName(StripOverloadSuffix(sym->GetName()));
-	if (ctorOwner == owner || ctorOwner == className)
-		return true;
+	if (cls || ctorOwner == className)
+		return ctorOwner == owner || ctorOwner == className;
 	if (NameEndsWithSep(ctorOwner, '.', owner) || NameEndsWithSep(ctorOwner, '.', className))
 		return true;
 	if (ctorOwner.Size() >= owner.Size() + 2 &&
@@ -3334,30 +3521,23 @@ Symbol *FindClassByName(Compiler *compiler, const ehs::Str_8 &typeName)
 	ehs::Array<ehs::UInt_32> structIds;
 	compiler->CollectByShortName(SymbolType::CLASS, shortName, classIds);
 	compiler->CollectByShortName(SymbolType::STRUCTURE, shortName, structIds);
+	for (ehs::UInt_64 i = 0; i < structIds.Size(); ++i)
+		classIds.Push(structIds[i]);
 	ehs::UInt_32 best = 0xFFFFFFFFu;
 	Symbol *found = nullptr;
+	bool foundVisible = false;
 	for (ehs::UInt_64 i = 0; i < classIds.Size(); ++i)
 	{
 		Symbol *sym = &(*symbols)[classIds[i]];
-		if (sym->GetName() == typeName || SymbolNameMatches(sym->GetName(), typeName))
+		if (!SymbolNameMatches(sym->GetName(), typeName))
+			continue;
+		const ehs::Str_8 ns = CallableNamespaceOf(sym->GetName());
+		const bool visible = ns.Size() && NamespaceVisibleUnscoped(ns);
+		if (visible == foundVisible ? classIds[i] < best : visible)
 		{
-			if (classIds[i] < best)
-			{
-				best = classIds[i];
-				found = sym;
-			}
-		}
-	}
-	for (ehs::UInt_64 i = 0; i < structIds.Size(); ++i)
-	{
-		Symbol *sym = &(*symbols)[structIds[i]];
-		if (sym->GetName() == typeName || SymbolNameMatches(sym->GetName(), typeName))
-		{
-			if (structIds[i] < best)
-			{
-				best = structIds[i];
-				found = sym;
-			}
+			best = classIds[i];
+			found = sym;
+			foundVisible = visible;
 		}
 	}
 	return found;
@@ -3609,16 +3789,26 @@ static bool TypeNameEndsPointer(const ehs::Str_8 &typeName)
 static bool EvalConstTokens(Compiler *compiler, ehs::Vector<LocalVar> *locals, const ehs::Array<Token> &toks,
 	ehs::UInt_64 from, ehs::UInt_64 to, ehs::SInt_64 &out);
 
+static ehs::SInt_32 FloatOpPrec(const ehs::Str_8 &op);
+
+/* A constant, and its enum when it has one. */
+struct ConstVal
+{
+	ehs::SInt_64 bits = 0;
+	const Primitive *enumType = nullptr;
+};
+
+static bool EvalConstBinary(Compiler *compiler, ehs::Vector<LocalVar> *locals, const ehs::Array<Token> &toks,
+	ehs::UInt_64 &at, ehs::UInt_64 to, ehs::SInt_32 minPrec, ConstVal &out);
+
 static bool EvalConstPrimary(Compiler *compiler, ehs::Vector<LocalVar> *locals, const ehs::Array<Token> &toks,
-	ehs::UInt_64 &at, ehs::UInt_64 to, ehs::SInt_64 &out)
+	ehs::UInt_64 &at, ehs::UInt_64 to, ConstVal &out)
 {
 	if (at >= to)
 		return false;
 	if (toks[at].GetValue() == "(")
 	{
-		++at;
-		if (!EvalConstTokens(compiler, locals, toks, at, to, out))
-			return false;
+		const ehs::UInt_64 open = at++;
 		ehs::SInt_64 depth = 1;
 		while (at < to && depth)
 		{
@@ -3628,7 +3818,10 @@ static bool EvalConstPrimary(Compiler *compiler, ehs::Vector<LocalVar> *locals, 
 				--depth;
 			++at;
 		}
-		return depth == 0;
+		if (depth)
+			return false;
+		ehs::UInt_64 inner = open + 1;
+		return EvalConstBinary(compiler, locals, toks, inner, at - 1, 1, out) && inner == at - 1;
 	}
 	if (toks[at].GetValue() == "-" || toks[at].GetValue() == "+")
 	{
@@ -3637,13 +3830,27 @@ static bool EvalConstPrimary(Compiler *compiler, ehs::Vector<LocalVar> *locals, 
 		if (!EvalConstPrimary(compiler, locals, toks, at, to, out))
 			return false;
 		if (neg)
-			out = -out;
+			out.bits = (ehs::SInt_64)(0 - (ehs::UInt_64)out.bits);
+		out.enumType = nullptr;
 		return true;
 	}
-	if (toks[at].GetType() == TokenT::NUMBER)
+	if (toks[at].GetValue() == "~")
 	{
+		++at;
+		if (!EvalConstPrimary(compiler, locals, toks, at, to, out))
+			return false;
+		out.bits = ~out.bits;
+		/* The result is a value of the enum too, so it has no bits above the size of the enum. */
+		if (out.enumType && out.enumType->GetSignedness() == Signedness::UNSIGNED && out.enumType->GetByteDepth() < 8)
+			out.bits &= ((ehs::SInt_64)1 << (out.enumType->GetByteDepth() * 8)) - 1;
+		return true;
+	}
+	if (toks[at].GetType() == TokenT::NUMBER || toks[at].GetType() == TokenT::CHARACTER)
+	{
+		if (toks[at].GetType() == TokenT::NUMBER && toks[at].GetValue().Contains("."))
+			return false;
 		bool ok = false;
-		out = (ehs::SInt_64)ParseLiteral(toks[at], ok);
+		out.bits = (ehs::SInt_64)ParseLiteral(toks[at], ok);
 		++at;
 		return ok;
 	}
@@ -3662,31 +3869,65 @@ static bool EvalConstPrimary(Compiler *compiler, ehs::Vector<LocalVar> *locals, 
 		LocalVar *local = FindLocal(*locals, name);
 		if (local && local->hasConstValue)
 		{
-			out = (ehs::SInt_64)local->constValue;
+			out.bits = (ehs::SInt_64)local->constValue;
+			out.enumType = EnumOf(g_pathLang, local->typeName);
 			return true;
 		}
 	}
 	Symbol *global = compiler ? FindGlobalVariable(compiler, name) : nullptr;
-	if (global && global->GetAddress() == 18446744073709551615ull)
+	if (global && global->GetAddress() == 18446744073709551615ull && !TypeIsFloat(global->GetValueType()))
 	{
-		out = (ehs::SInt_64)global->GetSize();
+		out.bits = (ehs::SInt_64)global->GetSize();
+		out.enumType = EnumOf(g_pathLang, ConstTypeName(global));
 		return true;
 	}
 	return false;
 }
 
-static bool EvalConstMul(Compiler *compiler, ehs::Vector<LocalVar> *locals, const ehs::Array<Token> &toks,
-	ehs::UInt_64 &at, ehs::UInt_64 to, ehs::SInt_64 &out)
+/* The operators from minPrec up, with the precedence they have in any other expression. */
+static bool EvalConstBinary(Compiler *compiler, ehs::Vector<LocalVar> *locals, const ehs::Array<Token> &toks,
+	ehs::UInt_64 &at, ehs::UInt_64 to, ehs::SInt_32 minPrec, ConstVal &out)
 {
 	if (!EvalConstPrimary(compiler, locals, toks, at, to, out))
 		return false;
-	while (at < to && toks[at].GetValue() == "*")
+	while (at < to)
 	{
+		const ehs::Str_8 op = toks[at].GetValue();
+		const ehs::SInt_32 prec = FloatOpPrec(op);
+		if (prec < minPrec)
+			break;
 		++at;
-		ehs::SInt_64 rhs = 0;
-		if (!EvalConstPrimary(compiler, locals, toks, at, to, rhs))
+		ConstVal rhs;
+		if (!EvalConstBinary(compiler, locals, toks, at, to, prec + 1, rhs))
 			return false;
-		out *= rhs;
+		const ehs::UInt_64 l = (ehs::UInt_64)out.bits;
+		const ehs::UInt_64 r = (ehs::UInt_64)rhs.bits;
+		const bool negative = out.bits < 0 || rhs.bits < 0;
+		if ((op != "|" && op != "&" && op != "^") || out.enumType != rhs.enumType)
+			out.enumType = nullptr;
+		if (op == "+")
+			out.bits = (ehs::SInt_64)(l + r);
+		else if (op == "-")
+			out.bits = (ehs::SInt_64)(l - r);
+		else if (op == "*")
+			out.bits = (ehs::SInt_64)(l * r);
+		else if (op == "&")
+			out.bits = (ehs::SInt_64)(l & r);
+		else if (op == "|")
+			out.bits = (ehs::SInt_64)(l | r);
+		else if (op == "^")
+			out.bits = (ehs::SInt_64)(l ^ r);
+		else if (op == "<<" && r < 64)
+			out.bits = (ehs::SInt_64)(l << r);
+		/* The result of these depends on the sign of the type, which is unknown here. */
+		else if (op == ">>" && !negative && r < 64)
+			out.bits = (ehs::SInt_64)(l >> r);
+		else if (op == "/" && !negative && r)
+			out.bits = (ehs::SInt_64)(l / r);
+		else if (op == "%" && !negative && r)
+			out.bits = (ehs::SInt_64)(l % r);
+		else
+			return false;
 	}
 	return true;
 }
@@ -3695,18 +3936,11 @@ static bool EvalConstTokens(Compiler *compiler, ehs::Vector<LocalVar> *locals, c
 	ehs::UInt_64 from, ehs::UInt_64 to, ehs::SInt_64 &out)
 {
 	ehs::UInt_64 at = from;
-	if (!EvalConstMul(compiler, locals, toks, at, to, out))
+	ConstVal val;
+	if (!EvalConstBinary(compiler, locals, toks, at, to, 1, val) || at != to)
 		return false;
-	while (at < to && (toks[at].GetValue() == "+" || toks[at].GetValue() == "-"))
-	{
-		const bool sub = toks[at].GetValue() == "-";
-		++at;
-		ehs::SInt_64 rhs = 0;
-		if (!EvalConstMul(compiler, locals, toks, at, to, rhs))
-			return false;
-		out = sub ? out - rhs : out + rhs;
-	}
-	return at == to;
+	out = val.bits;
+	return true;
 }
 
 static bool ArrayBracketCount(Compiler *compiler, ehs::Vector<LocalVar> *locals, const ehs::Array<Token> &line,
@@ -3786,25 +4020,7 @@ static bool ArrayCountIsKnown(Compiler *compiler, ehs::Vector<LocalVar> *locals,
 
 bool IsOwnMemberOf(const ehs::Str_8 &memberFullName, const ehs::Str_8 &typeName)
 {
-	ehs::Str_8 exact = typeName + "." + MemberShortName(memberFullName);
-	if (memberFullName == exact)
-		return true;
-
-	// ehs::test::Bar.enabled — typeName may be ehs::test::Bar
-	if (NameEndsWith(memberFullName, ehs::Str_8(".") + MemberShortName(memberFullName)))
-	{
-		ehs::UInt_64 cut = 0;
-		for (ehs::UInt_64 i = 0; i < memberFullName.Size(); ++i)
-			if (memberFullName[i] == '.')
-				cut = i;
-		ehs::Str_8 owner(&memberFullName[0], cut);
-		/* Match namespaced owners only at '.' / '::' boundaries so Vector$Pair
-		   is not treated as Pair. */
-		return owner == typeName || SymbolNameMatches(owner, typeName) ||
-			SymbolNameMatches(typeName, owner);
-	}
-
-	return false;
+	return memberFullName == typeName + "." + MemberShortName(memberFullName);
 }
 
 void LayoutTypeMembers(Compiler *compiler, const Language *lang, const ehs::Vector<ehs::Array<Token>> &lines,
@@ -4360,11 +4576,12 @@ struct PathType
 	bool viaPath = false;
 	/* A call that returns a reference. */
 	bool refCall = false;
+	/* A call, a constructor or an operator[] that gives a new object. */
+	bool built = false;
+	/* An element behind the pointer that the object converts to. */
+	bool converted = false;
 };
 
-static bool g_haveArrayFields = false;
-static bool g_haveRefReturns = false;
-static bool g_havePointerStorage = false;
 /* Names of functions whose overloads return different types. */
 static ehs::Vector<ehs::Str_8> g_mixedOverloads;
 static bool g_overloadQuiet = false;
@@ -4375,7 +4592,6 @@ static bool GlobalIsPointer(const Symbol *global)
 	return global && global->GetType() == SymbolType::VARIABLE && global->GetReturnKind() == ReturnKind::POINTER &&
 		!TypeNameIsArray(global->GetValueType());
 }
-static const Language *g_pathLang = nullptr;
 
 bool GeneralPath(Compiler *compiler, const Language *lang, ehs::Vector<LocalVar> &locals,
 	const ehs::Array<Token> &expr, PathType &out);
@@ -4398,6 +4614,12 @@ bool EmitPathBase(Compiler *compiler, Section *text, const Language *lang, ehs::
 bool EmitPathToRax(Compiler *compiler, Section *text, const Language *lang, ehs::Vector<LocalVar> &locals,
 	const ehs::Array<Token> &expr, const PathType &type);
 ehs::UInt_32 PathElemBytes(Compiler *compiler, const Language *lang, const PathType &type);
+static bool StepTarget(const Language *lang, const ehs::Array<Token> &expr, ehs::Array<Token> &target, bool &inc,
+	bool &post);
+static bool StepTypeOf(Compiler *compiler, const Language *lang, ehs::Vector<LocalVar> &locals,
+	const ehs::Array<Token> &target, PathType &out);
+static bool CompileStepToRax(Compiler *compiler, Section *text, const Language *lang, ehs::Vector<LocalVar> &locals,
+	const ehs::Array<Token> &target, bool inc, bool post);
 bool BindClassPrefixExpr(Compiler *compiler, Section *text, const Language *lang, ehs::Vector<LocalVar> &locals,
 	const ehs::Array<Token> &expr, ehs::Str_8 &objName, ehs::Str_8 &className);
 
@@ -4466,12 +4688,15 @@ bool LocalIsClassArray(Compiler *compiler, LocalVar *local)
 static bool HashDeclaredTypeSize(Compiler *compiler, const Language *lang, const ehs::Str_8 &typeName,
 	ehs::UInt_32 &size);
 
+static bool MatchCallParens(const ehs::Array<Token> &toks, ehs::UInt_64 open, ehs::UInt_64 &closeOut);
+
 static bool TrySizeOfValue(Compiler *compiler, const Language *lang, ehs::Vector<LocalVar> &locals,
 	const ehs::Array<Token> &expr, ehs::UInt_32 &size)
 {
 	size = 0;
+	ehs::UInt_64 close = 0;
 	if (expr.Size() < 4 || expr[0].GetType() != TokenT::KEYWORD || expr[0].GetValue() != "SizeOf" ||
-		expr[1].GetValue() != "(" || expr[expr.Size() - 1].GetValue() != ")")
+		expr[1].GetValue() != "(" || !MatchCallParens(expr, 1, close) || close + 1 != expr.Size())
 		return false;
 	PathType path;
 	if (expr[2].GetType() == TokenT::IDENTIFIER &&
@@ -4572,53 +4797,52 @@ bool ParseArrayInitValue(const Token &token, ehs::UInt_64 &value)
 }
 
 /* Parse `{ v, v, ... }` starting at line[open]. Trailing commas are allowed. */
-bool ParseBraceInitializer(const ehs::Array<Token> &line, ehs::UInt_64 open,
-	ehs::Vector<ehs::UInt_64> &values, ehs::UInt_64 &outEnd)
+bool ParseBraceInitializer(Compiler *compiler, ehs::Vector<LocalVar> *locals, const ehs::Array<Token> &line,
+	ehs::UInt_64 open, ehs::Vector<ehs::UInt_64> &values, ehs::UInt_64 &outEnd)
 {
 	if (open >= line.Size() || line[open].GetValue() != "{")
 		return false;
 
 	ehs::UInt_64 i = open + 1;
-	if (i < line.Size() && line[i].GetValue() == "}")
-	{
-		outEnd = i + 1;
-		return true;
-	}
-
 	while (i < line.Size())
 	{
-		bool neg = false;
-		if (line[i].GetType() == TokenT::UNARY_OPERATOR && line[i].GetValue() == "-")
-		{
-			neg = true;
-			++i;
-			if (i >= line.Size())
-				return false;
-		}
-
-		ehs::UInt_64 val = 0;
-		if (!ParseArrayInitValue(line[i], val))
-			return false;
-		if (neg)
-			val = (ehs::UInt_64)(-(ehs::SInt_64)val);
-		values.Push(val);
-		++i;
-
-		if (i >= line.Size())
-			return false;
 		if (line[i].GetValue() == "}")
 		{
 			outEnd = i + 1;
 			return true;
 		}
-		if (line[i].GetValue() != ",")
-			return false;
-		++i;
-		if (i < line.Size() && line[i].GetValue() == "}")
+
+		const ehs::UInt_64 from = i;
+		ehs::UInt_64 depth = 0;
+		for (; i < line.Size(); ++i)
 		{
-			outEnd = i + 1;
-			return true;
+			if (line[i].GetType() == TokenT::CHARACTER)
+				continue;
+			const ehs::Str_8 &tok = line[i].GetValue();
+			if (!depth && (tok == "," || tok == "}"))
+				break;
+			if (tok == "(")
+				++depth;
+			else if (tok == ")" && depth)
+				--depth;
 		}
+
+		const bool neg = i == from + 2 && line[from].GetValue() == "-";
+		ehs::UInt_64 val = 0;
+		ehs::SInt_64 result = 0;
+		if (i == from + (neg ? 2 : 1) && ParseArrayInitValue(line[i - 1], val))
+		{
+			if (neg)
+				val = (ehs::UInt_64)(-(ehs::SInt_64)val);
+		}
+		else if (EvalConstTokens(compiler, locals, line, from, i, result))
+			val = (ehs::UInt_64)result;
+		else
+			return false;
+		values.Push(val);
+
+		if (i < line.Size() && line[i].GetValue() == ",")
+			++i;
 	}
 
 	return false;
@@ -4626,8 +4850,8 @@ bool ParseBraceInitializer(const ehs::Array<Token> &line, ehs::UInt_64 open,
 
 /* After Type name[N] or Type name[], parse optional `= { ... }`.
    Returns false on malformed trailing tokens. */
-bool ParseOptionalArrayBraceInit(const ehs::Array<Token> &line, ehs::UInt_64 at,
-	ehs::Vector<ehs::UInt_64> &inits, bool &hasInits)
+bool ParseOptionalArrayBraceInit(Compiler *compiler, ehs::Vector<LocalVar> *locals, const ehs::Array<Token> &line,
+	ehs::UInt_64 at, ehs::Vector<ehs::UInt_64> &inits, bool &hasInits)
 {
 	hasInits = false;
 	if (at >= line.Size())
@@ -4637,7 +4861,7 @@ bool ParseOptionalArrayBraceInit(const ehs::Array<Token> &line, ehs::UInt_64 at,
 		return false;
 
 	ehs::UInt_64 end = 0;
-	if (!ParseBraceInitializer(line, at + 1, inits, end))
+	if (!ParseBraceInitializer(compiler, locals, line, at + 1, inits, end))
 		return false;
 	if (end != line.Size())
 		return false;
@@ -4896,10 +5120,32 @@ bool FnReturnsClassRef(Compiler *compiler, Symbol *fn);
 bool FnYieldsClass(Compiler *compiler, Symbol *fn);
 /* The last call left the address of an existing object in rax, not a temporary. */
 static bool g_lastCallClassRef = false;
+/* The temporary that holds the object an expression just built, or empty when the object belongs to something else. */
+static ehs::Str_8 g_valueTemp;
+static bool EmitClassTernaryToRax(Compiler *compiler, Section *text, const Language *lang,
+	ehs::Vector<LocalVar> &locals, const ehs::Str_8 &typeName, const ehs::Array<Token> &cond,
+	const ehs::Array<Token> &thenE, const ehs::Array<Token> &elseE);
 Symbol *FindCallableByName(Compiler *compiler, const ehs::Str_8 &name);
 Symbol *FindClassMethod(Compiler *compiler, const ehs::Str_8 &className, const ehs::Str_8 &method);
 ehs::Str_8 CallableShortName(const ehs::Str_8 &full);
 Symbol *FindClassOperator(Compiler *compiler, const ehs::Str_8 &className, const ehs::Str_8 &op, bool wantMove);
+Symbol *FindClassOperatorInType(Compiler *compiler, const ehs::Str_8 &owner, const ehs::Str_8 &op, bool wantMove);
+static Symbol *ClassOperatorFor(Compiler *compiler, const Language *lang, ehs::Vector<LocalVar> &locals,
+	const ehs::Str_8 &className, const ehs::Str_8 &op, const ehs::Array<Token> &arg, bool *fits = nullptr);
+static bool NumberForPointer(Compiler *compiler, const Language *lang, ehs::Vector<LocalVar> &locals,
+	const SymbolParam &param, const ehs::Array<Token> &arg);
+static bool ExprIsNumber(Compiler *compiler, const Language *lang, ehs::Vector<LocalVar> &locals,
+	const ehs::Array<Token> &expr);
+static Symbol *FindMoveAssign(Compiler *compiler, const ehs::Str_8 &className);
+static Symbol *FindCopyAssign(Compiler *compiler, const ehs::Str_8 &className);
+static bool ExprBuildsObject(Compiler *compiler, const Language *lang, ehs::Vector<LocalVar> &locals,
+	ehs::Array<Token> expr);
+static bool EmitImplicitCopyBody(Compiler *compiler, Section *text, const Language *lang,
+	ehs::Vector<LocalVar> &locals, const ehs::Str_8 &className, ehs::UInt_32 thisOff, ehs::UInt_32 srcOff, bool assign);
+bool ClassHasUserMove(Compiler *compiler, const ehs::Str_8 &className);
+bool ClassHasUserCopy(Compiler *compiler, const ehs::Str_8 &className);
+bool CtorIsCopy(Compiler *compiler, Symbol *sym);
+bool MethodHiddenByDerived(Compiler *compiler, const ehs::Str_8 &recvClass, Symbol *sym, const ehs::Str_8 &method);
 ehs::Str_8 SelectConstructorName(Compiler *compiler, const Language *lang, ehs::Vector<LocalVar> &locals,
 	const ehs::Str_8 &className, const ehs::Vector<ehs::Vector<Token>> &args);
 bool ClassHasConstructor(Compiler *compiler, const ehs::Str_8 &className);
@@ -4957,7 +5203,6 @@ bool EmitDestroyClassHeapArray(Compiler *compiler, Section *text, const Language
 void EmitPlantClassArrayCookie(Section *text, ehs::UInt_32 rawOff, ehs::UInt_32 countOff);
 bool EmitClassElemAssign(Compiler *compiler, Section *text, const Language *lang, ehs::Vector<LocalVar> &locals,
 	const ehs::Str_8 &className, const ehs::Array<Token> &rhs);
-bool ClassIndexExpr(Compiler *compiler, ehs::Vector<LocalVar> &locals, const ehs::Array<Token> &expr);
 Symbol *FindClassConversion(Compiler *compiler, const ehs::Str_8 &className, const ehs::Str_8 &destType,
 	bool destPtr, bool destPointeeConst = false);
 bool TryConvertExprTo(Compiler *compiler, Section *text, const Language *lang, ehs::Vector<LocalVar> &locals,
@@ -4997,7 +5242,7 @@ bool ClassCompoundReceiver(Compiler *compiler, ehs::Vector<LocalVar> &locals, co
 bool EmitClassCompoundAssign(Compiler *compiler, Section *text, const Language *lang, ehs::Vector<LocalVar> &locals,
 	const ehs::Str_8 &recvName, const ehs::Str_8 &className, const ehs::Array<Token> &rhs, const ehs::Str_8 &op);
 bool TryCompileMethodCall(Compiler *compiler, Section *text, const Language *lang, ehs::Vector<LocalVar> &locals,
-	const ehs::Array<Token> &expr, bool *recognized = nullptr);
+	const ehs::Array<Token> &expr, bool *recognized = nullptr, ehs::Str_8 *called = nullptr);
 bool EmitVirtualInstanceCall(Compiler *compiler, Section *text, const Language *lang, ehs::Vector<LocalVar> &locals,
 	const ehs::Str_8 &recvName, const ehs::Str_8 &declaredClass, Symbol *method,
 	const ehs::Vector<ehs::Vector<Token>> &callArgs);
@@ -5019,6 +5264,8 @@ struct ExprVal
 	bool uns = true;
 	/* A literal that is not negative. It takes the signedness of the other operand. */
 	bool literal = false;
+	/* The enum of the value, or null for a plain number. */
+	const Primitive *enumType = nullptr;
 };
 
 ehs::UInt_8 TypeFloatWidth(const ehs::Str_8 &typeName);
@@ -5263,18 +5510,13 @@ Symbol *FindClassPointerConversion(Compiler *compiler, const ehs::Str_8 &classNa
 				continue;
 			if (ClassOwnerOf(compiler, sym->GetName()) != owner)
 				continue;
-			ehs::Str_8 bare = CallableShortName(sym->GetName());
-			if (bare.Size() > 7 && bare[0] == '$' && bare.Contains("_p"))
-			{
-				ehs::Str_8 head(&bare[0], 6);
-				if (head == "$cast_")
-				{
-					if (!sym->IsPointeeConst())
-						return sym;
-					if (!constPtrConv)
-						constPtrConv = sym;
-				}
-			}
+			if (CallableShortName(sym->GetName()) !=
+				ConversionShortName(sym->GetValueType(), true, sym->IsPointeeConst()))
+				continue;
+			if (!sym->IsPointeeConst())
+				return sym;
+			if (!constPtrConv)
+				constPtrConv = sym;
 		}
 		if (constPtrConv)
 			return constPtrConv;
@@ -5436,6 +5678,16 @@ static ehs::UInt_32 g_fnHiddenRetOff = 0;
 static ehs::UInt_32 g_fnClassRetOff = 0;
 static ehs::UInt_64 g_classTempSeq = 0;
 static ehs::Str_8 g_stmtThisType;
+/* Static arrays of the function being compiled. Their names stand for a global array. */
+struct StaticArray
+{
+	ehs::Str_8 name;
+	ehs::Str_8 symbolName;
+};
+static ehs::Vector<StaticArray> g_staticArrays;
+/* The class whose method is being compiled. */
+static ehs::Str_8 g_bodyThisType;
+static ehs::Array<Token> ThisMemberPath(const Token &name);
 static ehs::UInt_64 g_fnRetCount = 1;
 static bool g_fnCustomMulti = false;
 static ehs::Vector<FnRetSlot> g_curRets;
@@ -5446,6 +5698,14 @@ static bool g_inDestructor = false;
 static bool g_thisConst = false;
 static ehs::Vector<ehs::Str_8> g_implicitDtors;
 static ehs::Vector<ehs::Str_8> g_implicitCtors;
+/* Ends the names of the copy constructor and the copy '=' that the compiler writes for a class. It is part of the
+   name so that a program knows them in a library as well. */
+static const char *const IMPLICIT_COPY_SUFFIX = "#$copy";
+
+static bool IsImplicitCopy(const ehs::Str_8 &name)
+{
+	return NameEndsWith(name, IMPLICIT_COPY_SUFFIX);
+}
 static bool g_hasParentCtorLine = false;
 static ehs::UInt_64 g_parentCtorLine = 0;
 static const ehs::Vector<ehs::Array<Token>> *g_compileLines = nullptr;
@@ -5543,6 +5803,148 @@ void GenerateImplicitConstructors(Compiler *compiler)
 		ctor.SetValueType(ehs::Str_8());
 		compiler->AddSymbol((Symbol &&)ctor);
 		g_implicitCtors.Push(name);
+	}
+}
+
+/* An object inside another one: the base, a field, or an array of objects. */
+struct SubObject
+{
+	ehs::Str_8 className;
+	ehs::UInt_32 offset = 0;
+	ehs::UInt_32 elemSize = 0;
+	/* 0 for a single object. */
+	ehs::UInt_64 count = 0;
+	bool base = false;
+};
+
+/* The objects inside className by offset. */
+static void CollectSubObjects(Compiler *compiler, const Language *lang, const ehs::Str_8 &className,
+	ehs::Vector<SubObject> &out)
+{
+	Symbol *cls = FindClassByName(compiler, className);
+	if (!cls)
+		return;
+	const ehs::Str_8 owner = cls->GetName();
+	Symbol *base = cls->GetParentName().Size() ? FindClassByName(compiler, cls->GetParentName()) : nullptr;
+	if (base)
+	{
+		SubObject sub;
+		sub.className = base->GetName();
+		sub.elemSize = (ehs::UInt_32)base->GetSize();
+		sub.base = true;
+		out.Push((SubObject &&)sub);
+	}
+	const ehs::Array<Symbol> *symbols = compiler->GetSymbols();
+	for (ehs::UInt_64 i = 0; i < symbols->Size(); ++i)
+	{
+		Symbol *member = &(*symbols)[i];
+		if (member->GetType() != SymbolType::MEMBER || !IsOwnMemberOf(member->GetName(), owner) ||
+			MemberIsPointerStorage(compiler, lang, member))
+			continue;
+		Symbol *type = FindClassByName(compiler, member->GetValueType());
+		if (!type || type->GetType() != SymbolType::CLASS)
+			continue;
+		SubObject sub;
+		sub.className = type->GetName();
+		sub.offset = (ehs::UInt_32)member->GetAddress();
+		sub.elemSize = TypeAllocSize(compiler, lang, sub.className);
+		sub.count = member->IsArray() && sub.elemSize ? member->GetSize() / sub.elemSize : 0;
+		ehs::UInt_64 at = out.Size();
+		out.Push(sub);
+		for (; at > 0 && !out[at - 1].base && out[at - 1].offset > sub.offset; --at)
+			out[at] = out[at - 1];
+		out[at] = sub;
+	}
+}
+
+static Symbol *FindCopyCtor(Compiler *compiler, const ehs::Str_8 &className)
+{
+	const ehs::Array<Symbol> *symbols = compiler->GetSymbols();
+	for (ehs::UInt_64 i = 0; symbols && i < symbols->Size(); ++i)
+	{
+		Symbol *sym = &(*symbols)[i];
+		if (sym->GetType() == SymbolType::CONSTRUCTOR && CtorBelongsToClass(compiler, sym, className) &&
+			CtorIsCopy(compiler, sym))
+			return sym;
+	}
+	return nullptr;
+}
+
+/* The class that stops className from being copied, or nothing. */
+static ehs::Str_8 CopyBlockedBy(Compiler *compiler, const Language *lang, const ehs::Str_8 &className)
+{
+	if (Symbol *copy = FindCopyCtor(compiler, className))
+		return copy->IsPrivate() && !IsImplicitCopy(copy->GetName()) ? className : ehs::Str_8();
+	if (ClassHasUserMove(compiler, className) && !ClassHasUserCopy(compiler, className))
+		return className;
+	ehs::Vector<SubObject> subs;
+	CollectSubObjects(compiler, lang, className, subs);
+	for (ehs::UInt_64 i = 0; i < subs.Size(); ++i)
+	{
+		const ehs::Str_8 blocked = CopyBlockedBy(compiler, lang, subs[i].className);
+		if (blocked.Size())
+			return blocked;
+	}
+	return {};
+}
+
+static bool RejectBlockedCopy(Compiler *compiler, const Language *lang, const ehs::Str_8 &className)
+{
+	const ehs::Str_8 blocked = CopyBlockedBy(compiler, lang, className);
+	if (!blocked.Size())
+		return false;
+	Symbol *cls = FindClassByName(compiler, className);
+	if (cls && cls->GetName() != blocked && className != blocked)
+		LangErr("Cannot copy " + className + "; it contains " + blocked + ", which cannot be copied.");
+	else
+		LangErr("Cannot copy " + className + "; the class defines a move and no copy.");
+	return true;
+}
+
+/* Whether className or an object inside it has a copy constructor, or a copy '=' when assign is set. */
+static bool ClassNeedsCopy(Compiler *compiler, const Language *lang, const ehs::Str_8 &className, bool assign)
+{
+	if (assign ? FindCopyAssign(compiler, className) != nullptr : FindCopyCtor(compiler, className) != nullptr)
+		return true;
+	ehs::Vector<SubObject> subs;
+	CollectSubObjects(compiler, lang, className, subs);
+	for (ehs::UInt_64 i = 0; i < subs.Size(); ++i)
+		if (ClassNeedsCopy(compiler, lang, subs[i].className, assign))
+			return true;
+	return false;
+}
+
+/* A class whose fields or base know how to copy themselves gets a copy constructor and a copy '=' that use them.
+   Copying the bytes would give one resource two owners. */
+void GenerateImplicitCopies(Compiler *compiler, const Language *lang)
+{
+	const ehs::UInt_64 count = compiler->GetSymbols()->Size();
+	for (ehs::UInt_64 i = 0; i < count; ++i)
+	{
+		Symbol *cls = &(*compiler->GetSymbols())[i];
+		if (cls->GetType() != SymbolType::CLASS || cls->IsExternal())
+			continue;
+		const ehs::Str_8 owner = cls->GetName();
+		const ehs::UInt_64 line = cls->GetLine();
+		Symbol *copy = FindCopyCtor(compiler, owner);
+		if ((copy && !IsImplicitCopy(copy->GetName())) || CopyBlockedBy(compiler, lang, owner).Size())
+			continue;
+		const bool wantCtor = ClassNeedsCopy(compiler, lang, owner, false);
+		const bool wantAssign = !FindCopyAssign(compiler, owner) && ClassNeedsCopy(compiler, lang, owner, true);
+		auto add = [&](const SymbolType &type, const ehs::Str_8 &name, const ehs::Str_8 &valueType)
+		{
+			Symbol sym(type, name + IMPLICIT_COPY_SUFFIX, line);
+			sym.SetValueType(ehs::Str_8(valueType));
+			SymbolParam param(ehs::Str_8(owner), ehs::Str_8("src"), false);
+			param.reference = true;
+			param.pointeeConst = true;
+			sym.AddParam((SymbolParam &&)param);
+			compiler->AddSymbol((Symbol &&)sym);
+		};
+		if (wantCtor)
+			add(SymbolType::CONSTRUCTOR, owner + "." + DestructorShortClassName(owner), {});
+		if (wantAssign)
+			add(SymbolType::FUNCTION, owner + ".=", "Void");
 	}
 }
 
@@ -5756,6 +6158,11 @@ bool ArgExprPointeeConst(Compiler *compiler, ehs::Vector<LocalVar> &locals, cons
 			return StorageIsConst(compiler, locals, expr, false);
 		if (GeneralPath(compiler, nullptr, locals, expr, path))
 			return path.kind == PathKind::POINTER ? path.pointeeConst : path.isConst;
+		ehs::Array<Token> target;
+		bool inc = false, post = false;
+		if (StepTarget(g_pathLang, expr, target, inc, post))
+			return StepTypeOf(compiler, nullptr, locals, target, path) && path.kind == PathKind::POINTER &&
+				path.pointeeConst;
 	}
 	if (argToks.Size() != 1 || argToks[0].GetType() != TokenT::IDENTIFIER)
 		return false;
@@ -6584,6 +6991,19 @@ static ExprVal CombineInt(const ExprVal &l, const ExprVal &r)
 	return v;
 }
 
+/* Values of one enum combine to a value of that enum. */
+static ExprVal KeepEnum(ExprVal v, const ExprVal &l, const ExprVal &r)
+{
+	v.enumType = l.enumType == r.enumType ? l.enumType : nullptr;
+	return v;
+}
+
+static ExprVal WithEnum(ExprVal v, const Language *lang, const ehs::Str_8 &typeName)
+{
+	v.enumType = EnumOf(lang, typeName);
+	return v;
+}
+
 /* Value of a declared type. A pointer is an address. */
 static ExprVal TypeVal(const Language *lang, const ehs::Str_8 &typeName, bool pointer)
 {
@@ -6596,7 +7016,7 @@ static ExprVal TypeVal(const Language *lang, const ehs::Str_8 &typeName, bool po
 		v.uns = false;
 		return v;
 	}
-	return IntVal(PrimitiveSize(lang, typeName), TypeIsUnsigned(lang, typeName));
+	return WithEnum(IntVal(PrimitiveSize(lang, typeName), TypeIsUnsigned(lang, typeName)), lang, typeName);
 }
 
 static ExprVal GlobalVal(const Language *lang, Symbol *global)
@@ -6604,9 +7024,9 @@ static ExprVal GlobalVal(const Language *lang, Symbol *global)
 	const ehs::Str_8 type = global->GetValueType();
 	if (GlobalIsPointer(global))
 		return IntVal(8, true);
-	/* Enum members carry no storage. */
+	/* A constant carries no storage. Its value fills a register, with the sign of its type. */
 	if (global->GetAddress() == 18446744073709551615ull && !TypeIsFloat(type))
-		return IntVal(8, true);
+		return WithEnum(IntVal(8, TypeIsUnsigned(lang, type)), lang, ConstTypeName(global));
 	const bool wider = lang && lang->GetPrimitive(type) && global->GetSize() != PrimitiveSize(lang, type);
 	return TypeVal(lang, type, wider);
 }
@@ -6681,7 +7101,7 @@ ExprVal InferExprVal(Compiler *compiler, const Language *lang, ehs::Vector<Local
 			/* Each branch widens its own value. */
 			if (!v.uns)
 				v.intSize = 8;
-			return v;
+			return KeepEnum(v, L, R);
 		}
 	}
 
@@ -6700,7 +7120,17 @@ ExprVal InferExprVal(Compiler *compiler, const Language *lang, ehs::Vector<Local
 			v.uns = L.uns;
 		else if (op == "-")
 			v.literal = false;
+		else if (op == "|" || op == "&" || op == "^")
+			return KeepEnum(v, L, R);
 		return v;
+	}
+
+	{
+		ehs::Array<Token> target;
+		bool inc = false, post = false;
+		PathType step;
+		if (StepTarget(lang, expr, target, inc, post) && StepTypeOf(compiler, lang, locals, target, step))
+			return TypeVal(lang, step.typeName, step.kind != PathKind::VALUE);
 	}
 
 	if (expr.Size() >= 3 && expr[0].GetValue() == "(")
@@ -6733,7 +7163,7 @@ ExprVal InferExprVal(Compiler *compiler, const Language *lang, ehs::Vector<Local
 					return IntVal(8, true);
 				if (TypeIsFloat(castType))
 					return FloatVal(TypeFloatWidth(castType));
-				return IntVal(PrimitiveSize(lang, castType), TypeIsUnsigned(lang, castType));
+				return TypeVal(lang, castType, false);
 			}
 			if ((ehs::UInt_64)close + 1 == expr.Size() && close > 1)
 			{
@@ -6819,12 +7249,14 @@ ExprVal InferExprVal(Compiler *compiler, const Language *lang, ehs::Vector<Local
 				if (local->isRef && TypeIsFloat(local->typeName))
 					return FloatVal(TypeFloatWidth(local->typeName));
 				if (local->isRef)
-					return IntVal(PrimitiveSize(lang, local->typeName), TypeIsUnsigned(lang, local->typeName));
+					return WithEnum(IntVal(PrimitiveSize(lang, local->typeName), TypeIsUnsigned(lang, local->typeName)),
+						lang, local->typeName);
 				if (local->isPtr || TypeNameIsArray(local->typeName) || local->typeName == "*")
 					return IntVal(8, true);
 				if (TypeIsFloat(local->typeName) && local->size == TypeFloatWidth(local->typeName))
 					return FloatVal(TypeFloatWidth(local->typeName));
-				return IntVal((ehs::UInt_8)local->size, TypeIsUnsigned(lang, local->typeName));
+				return WithEnum(IntVal((ehs::UInt_8)local->size, TypeIsUnsigned(lang, local->typeName)), lang,
+					local->typeName);
 			}
 			Symbol *global = FindGlobalVariable(compiler, expr[0].GetValue());
 			if (global)
@@ -6861,7 +7293,7 @@ ExprVal InferExprVal(Compiler *compiler, const Language *lang, ehs::Vector<Local
 			if (TypeIsFloat(fieldType))
 				return FloatVal(TypeFloatWidth(fieldType));
 			ehs::UInt_8 sz = lang && lang->GetPrimitive(fieldType) ? PrimitiveSize(lang, fieldType) : 8;
-			return IntVal(sz ? sz : 8, TypeIsUnsigned(lang, fieldType));
+			return WithEnum(IntVal(sz ? sz : 8, TypeIsUnsigned(lang, fieldType)), lang, fieldType);
 		}
 	}
 
@@ -6900,7 +7332,7 @@ ExprVal InferExprVal(Compiler *compiler, const Language *lang, ehs::Vector<Local
 	if (expr.Size() >= 2 && expr[0].GetValue() == "~")
 	{
 		const ExprVal v = InferExprVal(compiler, lang, locals, ehs::Array<Token>(&expr[1], expr.Size() - 1));
-		return IntVal(8, v.uns || v.literal);
+		return KeepEnum(IntVal(8, v.uns || v.literal), v, v);
 	}
 	if (expr.Size() && expr[0].GetType() == TokenT::KEYWORD && expr[0].GetValue() == "SizeOf")
 		return IntVal(8, true);
@@ -7132,6 +7564,13 @@ ehs::UInt_32 ExprAddrStride(Compiler *compiler, const Language *lang, ehs::Vecto
 	}
 	if (!(expr.Size() == 1 && expr[0].GetValue() == "this") && PathTypeOf(compiler, lang, locals, expr, path))
 		return path.kind == PathKind::VALUE ? 0 : PathElemBytes(compiler, lang, path);
+	{
+		ehs::Array<Token> target;
+		bool inc = false, post = false;
+		if (StepTarget(lang, expr, target, inc, post))
+			return StepTypeOf(compiler, lang, locals, target, path) && path.kind == PathKind::POINTER ?
+				PathElemBytes(compiler, lang, path) : 0;
+	}
 	if (expr.Size() == 1 && expr[0].GetType() == TokenT::IDENTIFIER && expr[0].GetValue() != "this")
 	{
 		LocalVar *local = FindLocal(locals, expr[0].GetValue());
@@ -7591,6 +8030,13 @@ bool CompileExpressionToRax(Compiler *compiler, Section *text, const Language *l
 	if (expr[0].GetType() == TokenT::KEYWORD && expr[0].GetValue() == "New")
 		return CompileNewToRax(compiler, text, lang, locals, expr);
 
+	{
+		ehs::Array<Token> target;
+		bool inc = false, post = false;
+		if (StepTarget(lang, expr, target, inc, post))
+			return CompileStepToRax(compiler, text, lang, locals, target, inc, post);
+	}
+
 	if (expr[0].GetType() == TokenT::KEYWORD && expr[0].GetValue() == "SizeOf" &&
 		TryCompileSizeOfToRax(compiler, text, lang, locals, expr))
 		return true;
@@ -7854,7 +8300,8 @@ bool CompileExpressionToRax(Compiler *compiler, Section *text, const Language *l
 		if (TryCompileIndexOverloadToRax(compiler, text, lang, locals, expr))
 		{
 			LocalVar *idxLocal = FindLocal(locals, expr[0].GetValue());
-			Symbol *idxOp = idxLocal ? FindClassOperator(compiler, idxLocal->typeName, ehs::Str_8("[]"), false) : nullptr;
+			Symbol *idxOp = idxLocal ? ClassOperatorFor(compiler, lang, locals, idxLocal->typeName, ehs::Str_8("[]"),
+				ehs::Array<Token>(&expr[2], expr.Size() - 3)) : nullptr;
 			FnRetInfo *idxRet = idxOp ? FindFnRet(idxOp->GetName()) : nullptr;
 			if (!idxRet && idxOp)
 				idxRet = FindFnRetMatch(idxOp->GetName());
@@ -8107,6 +8554,9 @@ bool CompileExpressionToRax(Compiler *compiler, Section *text, const Language *l
 		ehs::Array<Token> cond, thenE, elseE;
 		if (SplitTernaryExpr(expr, cond, thenE, elseE))
 		{
+			ehs::Str_8 className;
+			if (ExprYieldsClass(compiler, locals, expr, className))
+				return EmitClassTernaryToRax(compiler, text, lang, locals, className, cond, thenE, elseE);
 			if (!CompileExpressionToRax(compiler, text, lang, locals, cond))
 				return false;
 			EmitRaxTruthyTest(text, InferExprVal(compiler, lang, locals, cond));
@@ -8159,6 +8609,14 @@ bool CompileExpressionToRax(Compiler *compiler, Section *text, const Language *l
 			return true;
 		if (TryCompileFreeBinary(compiler, text, lang, locals, lhs, rhs, op))
 			return true;
+		ehs::Str_8 lhsClass;
+		if (ExprYieldsClass(compiler, locals, lhs, lhsClass) && ExprIsNumber(compiler, lang, locals, rhs) &&
+			FindClassOperator(compiler, lhsClass, op, false) &&
+			!ClassOperatorFor(compiler, lang, locals, lhsClass, op, rhs))
+		{
+			LangErr("Class '" + lhsClass + "' has no " + op + " operator that takes the number '" + PathText(rhs) + "'.");
+			return false;
+		}
 
 		ehs::UInt_32 lhsStride = ExprAddrStride(compiler, lang, locals, lhs);
 		ehs::UInt_32 rhsStride = ExprAddrStride(compiler, lang, locals, rhs);
@@ -8454,17 +8912,77 @@ bool CompileExpressionToRax(Compiler *compiler, Section *text, const Language *l
 		ehs::Array<Token> rest(&expr[1], expr.Size() - 1);
 		if (!CompileExpressionToRax(compiler, text, lang, locals, rest))
 			return false;
-		EmitSignExtendRax(text, InferExprVal(compiler, lang, locals, rest));
+		const ExprVal val = InferExprVal(compiler, lang, locals, rest);
+		EmitSignExtendRax(text, val);
 		EmitBitwiseNotRax(text);
+		/* The result is a value of the enum too, so it has no bits above the size of the enum. */
+		if (val.enumType && val.uns)
+			EmitNarrowRax(text, lang, IntVal(8, true), val.enumType->GetName());
 		return true;
 	}
 
 	return false;
 }
 
-bool EmitBranchIfFalse(Compiler *compiler, Section *text, const Language *lang, ehs::Vector<LocalVar> &locals,
-	const ehs::Array<Token> &cond, ehs::UInt_64 &jzPatchAt)
+/* The tokens that a declaration names: a in Type a, Type *a, Type a(..), Type (*a)(..), and a and b in
+   Type a, Type b = f(). */
+static bool IsDeclaredName(const ehs::Array<Token> &line, ehs::UInt_64 at)
 {
+	if (!line.Size() || line[0].GetType() != TokenT::TYPE || !at)
+		return false;
+	const ehs::Str_8 &before = line[at - 1].GetValue();
+	if (at == 3 && before == "*" && line[1].GetValue() == "(")
+		return true;
+	for (ehs::UInt_64 i = 0; i < at; ++i)
+	{
+		const ehs::Str_8 &v = line[i].GetValue();
+		if (v == "=" || v == "(" || v == "[" || v == "{")
+			return false;
+	}
+	return line[at - 1].GetType() == TokenT::TYPE || before == "*" || before == "&" || before == ",";
+}
+
+/* Writes a field that is named on its own as this->field. A local hides a field, and a field hides a global.
+   Every statement and condition passes here once, so the code after it has one form to compile. */
+static ehs::Array<Token> QualifyFields(Compiler *compiler, ehs::Vector<LocalVar> &locals,
+	const ehs::Array<Token> &line, const ehs::Str_8 &thisType)
+{
+	if (!thisType.Size() || !FindLocal(locals, ehs::Str_8("this")))
+		return line;
+	ehs::Array<Token> out;
+	bool changed = false;
+	for (ehs::UInt_64 i = 0; i < line.Size(); ++i)
+	{
+		const Token &tok = line[i];
+		const ehs::Str_8 before = i ? line[i - 1].GetValue() : ehs::Str_8();
+		const ehs::Str_8 after = i + 1 < line.Size() ? line[i + 1].GetValue() : ehs::Str_8();
+		bool field = tok.GetType() == TokenT::IDENTIFIER && tok.GetValue() != "this" && before != "." &&
+			before != "->" && before != "::" && before != "Mv" && after != "::" && after != "(" &&
+			!IsDeclaredName(line, i);
+		if (field)
+		{
+			LocalVar *local = FindLocal(locals, tok.GetValue());
+			field = !local || local->isGlobalObj;
+			for (ehs::UInt_64 a = 0; a < g_staticArrays.Size() && field; ++a)
+				field = g_staticArrays[a].name != tok.GetValue();
+		}
+		if (!field || !FindMember(compiler, thisType, tok.GetValue()))
+		{
+			out.Push(tok);
+			continue;
+		}
+		const ehs::Array<Token> path = ThisMemberPath(tok);
+		for (ehs::UInt_64 t = 0; t < path.Size(); ++t)
+			out.Push(path[t]);
+		changed = true;
+	}
+	return changed ? out : line;
+}
+
+bool EmitBranchIfFalse(Compiler *compiler, Section *text, const Language *lang, ehs::Vector<LocalVar> &locals,
+	const ehs::Array<Token> &condIn, ehs::UInt_64 &jzPatchAt)
+{
+	const ehs::Array<Token> cond = QualifyFields(compiler, locals, condIn, g_bodyThisType);
 	if (!CompileExpressionToRax(compiler, text, lang, locals, cond))
 		return false;
 	EmitRaxTruthyTest(text, InferExprVal(compiler, lang, locals, cond));
@@ -8727,13 +9245,6 @@ static ehs::Vector<DeferStmt> g_defers;
 static ehs::Vector<ehs::UInt_64> g_deferScopeStarts;
 static bool g_emittingDefer = false;
 
-/* Static arrays of the function being compiled. Their names stand for a global array. */
-struct StaticArray
-{
-	ehs::Str_8 name;
-	ehs::Str_8 symbolName;
-};
-static ehs::Vector<StaticArray> g_staticArrays;
 static ehs::Vector<ehs::UInt_64> g_staticArrayScopes;
 
 void ResetDefers()
@@ -9747,6 +10258,9 @@ static bool ArgNeedsCopy(Compiler *compiler, const Language *lang, ehs::Vector<L
 static bool EmitArgCopyToRax(Compiler *compiler, Section *text, const Language *lang, ehs::Vector<LocalVar> &locals,
 	const ehs::Str_8 &typeName, const ehs::Vector<Token> &arg);
 
+/* Frame offset of the buffer for the results that did not fit in registers in the last call. 0 when they all did. */
+static ehs::UInt_32 g_lastCallRetBuf = 0;
+
 bool EmitFunctionCall(Compiler *compiler, Section *text, const Language *lang, ehs::Vector<LocalVar> &locals,
 	Symbol *fn, const ehs::Vector<ehs::Vector<Token>> &argsIn, ehs::SInt_32 vslot, bool hasReceiver)
 {
@@ -9955,7 +10469,8 @@ bool EmitFunctionCall(Compiler *compiler, Section *text, const Language *lang, e
 				argAt = 1;
 			ehs::Array<Token> argExpr(args[i].Size() > argAt ? &args[i][argAt] : nullptr,
 				args[i].Size() - argAt);
-			if (paramConstRef)
+			/* A temporary is given away by nature, so 'Mv T &' takes it without a name. */
+			if (paramConstRef || (paramMove && ExprBuildsObject(compiler, lang, locals, argExpr)))
 			{
 				ehs::Vector<Token> bare;
 				for (ehs::UInt_64 t = 0; t < argExpr.Size(); ++t)
@@ -10120,7 +10635,9 @@ bool EmitFunctionCall(Compiler *compiler, Section *text, const Language *lang, e
 		MarkClassTempLive(text, locals, classDestName);
 		EmitLeaRaxLocal(text, classDestOff);
 	}
+	g_valueTemp = classDestName;
 	g_lastCallClassRef = classRef;
+	g_lastCallRetBuf = retBufOff;
 	return true;
 }
 
@@ -10319,6 +10836,97 @@ bool OperatorParamIsMove(Symbol *sym)
 	return sym && sym->GetParams().Size() && sym->GetParams()[0].move;
 }
 
+/* The move '=' of className itself. */
+static Symbol *FindMoveAssign(Compiler *compiler, const ehs::Str_8 &className)
+{
+	Symbol *cls = FindClassByName(compiler, className);
+	Symbol *op = cls ? FindClassOperatorInType(compiler, cls->GetName(), ehs::Str_8("="), true) : nullptr;
+	Symbol *param = op ? FindClassByName(compiler, op->GetParams()[0].typeName) : nullptr;
+	return param && param->GetName() == cls->GetName() ? op : nullptr;
+}
+
+/* The operator of className or of its bases that takes arg. fits is false when none does. The first operator of that
+   name is returned then, so that the call reports what is wrong with the argument. */
+static Symbol *ClassOperatorFor(Compiler *compiler, const Language *lang, ehs::Vector<LocalVar> &locals,
+	const ehs::Str_8 &className, const ehs::Str_8 &op, const ehs::Array<Token> &arg, bool *fits)
+{
+	if (fits)
+		*fits = false;
+	Symbol *cls = FindClassByName(compiler, className);
+	if (!cls || !arg.Size())
+		return nullptr;
+	const ehs::Str_8 owner = cls->GetName();
+	ehs::Vector<ehs::UInt_32> found;
+	const SymbolType types[2] = {SymbolType::METHOD, SymbolType::FUNCTION};
+	for (ehs::UInt_64 t = 0; t < 2; ++t)
+	{
+		ehs::Array<ehs::UInt_32> ids;
+		compiler->CollectByShortName(types[t], op, ids);
+		for (ehs::UInt_64 i = 0; i < ids.Size(); ++i)
+		{
+			const ehs::Str_8 symOwner = ClassOwnerOf(compiler, (*compiler->GetSymbols())[ids[i]].GetName());
+			if (symOwner.Size() && (symOwner == owner ||
+				ClassIsOrDerivesFrom(compiler, cls, FindClassByName(compiler, symOwner))))
+				found.Push(ids[i]);
+		}
+	}
+	/* The first declaration wins a tie. */
+	for (ehs::UInt_64 i = 1; i < found.Size(); ++i)
+		for (ehs::UInt_64 k = i; k > 0 && found[k] < found[k - 1]; --k)
+		{
+			const ehs::UInt_32 swap = found[k];
+			found[k] = found[k - 1];
+			found[k - 1] = swap;
+		}
+	if (!found.Size())
+		return nullptr;
+	if (found.Size() == 1 && !fits)
+	{
+		Symbol *only = &(*compiler->GetSymbols())[found[0]];
+		return only->GetParams().Size() && NumberForPointer(compiler, lang, locals, only->GetParams()[0], arg) ?
+			nullptr : only;
+	}
+
+	if (!lang)
+		lang = g_pathLang;
+	const bool named = arg[0].GetValue() == "Mv";
+	const bool given = named || ExprBuildsObject(compiler, lang, locals, arg);
+	ehs::Vector<Token> value;
+	for (ehs::UInt_64 i = named ? 1 : 0; i < arg.Size(); ++i)
+		value.Push(arg[i]);
+	Symbol *best = nullptr;
+	ehs::SInt_32 bestScore = -1;
+	for (ehs::UInt_64 i = 0; i < found.Size(); ++i)
+	{
+		Symbol *sym = &(*compiler->GetSymbols())[found[i]];
+		if (!sym->GetParams().Size() || !ParamListAcceptsArgCount(sym->GetParams(), 1) ||
+			(sym->GetParams()[0].move && !given) || MethodHiddenByDerived(compiler, owner, sym, op))
+			continue;
+		const ehs::SInt_32 score = ScoreCtorArg(compiler, lang, locals, sym->GetParams()[0], value);
+		if (score < 0 || score < bestScore)
+			continue;
+		if (score == bestScore)
+		{
+			const ehs::Str_8 bestOwner = ClassOwnerOf(compiler, best->GetName());
+			const ehs::Str_8 symOwner = ClassOwnerOf(compiler, sym->GetName());
+			const bool closer = symOwner != bestOwner && ClassDerivesFrom(compiler, symOwner, bestOwner);
+			const bool moves = symOwner == bestOwner && sym->GetParams()[0].move && !best->GetParams()[0].move;
+			if (!closer && !moves)
+				continue;
+		}
+		best = sym;
+		bestScore = score;
+	}
+	if (best && fits)
+		*fits = true;
+	if (best)
+		return best;
+	Symbol *other = FindClassOperator(compiler, owner, op, false);
+	if (other && other->GetParams().Size() && NumberForPointer(compiler, lang, locals, other->GetParams()[0], arg))
+		return nullptr;
+	return other;
+}
+
 Symbol *FindClassOperatorInType(Compiler *compiler, const ehs::Str_8 &owner, const ehs::Str_8 &op, bool wantMove)
 {
 	const ehs::Array<Symbol> *symbols = compiler->GetSymbols();
@@ -10389,8 +10997,9 @@ bool CtorIsCopy(Compiler *compiler, Symbol *sym)
 {
 	if (!sym || CtorIsMove(sym) || sym->GetParams().Size() != 1)
 		return false;
+	/* Type(Const Type &src). Type(Type *parent) and Type(Const Other &src) build a new object. */
 	const SymbolParam &p = sym->GetParams()[0];
-	return (p.pointer || p.reference) && FindClassByName(compiler, p.typeName);
+	return !p.pointer && CtorBelongsToClass(compiler, sym, p.typeName);
 }
 
 static bool UnwrapScoreParens(ehs::Array<Token> &expr)
@@ -10463,6 +11072,12 @@ static bool ExprLooksPointer(Compiler *compiler, ehs::Vector<LocalVar> &locals, 
 			*typeOut = local ? local->typeName : global ? global->GetValueType() : ehs::Str_8();
 		}
 		return true;
+	}
+	{
+		ehs::Array<Token> target;
+		bool inc = false, post = false;
+		if (StepTarget(g_pathLang, expr, target, inc, post))
+			expr = target;
 	}
 	if (PathTypeOf(compiler, nullptr, locals, expr, path) && (path.general || path.kind != PathKind::VALUE))
 	{
@@ -10544,6 +11159,11 @@ bool ExprYieldsClass(Compiler *compiler, ehs::Vector<LocalVar> &locals, ehs::Arr
 		className = path.typeName;
 		return true;
 	}
+	if (PathTypeOf(compiler, nullptr, locals, expr, path) && path.built)
+	{
+		className = path.typeName;
+		return FindClassByName(compiler, className) != nullptr;
+	}
 
 	ehs::Str_8 objName;
 	if (ClassConvSource(compiler, locals, expr, objName, className) && FindClassByName(compiler, className))
@@ -10612,6 +11232,15 @@ bool ExprYieldsClass(Compiler *compiler, ehs::Vector<LocalVar> &locals, ehs::Arr
 		}
 	}
 
+	ehs::Array<Token> cond, thenE, elseE;
+	if (SplitTernaryExpr(expr, cond, thenE, elseE))
+	{
+		ehs::Str_8 other;
+		return ExprYieldsClass(compiler, locals, thenE, className) &&
+			ExprYieldsClass(compiler, locals, elseE, other) &&
+			FindClassByName(compiler, className) == FindClassByName(compiler, other);
+	}
+
 	ehs::Array<Token> lhs;
 	ehs::Array<Token> rhs;
 	ehs::Str_8 op;
@@ -10622,7 +11251,10 @@ bool ExprYieldsClass(Compiler *compiler, ehs::Vector<LocalVar> &locals, ehs::Arr
 		const bool lhsYields = ExprYieldsClass(compiler, locals, lhs, lhsClass);
 		if (lhsYields)
 		{
-			Symbol *method = FindClassOperator(compiler, lhsClass, op, false);
+			bool fits = false;
+			Symbol *method = ClassOperatorFor(compiler, g_pathLang, locals, lhsClass, op, rhs, &fits);
+			if (method && !fits && FindFreeOperatorFor(compiler, locals, lhs, rhs, op, &lhsClass))
+				method = nullptr;
 			if (method && FnYieldsClass(compiler, method))
 			{
 				className = method->GetValueType();
@@ -10704,6 +11336,13 @@ ehs::SInt_32 ScoreCtorArg(Compiler *compiler, const Language *lang, ehs::Vector<
 		return -1;
 
 	ehs::Array<Token> expr(&argToks[0], argToks.Size());
+	{
+		/* n++ has the type of n. */
+		ehs::Array<Token> target;
+		bool inc = false, post = false;
+		if (StepTarget(lang, expr, target, inc, post))
+			expr = target;
+	}
 	ehs::Str_8 argType;
 	bool argPtr = false;
 	bool argKnown = false;
@@ -10782,13 +11421,15 @@ ehs::SInt_32 ScoreCtorArg(Compiler *compiler, const Language *lang, ehs::Vector<
 		argKnown = true;
 		argInt = v.floatW == 0;
 		argType = v.floatW ? ehs::Str_8("Float_64") : (v.uns ? ehs::Str_8("UInt_64") : ehs::Str_8("SInt_64"));
+		if (v.enumType)
+			argType = v.enumType->GetName();
 		if (expr[0].GetType() == TokenT::IDENTIFIER && expr.Size() >= 2 &&
 			(expr[1].GetValue() == "." || expr[1].GetValue() == "->" || expr[1].GetValue() == "["))
 		{
 			LocalVar *al = FindLocal(locals, expr[0].GetValue());
 			if (al && al->isPtr && expr[1].GetValue() == "[")
 			{
-				argType = al->typeName;
+				argType = IndexedTypeName(al->typeName);
 				argPtr = false;
 				argInt = lang && lang->GetPrimitive(argType);
 			}
@@ -10874,6 +11515,16 @@ ehs::SInt_32 ScoreCtorArg(Compiler *compiler, const Language *lang, ehs::Vector<
 		return 0;
 	if (argPtr || argClass)
 		return -1;
+	/* An enum fits its own type best, then the integer that stores it. */
+	const Primitive *argEnum = EnumOf(lang, argType);
+	if (argEnum)
+	{
+		if (argType == param.typeName)
+			return 4;
+		const ehs::Str_8 sign = argEnum->GetSignedness() == Signedness::SIGNED ? "SInt_" : "UInt_";
+		if (param.typeName == sign + ehs::Str_8::FromNum((ehs::UInt_32)argEnum->GetByteDepth() * 8))
+			return 3;
+	}
 	if (argType == param.typeName)
 		return 3;
 	if (argInt && lang && lang->GetPrimitive(param.typeName) && !TypeIsFloat(param.typeName))
@@ -11000,7 +11651,7 @@ ehs::Str_8 MangleParamList(const ehs::Array<SymbolParam> &params)
 			out += "M";
 		if (params[i].pointer && params[i].pointeeConst)
 			out += "C";
-		out += params[i].typeName;
+		out += MangleScope(params[i].typeName);
 		if (params[i].pointer)
 			out += "$P";
 		if (params[i].reference)
@@ -11150,6 +11801,30 @@ bool FunctionCallNameMatches(Compiler *compiler, Symbol *sym, const ehs::Str_8 &
 	if (CallableShortName(full) != callName && !SymbolNameMatches(bare, callName))
 		return false;
 	return FunctionVisibleUnscoped(compiler, full);
+}
+
+/* A literal, a variable, a field or an element that holds a number, or arithmetic on these. */
+static bool ExprIsNumber(Compiler *compiler, const Language *lang, ehs::Vector<LocalVar> &locals,
+	const ehs::Array<Token> &expr)
+{
+	if (!expr.Size())
+		return false;
+	if (expr.Size() == 1 && (expr[0].GetType() == TokenT::NUMBER || expr[0].GetType() == TokenT::CHARACTER))
+		return true;
+	ehs::Array<Token> lhs, rhs;
+	ehs::Str_8 op;
+	if (expr.Size() >= 3 && SplitBinaryExpr(expr, lhs, rhs, op))
+		return ExprIsNumber(compiler, lang, locals, lhs) && ExprIsNumber(compiler, lang, locals, rhs);
+	PathType type;
+	return PathTypeOf(compiler, lang, locals, expr, type) && type.kind == PathKind::VALUE && lang &&
+		lang->GetPrimitive(type.typeName);
+}
+
+/* A number is not an address. A cast such as (Char_8 *)value turns it into one. */
+static bool NumberForPointer(Compiler *compiler, const Language *lang, ehs::Vector<LocalVar> &locals,
+	const SymbolParam &param, const ehs::Array<Token> &arg)
+{
+	return param.pointer && ExprIsNumber(compiler, lang ? lang : g_pathLang, locals, arg);
 }
 
 Symbol *ResolveFunctionOverload(Compiler *compiler, const Language *lang, ehs::Vector<LocalVar> &locals,
@@ -11366,7 +12041,7 @@ bool ClassHasConstructor(Compiler *compiler, const ehs::Str_8 &className)
 	for (ehs::UInt_64 i = 0; i < symbols->Size(); ++i)
 	{
 		Symbol *sym = &(*symbols)[i];
-		if (sym->GetType() != SymbolType::CONSTRUCTOR)
+		if (sym->GetType() != SymbolType::CONSTRUCTOR || IsImplicitCopy(sym->GetName()))
 			continue;
 		if (CtorBelongsToClass(compiler, sym, className))
 			return true;
@@ -11482,6 +12157,38 @@ bool EmitConstructBaseClass(Compiler *compiler, Section *text, const Language *l
 	return EmitFunctionCall(compiler, text, lang, locals, ctor, callArgs);
 }
 
+/* Void =(Const Type &src) or Void =(Type *src) of Type itself. An object can be passed to either. */
+static bool OperatorCopiesClass(Compiler *compiler, Symbol *op, const ehs::Str_8 &owner)
+{
+	if (!op || op->GetParams().Size() != 1 || op->GetParams()[0].move ||
+		ClassOwnerOf(compiler, op->GetName()) != owner)
+		return false;
+	Symbol *param = FindClassByName(compiler, op->GetParams()[0].typeName);
+	return param && param->GetName() == owner;
+}
+
+/* The copy '=' of className itself. An inherited one copies the base only. */
+static Symbol *FindCopyAssign(Compiler *compiler, const ehs::Str_8 &className)
+{
+	Symbol *cls = FindClassByName(compiler, className);
+	if (!cls)
+		return nullptr;
+	const ehs::Str_8 owner = cls->GetName();
+	const SymbolType types[2] = {SymbolType::METHOD, SymbolType::FUNCTION};
+	for (ehs::UInt_64 t = 0; t < 2; ++t)
+	{
+		ehs::Array<ehs::UInt_32> ids;
+		compiler->CollectByShortName(types[t], "=", ids);
+		for (ehs::UInt_64 i = 0; i < ids.Size(); ++i)
+		{
+			Symbol *sym = &(*compiler->GetSymbols())[ids[i]];
+			if (OperatorCopiesClass(compiler, sym, owner))
+				return sym;
+		}
+	}
+	return nullptr;
+}
+
 bool ClassHasUserMove(Compiler *compiler, const ehs::Str_8 &className)
 {
 	const ehs::Array<Symbol> *symbols = compiler->GetSymbols();
@@ -11513,8 +12220,7 @@ bool ClassHasUserCopy(Compiler *compiler, const ehs::Str_8 &className)
 			CtorClassName(StripOverloadSuffix(sym->GetName())) == owner)
 			return true;
 		if ((sym->GetType() == SymbolType::METHOD || sym->GetType() == SymbolType::FUNCTION) &&
-			CallableShortName(sym->GetName()) == "=" &&
-			!OperatorParamIsMove(sym) && ClassOwnerOf(compiler, sym->GetName()) == owner)
+			CallableShortName(sym->GetName()) == "=" && OperatorCopiesClass(compiler, sym, owner))
 			return true;
 	}
 	return false;
@@ -12256,12 +12962,6 @@ bool EmitMemberIndexLoadToRax(Compiler *compiler, Section *text, const Language 
 	return true;
 }
 
-bool ClassIndexExpr(Compiler *compiler, ehs::Vector<LocalVar> &locals, const ehs::Array<Token> &expr)
-{
-	ehs::Str_8 className;
-	return ExprYieldsClass(compiler, locals, expr, className);
-}
-
 bool ClassIndexAccessShape(const ehs::Array<Token> &expr, ehs::UInt_64 &closeAt)
 {
 	closeAt = 0;
@@ -12583,10 +13283,10 @@ bool TryCompileIndexOverloadToRax(Compiler *compiler, Section *text, const Langu
 	local = FindLocal(locals, expr[0].GetValue());
 	if (!local || !FindClassByName(compiler, local->typeName) || LocalIsClassArray(compiler, local))
 		return false;
-	Symbol *method = FindClassOperator(compiler, local->typeName, ehs::Str_8("[]"), false);
+	ehs::Array<Token> indexExpr(&expr[2], expr.Size() - 3);
+	Symbol *method = ClassOperatorFor(compiler, lang, locals, local->typeName, ehs::Str_8("[]"), indexExpr);
 	if (!method)
 		return false;
-	ehs::Array<Token> indexExpr(&expr[2], expr.Size() - 3);
 	ehs::Vector<ehs::Vector<Token>> args;
 	ehs::Vector<Token> thisArg;
 	thisArg.Push(Token(TokenT::IDENTIFIER, expr[0].GetValue()));
@@ -12957,7 +13657,7 @@ static bool PointerCastType(const Language *lang, const ehs::Array<Token> &expr,
 	ehs::Str_8 castType;
 	bool ptrCast = false, valueCast = false;
 	if (close < 1 || (ehs::UInt_64)close + 1 >= expr.Size() ||
-		!ParseCStyleCast(lang, expr, close, castType, ptrCast, valueCast) || !ptrCast)
+		!ParseCStyleCast(lang, expr, close, castType, ptrCast, valueCast) || !ptrCast || !IsUnaryExpr(expr))
 		return false;
 	out = PathType();
 	out.kind = PathKind::POINTER;
@@ -12975,6 +13675,12 @@ static bool PointerExprType(Compiler *compiler, const Language *lang, ehs::Vecto
 		return out.kind != PathKind::VALUE;
 	if (PointerCastType(lang ? lang : g_pathLang, expr, out))
 		return true;
+	{
+		ehs::Array<Token> target;
+		bool inc = false, post = false;
+		if (StepTarget(lang ? lang : g_pathLang, expr, target, inc, post))
+			return StepTypeOf(compiler, lang, locals, target, out) && out.kind == PathKind::POINTER;
+	}
 	ehs::UInt_64 open = 0;
 	if (expr.Size() > 2 && expr[0].GetValue() == "(" && expr[expr.Size() - 1].GetValue() == ")" &&
 		OpenOfLastBracket(expr, open) && !open)
@@ -13139,10 +13845,25 @@ bool PathTypeOf(Compiler *compiler, const Language *lang, ehs::Vector<LocalVar> 
 		{
 			/* operator[] that returns the address of its element */
 			Symbol *op = FindClassByName(compiler, prefix.typeName) ?
-				FindClassOperator(compiler, prefix.typeName, ehs::Str_8("[]"), false) : nullptr;
+				ClassOperatorFor(compiler, lang, locals, prefix.typeName, ehs::Str_8("[]"),
+					ehs::Array<Token>(&expr[open + 1], expr.Size() - open - 2)) : nullptr;
 			FnRetInfo *info = op ? FindFnRet(op->GetName()) : nullptr;
-			if (!info || info->rets.Size() != 1 || (!info->rets[0].reference &&
-				(!info->rets[0].pointer || FindClassByName(compiler, info->rets[0].typeName))))
+			if (op && FnReturnsClass(compiler, op))
+			{
+				out.typeName = op->GetValueType();
+				out.viaPath = out.built = true;
+				return true;
+			}
+			Symbol *conv = !op && FindClassByName(compiler, prefix.typeName) ?
+				FindClassPointerConversion(compiler, prefix.typeName) : nullptr;
+			if (conv)
+			{
+				out.typeName = conv->GetValueType();
+				out.isConst = conv->IsPointeeConst();
+				out.general = out.viaPath = out.converted = true;
+				return true;
+			}
+			if (!info || info->rets.Size() != 1 || (!info->rets[0].reference && !info->rets[0].pointer))
 				return false;
 			out.typeName = info->rets[0].typeName;
 			out.isConst = op->IsPointeeConst();
@@ -13175,7 +13896,12 @@ bool PathTypeOf(Compiler *compiler, const Language *lang, ehs::Vector<LocalVar> 
 		/* (p + n)->field and (p + n)[i] */
 		PathType ptr;
 		if (!PointerExprType(compiler, lang, locals, inner, ptr))
-			return false;
+		{
+			/* (a + b).field, where the operator gives an object */
+			out = PathType();
+			out.viaPath = out.built = ExprYieldsClass(compiler, locals, inner, out.typeName);
+			return out.built;
+		}
 		out = PathType();
 		out.kind = PathKind::POINTER;
 		out.typeName = ptr.typeName;
@@ -13209,6 +13935,7 @@ bool PathTypeOf(Compiler *compiler, const Language *lang, ehs::Vector<LocalVar> 
 		if (cls)
 		{
 			out.typeName = cls->GetName();
+			out.viaPath = out.built = true;
 			return true;
 		}
 	}
@@ -13233,24 +13960,47 @@ bool PathTypeOf(Compiler *compiler, const Language *lang, ehs::Vector<LocalVar> 
 		out.refCall = true;
 		return true;
 	}
-	return FnReturnsClass(compiler, fn);
+	out.viaPath = out.built = FnReturnsClass(compiler, fn);
+	return out.built;
 }
 
 /* A path that only EmitPathSlot and EmitPathBase can compile. */
 bool GeneralPath(Compiler *compiler, const Language *lang, ehs::Vector<LocalVar> &locals,
 	const ehs::Array<Token> &expr, PathType &out)
 {
-	bool possible = g_haveArrayFields || g_haveRefReturns || g_havePointerStorage || (expr.Size() > 3 && expr[0].GetValue() == "*");
-	for (ehs::UInt_64 i = 0; i < expr.Size() && !possible; ++i)
-		possible = expr[i].GetValue() == "[" || expr[i].GetValue() == "::" || (expr[i].GetValue() == "->" && i && expr[i - 1].GetValue() == ")");
-	return possible && PathTypeOf(compiler, lang, locals, expr, out) && out.general;
+	return PathTypeOf(compiler, lang, locals, expr, out) && out.general;
 }
 
 ehs::Str_8 PathText(const ehs::Array<Token> &path)
 {
 	ehs::Str_8 result;
 	for (ehs::UInt_64 i = 0; i < path.Size(); ++i)
-		result += path[i].GetValue();
+	{
+		const TokenT type = path[i].GetType();
+		if (type != TokenT::STRING && type != TokenT::CHARACTER)
+		{
+			result += path[i].GetValue();
+			continue;
+		}
+		const ehs::Str_8 quote(type == TokenT::STRING ? "\"" : "'");
+		const ehs::Str_8 &literal = path[i].GetLiteral();
+		result += quote;
+		for (ehs::UInt_64 k = 0; k < literal.Size(); ++k)
+		{
+			const ehs::Char_8 ch = literal[k];
+			if (ch == '\n')
+				result += "\\n";
+			else if (ch == '\t')
+				result += "\\t";
+			else if (ch == '\r')
+				result += "\\r";
+			else if (ch == '\0')
+				result += "\\0";
+			else
+				result.Push(ch);
+		}
+		result += quote;
+	}
 	return result;
 }
 
@@ -13314,6 +14064,14 @@ bool EmitPathSlot(Compiler *compiler, Section *text, const Language *lang, ehs::
 		return CompileExpressionToRax(compiler, text, lang, locals, expr);
 	if (expr.Size() == 2 && expr[0].GetValue() == "*")
 		return EmitPathBase(compiler, text, lang, locals, ehs::Array<Token>(&last, 1));
+	if (expr[0].GetValue() == "*")
+	{
+		const ehs::Array<Token> pointer(&expr[1], expr.Size() - 1);
+		ehs::Array<Token> target;
+		bool inc = false, post = false;
+		if (StepTarget(lang, pointer, target, inc, post))
+			return CompileStepToRax(compiler, text, lang, locals, target, inc, post);
+	}
 	if (expr.Size() > 3 && expr[0].GetValue() == "*" && expr[1].GetValue() != "(")
 		return EmitPathBase(compiler, text, lang, locals, ehs::Array<Token>(&expr[1], expr.Size() - 1));
 	if (expr.Size() > 4 && expr[0].GetValue() == "*" && expr[1].GetValue() == "(" && last.GetValue() == ")")
@@ -13349,7 +14107,8 @@ bool EmitPathSlot(Compiler *compiler, Section *text, const Language *lang, ehs::
 		ehs::Str_8 objName, className;
 		if (!BindClassPrefixExpr(compiler, text, lang, locals, FirstTokens(expr, open), objName, className))
 			return false;
-		Symbol *op = FindClassOperator(compiler, className, ehs::Str_8("[]"), false);
+		Symbol *op = ClassOperatorFor(compiler, lang, locals, className, ehs::Str_8("[]"),
+			ehs::Array<Token>(&expr[open + 1], expr.Size() - open - 2));
 		ehs::Vector<Token> thisArg, index;
 		thisArg.Push(Token(TokenT::IDENTIFIER, objName));
 		for (ehs::UInt_64 i = open + 1; i + 1 < expr.Size(); ++i)
@@ -13361,7 +14120,20 @@ bool EmitPathSlot(Compiler *compiler, Section *text, const Language *lang, ehs::
 	}
 	if (last.GetValue() == "]")
 	{
-		if (!EmitPathBase(compiler, text, lang, locals, FirstTokens(expr, open)))
+		if (type.converted)
+		{
+			ehs::Str_8 objName, className;
+			if (!BindClassPrefixExpr(compiler, text, lang, locals, FirstTokens(expr, open), objName, className))
+				return false;
+			ehs::Vector<Token> thisArg;
+			thisArg.Push(Token(TokenT::IDENTIFIER, objName));
+			ehs::Vector<ehs::Vector<Token>> args;
+			args.Push((ehs::Vector<Token> &&)thisArg);
+			if (!EmitVirtualInstanceCall(compiler, text, lang, locals, objName, className,
+				FindClassPointerConversion(compiler, className), args))
+				return false;
+		}
+		else if (!EmitPathBase(compiler, text, lang, locals, FirstTokens(expr, open)))
 			return false;
 		const ehs::UInt_32 baseOff = AllocFrameSlots(1);
 		const ehs::UInt_32 indexOff = AllocFrameSlots(1);
@@ -13396,6 +14168,8 @@ bool EmitPathBase(Compiler *compiler, Section *text, const Language *lang, ehs::
 		return false;
 	if (type.kind == PathKind::POINTER && expr.Size() == 1 && expr[0].GetValue() == "this")
 		return EmitObjectAddrToRax(compiler, text, locals, ehs::Str_8("this"));
+	if (type.built)
+		return CompileExpressionToRax(compiler, text, lang, locals, expr);
 	/* The value of a call is already the address. */
 	ehs::UInt_64 open = 0;
 	if (!type.refCall && expr[0].GetValue() != "*" && expr[expr.Size() - 1].GetValue() == ")" &&
@@ -13422,6 +14196,275 @@ bool EmitPathToRax(Compiler *compiler, Section *text, const Language *lang, ehs:
 		return false;
 	EmitLoadRaxDisp(text, (ehs::UInt_8)PathElemBytes(compiler, lang, type));
 	return true;
+}
+
+static bool IsStepOperator(const Token &tok)
+{
+	return (tok.GetType() == TokenT::UNARY_OPERATOR || tok.GetType() == TokenT::COMPOUND_OPERATOR) &&
+		(tok.GetValue() == "++" || tok.GetValue() == "--");
+}
+
+/* Splits ++target, --target, target++ and target--. In -n++, *p++ and (UInt_8)n++ the operator in front applies to
+   the result, so those are not steps themselves. */
+static bool StepTarget(const Language *lang, const ehs::Array<Token> &expr, ehs::Array<Token> &target, bool &inc,
+	bool &post)
+{
+	if (expr.Size() < 2)
+		return false;
+	const Token &first = expr[0];
+	const Token &last = expr[expr.Size() - 1];
+	post = !IsStepOperator(first);
+	if (post)
+	{
+		if (!IsStepOperator(last) || first.GetType() == TokenT::UNARY_OPERATOR ||
+			first.GetType() == TokenT::COMPOUND_OPERATOR)
+			return false;
+		if (first.GetValue() == "(")
+		{
+			ehs::UInt_64 close = 0;
+			ehs::Str_8 castType;
+			bool ptrCast = false, valueCast = false;
+			if (!MatchCallParens(expr, 0, close) ||
+				ParseCStyleCast(lang, expr, (ehs::SInt_64)close, castType, ptrCast, valueCast))
+				return false;
+		}
+	}
+	if (!IsUnaryExpr(expr))
+		return false;
+	inc = (post ? last : first).GetValue() == "++";
+	target = ehs::Array<Token>(&expr[post ? 0 : 1], expr.Size() - 1);
+	while (UnwrapScoreParens(target))
+	{
+	}
+	return target.Size() != 0;
+}
+
+/* The variable that a step on a single name changes, when it is not a local or a member of this. */
+static Symbol *StepGlobal(Compiler *compiler, ehs::Vector<LocalVar> &locals, const ehs::Array<Token> &target)
+{
+	if (target.Size() != 1 || target[0].GetType() != TokenT::IDENTIFIER || FindLocal(locals, target[0].GetValue()))
+		return nullptr;
+	Symbol *global = FindGlobalVariable(compiler, target[0].GetValue());
+	if (!global && g_stmtThisType.Size())
+		global = FindStaticMember(compiler, g_stmtThisType, target[0].GetValue());
+	return global && global->GetAddress() != 18446744073709551615ull ? global : nullptr;
+}
+
+static bool StepTypeOf(Compiler *compiler, const Language *lang, ehs::Vector<LocalVar> &locals,
+	const ehs::Array<Token> &target, PathType &out)
+{
+	if (PathTypeOf(compiler, lang, locals, target, out))
+		return true;
+	out = PathType();
+	if (Symbol *global = StepGlobal(compiler, locals, target))
+	{
+		out.typeName = global->GetValueType();
+		out.isConst = global->IsConst();
+		return out.typeName.Size() != 0;
+	}
+	LocalVar *local = target.Size() == 1 ? FindLocal(locals, target[0].GetValue()) : nullptr;
+	if (!local || local->isFnPtr)
+		return false;
+	out.typeName = local->typeName;
+	out.isConst = local->isConst;
+	return out.typeName.Size() != 0;
+}
+
+static bool EmitStepSlot(Compiler *compiler, Section *text, const Language *lang, ehs::Vector<LocalVar> &locals,
+	const ehs::Array<Token> &target)
+{
+	if (LocalVar *local = target.Size() == 1 ? FindLocal(locals, target[0].GetValue()) : nullptr)
+	{
+		if (local->isRef)
+			EmitLoadLocalRax64(text, local->offset);
+		else if (local->isStatic)
+			return EmitLoadGlobalAddrToRax(compiler, text, FindGlobalVariable(compiler, local->staticName));
+		else
+			EmitLeaRaxLocal(text, local->offset);
+		return true;
+	}
+	if (Symbol *global = StepGlobal(compiler, locals, target))
+		return CheckSymbolAccess(compiler, global) && EmitLoadGlobalAddrToRax(compiler, text, global);
+	return EmitPathSlot(compiler, text, lang, locals, target);
+}
+
+/* True for a pointer or a number that a statement may change. Reports anything else. */
+static bool CheckStepTarget(Compiler *compiler, const Language *lang, ehs::Vector<LocalVar> &locals,
+	const ehs::Array<Token> &target, const ehs::Str_8 &op, PathType &type)
+{
+	const bool typed = StepTypeOf(compiler, lang, locals, target, type);
+	if (typed && type.kind == PathKind::VALUE && FindClassByName(compiler, type.typeName))
+	{
+		LangErr("'" + op + "' on the object '" + PathText(target) + "' has no value. Write it as its own statement.");
+		return false;
+	}
+	if (!typed || type.kind == PathKind::ARRAY || (type.kind == PathKind::VALUE && !lang->GetPrimitive(type.typeName)))
+	{
+		LangErr("Cannot apply '" + op + "' to '" + PathText(target) + "'.");
+		return false;
+	}
+	return !type.isConst || RejectConstWrite(PathText(target));
+}
+
+/* Steps the target once and leaves its new value, or its old one for a postfix operator, in rax. */
+static bool CompileStepToRax(Compiler *compiler, Section *text, const Language *lang, ehs::Vector<LocalVar> &locals,
+	const ehs::Array<Token> &target, bool inc, bool post)
+{
+	PathType type;
+	if (!CheckStepTarget(compiler, lang, locals, target, inc ? ehs::Str_8("++") : ehs::Str_8("--"), type))
+		return false;
+	const bool pointer = type.kind == PathKind::POINTER;
+	const ehs::UInt_32 elem = PathElemBytes(compiler, lang, type);
+	const ehs::UInt_8 size = pointer ? 8 : (ehs::UInt_8)elem;
+	const ehs::UInt_8 floatW = pointer ? 0 : TypeFloatWidth(type.typeName);
+
+	if (!EmitStepSlot(compiler, text, lang, locals, target))
+		return false;
+	const ehs::UInt_32 slotOff = AllocFrameSlots(1);
+	const ehs::UInt_32 oldOff = AllocFrameSlots(1);
+	const ehs::UInt_32 newOff = AllocFrameSlots(1);
+	if (!slotOff || !oldOff || !newOff)
+		return false;
+	EmitStoreLocalFromRax(text, slotOff, 8);
+	EmitLoadRaxDisp(text, size);
+	EmitStoreLocalFromRax(text, oldOff, 8);
+	if (floatW)
+	{
+		if (!inc)
+			EmitNegateRax(text, floatW);
+		EmitFloatAddOne(text, floatW);
+		if (!inc)
+			EmitNegateRax(text, floatW);
+	}
+	else if (inc)
+		EmitAddRaxImm(text, pointer && elem ? elem : 1);
+	else
+		EmitSubRaxImm(text, pointer && elem ? elem : 1);
+	EmitStoreLocalFromRax(text, newOff, 8);
+	EmitLoadLocalRax64(text, slotOff);
+	EmitLoadLocalToStoreReg(text, newOff);
+	EmitStoreRcxAtRax(text, size);
+	if (post)
+		EmitLoadLocalRax64(text, oldOff);
+	else
+	{
+		/* The stored value has the width of the target. */
+		EmitLoadLocalRax64(text, slotOff);
+		EmitLoadRaxDisp(text, size);
+	}
+	return true;
+}
+
+/* items[n++] += x. The target is addressed once, so n steps once. */
+static bool EmitStepCompoundAssign(Compiler *compiler, Section *text, const Language *lang,
+	ehs::Vector<LocalVar> &locals, ehs::UInt_32 &stackSize, const ehs::Array<Token> &lhs, const ehs::Array<Token> &rhs,
+	const ehs::Str_8 &op, const ehs::Str_8 &thisType)
+{
+	PathType type;
+	if (!CheckStepTarget(compiler, lang, locals, lhs, op, type) || !EmitPathSlot(compiler, text, lang, locals, lhs))
+		return false;
+	const ehs::UInt_32 slotOff = AllocFrameSlots(1);
+	if (!slotOff)
+		return false;
+	EmitStoreLocalFromRax(text, slotOff, 8);
+
+	if (type.kind == PathKind::POINTER)
+	{
+		if (op != "+=" && op != "-=")
+		{
+			LangErr("Cannot apply '" + op + "' to '" + PathText(lhs) + "'.");
+			return false;
+		}
+		if (!EmitIndexToRax(compiler, text, lang, locals, rhs))
+			return false;
+		EmitScaleRax(text, PathElemBytes(compiler, lang, type));
+		if (op == "-=")
+			EmitNegateRax(text, 0);
+		const ehs::UInt_32 valueOff = AllocFrameSlots(1);
+		if (!valueOff)
+			return false;
+		EmitStoreLocalFromRax(text, valueOff, 8);
+		EmitLoadLocalRax64(text, slotOff);
+		EmitLoadRaxDisp(text, 8);
+		EmitAddLocalToRax(text, valueOff);
+		EmitStoreLocalFromRax(text, valueOff, 8);
+		EmitLoadLocalRax64(text, slotOff);
+		EmitLoadLocalToStoreReg(text, valueOff);
+		EmitStoreRcxAtRax(text, 8);
+		return true;
+	}
+
+	LocalVar bound;
+	bound.name = ehs::Str_8("$cstep") + ehs::Str_8::FromNum(g_classTempSeq++);
+	bound.typeName = type.typeName;
+	bound.offset = slotOff;
+	bound.size = 8;
+	bound.isRef = true;
+	ehs::Array<Token> rewritten;
+	rewritten.Push(Token(TokenT::IDENTIFIER, bound.name));
+	rewritten.Push(Token(TokenT::COMPOUND_OPERATOR, op));
+	for (ehs::UInt_64 i = 0; i < rhs.Size(); ++i)
+		rewritten.Push(rhs[i]);
+	locals.Push((LocalVar &&)bound);
+	return CompileStatement(compiler, text, lang, locals, stackSize, rewritten, thisType);
+}
+
+static bool NamesArray(Compiler *compiler, const Language *lang, ehs::Vector<LocalVar> &locals,
+	const ehs::Array<Token> &path)
+{
+	PathType type;
+	if (PathTypeOf(compiler, lang, locals, path, type))
+		return type.kind == PathKind::ARRAY;
+	/* An array that is a static local. */
+	const LocalVar *local = path.Size() == 1 ? FindLocal(locals, path[0].GetValue()) : nullptr;
+	return local && TypeNameIsArray(local->typeName);
+}
+
+/* A character pointer or an array of any type has no compound assignment. */
+static bool CheckCompoundTarget(Compiler *compiler, const Language *lang, ehs::Vector<LocalVar> &locals,
+	const ehs::Array<Token> &lhs, const ehs::Str_8 &op)
+{
+	if (NamesArray(compiler, lang, locals, lhs))
+	{
+		LangErr("Cannot apply '" + op + "' to the array '" + PathText(lhs) + "'. Apply it to an element.");
+		return false;
+	}
+	PathType type;
+	if (StepTypeOf(compiler, lang, locals, lhs, type) && type.kind == PathKind::POINTER &&
+		(type.typeName == "Char_8" || type.typeName == "Char_16" || type.typeName == "Char_32"))
+	{
+		LangErr("Cannot apply '" + op + "' to the character pointer '" + PathText(lhs) + "'.");
+		return false;
+	}
+	return true;
+}
+
+/* target op= value for a number or a pointer. */
+static bool EmitValueCompoundAssign(Compiler *compiler, Section *text, const Language *lang,
+	ehs::Vector<LocalVar> &locals, ehs::UInt_32 &stackSize, const ehs::Array<Token> &lhs, const ehs::Array<Token> &rhs,
+	const ehs::Str_8 &op, const ehs::Str_8 &thisType)
+{
+	for (ehs::UInt_64 i = 0; i < lhs.Size(); ++i)
+		if (IsStepOperator(lhs[i]))
+			return EmitStepCompoundAssign(compiler, text, lang, locals, stackSize, lhs, rhs, op, thisType);
+
+	ehs::Str_8 baseOp = CompoundAssignBaseOp(op);
+	ehs::Array<Token> rewritten;
+	for (ehs::UInt_64 i = 0; i < lhs.Size(); ++i)
+		rewritten.Push(lhs[i]);
+	rewritten.Push(Token(TokenT::UNARY_OPERATOR, ehs::Str_8("=")));
+	for (ehs::UInt_64 i = 0; i < lhs.Size(); ++i)
+		rewritten.Push(lhs[i]);
+	rewritten.Push(Token(baseOp.Size() > 1 ? TokenT::COMPOUND_OPERATOR : TokenT::UNARY_OPERATOR, baseOp));
+	/* a -= b - c is a - (b - c). */
+	const bool group = !IsUnaryExpr(rhs);
+	if (group)
+		rewritten.Push(Token(TokenT::ENCAPSULATOR, ehs::Str_8("(")));
+	for (ehs::UInt_64 i = 0; i < rhs.Size(); ++i)
+		rewritten.Push(rhs[i]);
+	if (group)
+		rewritten.Push(Token(TokenT::ENCAPSULATOR, ehs::Str_8(")")));
+	return CompileStatement(compiler, text, lang, locals, stackSize, rewritten, thisType);
 }
 
 /* path = expr for a field or element that is not an object. */
@@ -13908,10 +14951,12 @@ bool SpillObjectAddr(Compiler *compiler, Section *text, ehs::Vector<LocalVar> &l
 	return true;
 }
 
+static bool EmitRestoreVptr(Compiler *compiler, Section *text, ehs::Vector<LocalVar> &locals,
+	const ehs::Str_8 &dstName, const ehs::Str_8 &srcName);
+
 bool EmitClassTransfer(Compiler *compiler, Section *text, const Language *lang, ehs::Vector<LocalVar> &locals,
 	const ehs::Str_8 &dstName, const ehs::Str_8 &srcName, bool move)
 {
-	(void)lang;
 	LocalVar *dst = FindLocal(locals, dstName);
 	if (!dst)
 		return false;
@@ -13945,18 +14990,7 @@ bool EmitClassTransfer(Compiler *compiler, Section *text, const Language *lang, 
 	}
 	else
 	{
-		Symbol *copyCtor = nullptr;
-		const ehs::Array<Symbol> *symbols = compiler->GetSymbols();
-		for (ehs::UInt_64 i = 0; i < symbols->Size(); ++i)
-		{
-			Symbol *sym = &(*symbols)[i];
-			if (sym->GetType() == SymbolType::CONSTRUCTOR && CtorIsCopy(compiler, sym) &&
-				CtorBelongsToClass(compiler, sym, className))
-			{
-				copyCtor = sym;
-				break;
-			}
-		}
+		Symbol *copyCtor = FindCopyCtor(compiler, className);
 		if (copyCtor)
 		{
 			ehs::Str_8 ctorName = copyCtor->GetName();
@@ -13970,11 +15004,8 @@ bool EmitClassTransfer(Compiler *compiler, Section *text, const Language *lang, 
 			copyCtor = FindCallableByName(compiler, ctorName);
 			return EmitFunctionCall(compiler, text, lang, locals, copyCtor, callArgs);
 		}
-		if (ClassHasUserMove(compiler, className) && !ClassHasUserCopy(compiler, className))
-		{
-			LangErr("Cannot copy " + className + "; the class defines a move and no copy.");
+		if (RejectBlockedCopy(compiler, lang, className))
 			return false;
-		}
 	}
 
 	ehs::UInt_32 dstSpill = 0, srcSpill = 0;
@@ -13985,6 +15016,8 @@ bool EmitClassTransfer(Compiler *compiler, Section *text, const Language *lang, 
 	if (!SpillObjectAddr(compiler, text, locals, srcName, srcSpill))
 		return false;
 	EmitCopyBytes(text, dstSpill, srcSpill, size);
+	if (!EmitRestoreVptr(compiler, text, locals, dstName, srcName))
+		return false;
 	if (move)
 		EmitZeroBytes(text, srcSpill, 8, size);
 	return true;
@@ -14042,6 +15075,7 @@ bool MaterializeClassPtr(Compiler *compiler, Section *text, const Language *lang
 			EmitObjectAddrToRax(compiler, text, locals, nameOut);
 	}
 	g_lastCallClassRef = false;
+	g_valueTemp = {};
 	if (!CompileExpressionToRax(compiler, text, lang, locals, rhs))
 		return false;
 	if (g_lastCallClassRef)
@@ -14053,24 +15087,106 @@ bool MaterializeClassPtr(Compiler *compiler, Section *text, const Language *lang
 		namedOut = true;
 		return EmitObjectAddrToRax(compiler, text, locals, nameOut);
 	}
-	nameOut = ehs::Str_8("$cret") + ehs::Str_8::FromNum(g_classTempSeq ? g_classTempSeq - 1 : 0);
+	if (g_valueTemp.Size())
+	{
+		nameOut = g_valueTemp;
+		return true;
+	}
+	/* The address of an object that belongs to something else, such as one that an operator[] points to. */
+	ehs::Str_8 className;
+	if (!ExprYieldsClass(compiler, locals, rhs, className) ||
+		!SpillClassReceiver(compiler, text, locals, className, nameOut))
+		return false;
+	namedOut = true;
+	return EmitObjectAddrToRax(compiler, text, locals, nameOut);
+}
+
+/* A base that is filled from a derived object keeps its own vtable. */
+static bool EmitRestoreVptr(Compiler *compiler, Section *text, ehs::Vector<LocalVar> &locals,
+	const ehs::Str_8 &dstName, const ehs::Str_8 &srcName)
+{
+	LocalVar *dst = FindLocal(locals, dstName);
+	LocalVar *src = FindLocal(locals, srcName);
+	Symbol *dstClass = dst ? FindClassByName(compiler, dst->typeName) : nullptr;
+	Symbol *srcClass = src ? FindClassByName(compiler, src->typeName) : nullptr;
+	if (!dstClass || !srcClass || dstClass->GetName() == srcClass->GetName())
+		return true;
+	const ehs::Str_8 className = dstClass->GetName();
+	if (!EmitObjectAddrToRax(compiler, text, locals, dstName))
+		return false;
+	EmitStoreClassVptr(compiler, text, className);
 	return true;
 }
 
-/* Fills the zeroed object dstName from expr. A temporary is moved, and an object that has a name is copied. */
-static bool EmitFillObject(Compiler *compiler, Section *text, const Language *lang, ehs::Vector<LocalVar> &locals,
-	const ehs::Str_8 &dstName, const ehs::Str_8 &className, const ehs::Array<Token> &expr)
+static bool ClassHasMoveCtor(Compiler *compiler, const ehs::Str_8 &className)
 {
+	const ehs::Array<Symbol> *symbols = compiler->GetSymbols();
+	for (ehs::UInt_64 i = 0; symbols && i < symbols->Size(); ++i)
+	{
+		Symbol *sym = &(*symbols)[i];
+		if (sym->GetType() == SymbolType::CONSTRUCTOR && CtorIsMove(sym) &&
+			CtorBelongsToClass(compiler, sym, className))
+			return true;
+	}
+	return false;
+}
+
+/* Fills dstName from an object that nothing else uses. A move constructor leaves the source an object of its own,
+   which is still destroyed. Without one the object itself changes owner, so one construction has one destruction. */
+static bool EmitHandOver(Compiler *compiler, Section *text, const Language *lang, ehs::Vector<LocalVar> &locals,
+	const ehs::Str_8 &dstName, const ehs::Str_8 &srcName)
+{
+	LocalVar *dst = FindLocal(locals, dstName);
+	LocalVar *src = FindLocal(locals, srcName);
+	Symbol *dstClass = dst ? FindClassByName(compiler, dst->typeName) : nullptr;
+	Symbol *srcClass = src ? FindClassByName(compiler, src->typeName) : nullptr;
+	if (!dstClass || !srcClass)
+		return false;
+	if (dstClass->GetName() != srcClass->GetName() || ClassHasMoveCtor(compiler, dstClass->GetName()))
+		return EmitClassTransfer(compiler, text, lang, locals, dstName, srcName, true);
+	if (!EmitClassTransfer(compiler, text, lang, locals, dstName, srcName, true))
+		return false;
+	src = FindLocal(locals, srcName);
+	if (src->liveOff)
+		EmitStoreLocalImm(text, src->liveOff, 8, 0);
+	else
+		src->handedOver = true;
+	return true;
+}
+
+static bool EmitConvertClassRhs(Compiler *compiler, Section *text, const Language *lang, ehs::Vector<LocalVar> &locals,
+	const ehs::Str_8 &className, const ehs::Array<Token> &rhs, bool &converted);
+static bool IsBraceList(const ehs::Array<Token> &expr);
+static bool BraceListToCall(Compiler *compiler, Section *text, const Language *lang, ehs::Vector<LocalVar> &locals,
+	const ehs::Str_8 &className, const ehs::Array<Token> &list, ehs::Array<Token> &call);
+
+/* Fills the zeroed object dstName from expr. A temporary is handed over, and an object that has an owner is copied.
+   owns is false when dstName only shares the bytes of an object that another variable destroys. */
+static bool EmitFillObject(Compiler *compiler, Section *text, const Language *lang, ehs::Vector<LocalVar> &locals,
+	const ehs::Str_8 &dstName, const ehs::Str_8 &className, const ehs::Array<Token> &expr, bool *owns = nullptr)
+{
+	if (owns)
+		*owns = true;
+	if (IsBraceList(expr))
+	{
+		ehs::Array<Token> call;
+		return BraceListToCall(compiler, text, lang, locals, className, expr, call) &&
+			EmitFillObject(compiler, text, lang, locals, dstName, className, call, owns);
+	}
+	bool converted = false;
+	if (!EmitConvertClassRhs(compiler, text, lang, locals, className, expr, converted))
+		return false;
+	if (converted)
+		return EmitHandOver(compiler, text, lang, locals, dstName, ehs::Str_8(g_valueTemp));
+
 	bool named = false, moved = false;
 	ehs::Str_8 srcName;
 	if (!MaterializeClassPtr(compiler, text, lang, locals, expr, named, srcName, moved))
 		return false;
 	if (!named)
-	{
-		if (!SpillClassReceiver(compiler, text, locals, className, srcName))
-			return false;
-		moved = expr[expr.Size() - 1].GetValue() != "]";
-	}
+		return EmitHandOver(compiler, text, lang, locals, dstName, srcName);
+	if (owns)
+		*owns = moved || ClassHasCopyCtor(compiler, className);
 	return EmitClassTransfer(compiler, text, lang, locals, dstName, srcName, moved);
 }
 
@@ -14124,11 +15240,64 @@ static bool EmitArgCopyToRax(Compiler *compiler, Section *text, const Language *
 	EmitZeroLocal(text, objOff, size);
 	EmitLeaRaxLocal(text, objOff);
 	EmitStoreClassVptr(compiler, text, className);
-	if (!EmitFillObject(compiler, text, lang, locals, tmpName, className, ehs::Array<Token>(&arg[0], arg.Size())))
-		return false;
 	/* A plain copy of the bytes shares what the original owns, so only the original is destroyed. */
-	if (arg[0].GetValue() == "Mv" || ClassHasCopyCtor(compiler, className))
+	bool owns = false;
+	if (!EmitFillObject(compiler, text, lang, locals, tmpName, className, ehs::Array<Token>(&arg[0], arg.Size()),
+		&owns))
+		return false;
+	if (owns)
 		MarkClassTempLive(text, locals, tmpName);
+	EmitLeaRaxLocal(text, objOff);
+	return true;
+}
+
+/* cond ? a : b for objects. Both sides fill one temporary. */
+static bool EmitClassTernaryToRax(Compiler *compiler, Section *text, const Language *lang,
+	ehs::Vector<LocalVar> &locals, const ehs::Str_8 &typeName, const ehs::Array<Token> &cond,
+	const ehs::Array<Token> &thenE, const ehs::Array<Token> &elseE)
+{
+	Symbol *cls = FindClassByName(compiler, typeName);
+	if (!cls || !g_fnStackSizePtr)
+		return false;
+	const ehs::Str_8 className = cls->GetName();
+	const ehs::UInt_32 size = (ehs::UInt_32)(cls->GetSize() ? cls->GetSize() : 8);
+	ehs::UInt_32 &ss = *g_fnStackSizePtr;
+	ss += size;
+	while (ss % 8)
+		++ss;
+	const ehs::UInt_32 objOff = ss;
+	const ehs::Str_8 tmpName = ehs::Str_8("$ctmp") + ehs::Str_8::FromNum(g_classTempSeq++);
+	LocalVar obj;
+	obj.name = tmpName;
+	obj.typeName = className;
+	obj.offset = objOff;
+	obj.size = size;
+	locals.Push((LocalVar &&)obj);
+	if (!BeginClassTemp(compiler, text, locals, tmpName))
+		return false;
+	EmitZeroLocal(text, objOff, size);
+	EmitLeaRaxLocal(text, objOff);
+	EmitStoreClassVptr(compiler, text, className);
+
+	if (!CompileExpressionToRax(compiler, text, lang, locals, cond))
+		return false;
+	EmitRaxTruthyTest(text, InferExprVal(compiler, lang, locals, cond));
+	const ehs::UInt_64 elseJump = text->Size();
+	EmitJzRel32(text, 0);
+	bool owns = false;
+	if (!EmitFillObject(compiler, text, lang, locals, tmpName, className, thenE, &owns))
+		return false;
+	if (owns)
+		MarkClassTempLive(text, locals, tmpName);
+	const ehs::UInt_64 doneJump = text->Size();
+	EmitJmpRel32(text, 0);
+	PatchCondBrRel(text, elseJump, text->Size());
+	if (!EmitFillObject(compiler, text, lang, locals, tmpName, className, elseE, &owns))
+		return false;
+	if (owns)
+		MarkClassTempLive(text, locals, tmpName);
+	PatchJmpRel(text, doneJump, text->Size());
+	g_valueTemp = tmpName;
 	EmitLeaRaxLocal(text, objOff);
 	return true;
 }
@@ -14181,7 +15350,171 @@ bool CompileClassCtorToRax(Compiler *compiler, Section *text, const Language *la
 	else if (!EmitFinishClassConstruction(compiler, text, lang, locals, tmpName, cls->GetName(), false))
 		return false;
 	MarkClassTempLive(text, locals, tmpName);
+	g_valueTemp = tmpName;
 	return EmitObjectAddrToRax(compiler, text, locals, tmpName);
+}
+
+static bool BraceAt(const ehs::Array<Token> &line, ehs::UInt_64 at, const char *brace)
+{
+	return at < line.Size() && line[at].GetType() == TokenT::ENCAPSULATOR && line[at].GetValue() == brace;
+}
+
+/* The elements of { a, b, c }. A trailing comma is allowed. */
+static bool SplitBraceList(const ehs::Array<Token> &list, ehs::Vector<ehs::Array<Token>> &items)
+{
+	ehs::UInt_64 begin = 1;
+	ehs::SInt_64 depth = 0;
+	for (ehs::UInt_64 i = 0; i < list.Size(); ++i)
+	{
+		const bool plain = list[i].GetType() == TokenT::ENCAPSULATOR;
+		const ehs::Str_8 &v = list[i].GetValue();
+		if (plain && (v == "(" || v == "[" || v == "{"))
+		{
+			++depth;
+			continue;
+		}
+		const bool closes = plain && (v == ")" || v == "]" || v == "}") && --depth == 0;
+		if (!closes && !(depth == 1 && list[i].GetType() == TokenT::SEPARATOR && v == ","))
+			continue;
+		if (i > begin)
+			items.Push(ehs::Array<Token>(&list[begin], i - begin));
+		else if (!closes)
+			return false;
+		if (closes)
+			return i + 1 == list.Size();
+		begin = i + 1;
+	}
+	return false;
+}
+
+static bool IsBraceList(const ehs::Array<Token> &expr)
+{
+	return BraceAt(expr, 0, "{");
+}
+
+/* Element type of the constructor that takes a pointer and a count, which is the one that a list calls. */
+static ehs::Str_8 ListElementType(Compiler *compiler, const Language *lang, const ehs::Str_8 &className)
+{
+	const ehs::Array<Symbol> &symbols = *compiler->GetSymbols();
+	for (ehs::UInt_64 i = 0; i < symbols.Size(); ++i)
+	{
+		Symbol *sym = const_cast<Symbol *>(&symbols[i]);
+		if (sym->GetType() != SymbolType::CONSTRUCTOR || !CtorBelongsToClass(compiler, sym, className) ||
+			!ParamListAcceptsArgCount(sym->GetParams(), 2))
+			continue;
+		const SymbolParam &data = sym->GetParams()[0];
+		const SymbolParam &count = sym->GetParams()[1];
+		if (data.pointer && !data.move && !count.pointer && lang->GetPrimitive(count.typeName) &&
+			!TypeIsFloat(count.typeName) &&
+			(lang->GetPrimitive(data.typeName) || FindClassByName(compiler, data.typeName)))
+			return data.typeName;
+	}
+	return {};
+}
+
+/* Stores { a, b, c } in a hidden array and gives the arguments that build className from it: (&array[0], 3). */
+static bool EmitBraceListArgs(Compiler *compiler, Section *text, const Language *lang, ehs::Vector<LocalVar> &locals,
+	const ehs::Str_8 &className, const ehs::Array<Token> &list, ehs::Array<Token> &args)
+{
+	ehs::Vector<ehs::Array<Token>> items;
+	if (!g_fnStackSizePtr || !SplitBraceList(list, items))
+	{
+		LangErr("Invalid initializer list for " + className + ".");
+		return false;
+	}
+	args.Push(Token(TokenT::ENCAPSULATOR, ehs::Str_8("(")));
+	if (items.Size())
+	{
+		const ehs::Str_8 elem = ListElementType(compiler, lang, className);
+		if (!elem.Size())
+		{
+			LangErr("'" + className + "' needs a constructor that takes a pointer and a count to be built from a list.");
+			return false;
+		}
+		const Token array(TokenT::IDENTIFIER, ehs::Str_8("$list") + ehs::Str_8::FromNum(g_classTempSeq++));
+		const Token count(TokenT::NUMBER, ehs::Str_8::FromNum(items.Size()));
+		ehs::Array<Token> decl;
+		decl.Push(Token(TokenT::TYPE, elem));
+		decl.Push(array);
+		decl.Push(Token(TokenT::ENCAPSULATOR, ehs::Str_8("[")));
+		decl.Push(count);
+		decl.Push(Token(TokenT::ENCAPSULATOR, ehs::Str_8("]")));
+		if (!CompileStatement(compiler, text, lang, locals, *g_fnStackSizePtr, decl, g_stmtThisType))
+			return false;
+		for (ehs::UInt_64 i = 0; i < items.Size(); ++i)
+		{
+			ehs::Array<Token> store;
+			store.Push(array);
+			store.Push(Token(TokenT::ENCAPSULATOR, ehs::Str_8("[")));
+			store.Push(Token(TokenT::NUMBER, ehs::Str_8::FromNum(i)));
+			store.Push(Token(TokenT::ENCAPSULATOR, ehs::Str_8("]")));
+			store.Push(Token(TokenT::UNARY_OPERATOR, ehs::Str_8("=")));
+			for (ehs::UInt_64 t = 0; t < items[i].Size(); ++t)
+				store.Push(items[i][t]);
+			if (!CompileStatement(compiler, text, lang, locals, *g_fnStackSizePtr, store, g_stmtThisType))
+				return false;
+		}
+		args.Push(Token(TokenT::UNARY_OPERATOR, ehs::Str_8("&")));
+		args.Push(array);
+		args.Push(Token(TokenT::ENCAPSULATOR, ehs::Str_8("[")));
+		args.Push(Token(TokenT::NUMBER, ehs::Str_8("0")));
+		args.Push(Token(TokenT::ENCAPSULATOR, ehs::Str_8("]")));
+		args.Push(Token(TokenT::SEPARATOR, ehs::Str_8(",")));
+		args.Push(count);
+	}
+	args.Push(Token(TokenT::ENCAPSULATOR, ehs::Str_8(")")));
+	return true;
+}
+
+/* Replaces a list with the constructor call that it stands for. */
+static bool BraceListToCall(Compiler *compiler, Section *text, const Language *lang, ehs::Vector<LocalVar> &locals,
+	const ehs::Str_8 &className, const ehs::Array<Token> &list, ehs::Array<Token> &call)
+{
+	call.Push(Token(TokenT::IDENTIFIER, className));
+	return EmitBraceListArgs(compiler, text, lang, locals, className, list, call);
+}
+
+static bool g_convertingClassRhs = false;
+
+/* Build a class temporary when rhs is a convertible value, such as Str_8 s = "text". */
+static bool EmitConvertClassRhs(Compiler *compiler, Section *text, const Language *lang, ehs::Vector<LocalVar> &locals,
+	const ehs::Str_8 &className, const ehs::Array<Token> &rhs, bool &converted)
+{
+	converted = false;
+	if (g_convertingClassRhs)
+		return true;
+	if (rhs.Size() && rhs[0].GetType() == TokenT::KEYWORD && rhs[0].GetValue() == "Mv")
+		return true;
+
+	ehs::Str_8 yielded;
+	if (ExprYieldsClass(compiler, locals, rhs, yielded))
+	{
+		Symbol *got = FindClassByName(compiler, yielded);
+		Symbol *want = FindClassByName(compiler, className);
+		if (got && want && ClassIsOrDerivesFrom(compiler, got, want))
+			return true;
+	}
+
+	ehs::Vector<Token> arg;
+	for (ehs::UInt_64 i = 0; i < rhs.Size(); ++i)
+		arg.Push(rhs[i]);
+	if (!SelectConvertingCtor(compiler, lang, locals, className, arg))
+		return true;
+
+	ehs::Vector<ehs::Vector<Token>> ctorArgs;
+	ctorArgs.Push(arg);
+	ehs::Str_8 ctorName = SelectConstructorName(compiler, lang, locals, className, ctorArgs);
+	Symbol *ctor = ctorName.Size() ? FindCallableByName(compiler, ctorName) : nullptr;
+	if (!ctor || CtorIsCopy(compiler, ctor) || CtorIsMove(ctor))
+		return true;
+
+	g_convertingClassRhs = true;
+	const bool built = CompileClassCtorToRax(compiler, text, lang, locals, className, ctorArgs);
+	g_convertingClassRhs = false;
+	if (!built)
+		return false;
+	converted = true;
+	return true;
 }
 
 bool EmitClassInit(Compiler *compiler, Section *text, const Language *lang, ehs::Vector<LocalVar> &locals,
@@ -14206,48 +15539,217 @@ bool EmitClassInit(Compiler *compiler, Section *text, const Language *lang, ehs:
 	EmitLeaRaxLocal(text, stackSize);
 	EmitStoreClassVptr(compiler, text, cls->GetName());
 
-	bool named = false, moved = false;
-	ehs::Str_8 srcName;
-	if (!MaterializeClassPtr(compiler, text, lang, locals, rhs, named, srcName, moved))
-		return false;
+	return EmitFillObject(compiler, text, lang, locals, objName, cls->GetName(), rhs);
+}
 
-	if ((named && !moved) || (!moved && ClassIndexExpr(compiler, locals, rhs)))
+/* A call, a conversion or an operator gives a new object. A name, a member, an element or a reference has an owner. */
+static bool ExprBuildsObject(Compiler *compiler, const Language *lang, ehs::Vector<LocalVar> &locals,
+	ehs::Array<Token> expr)
+{
+	while (UnwrapScoreParens(expr))
 	{
-		if (!named)
-		{
-			ehs::UInt_32 srcSpill = AllocFrameSlots(1);
-			if (!srcSpill)
-				return false;
-			EmitStoreLocalFromRax(text, srcSpill, 8);
-			srcName = ehs::Str_8("$ctmp") + ehs::Str_8::FromNum(g_classTempSeq++);
-			LocalVar tmp;
-			tmp.name = srcName;
-			tmp.typeName = cls->GetName();
-			tmp.offset = srcSpill;
-			tmp.size = 8;
-			tmp.isPtr = true;
-			locals.Push((LocalVar &&)tmp);
-		}
-		return EmitClassTransfer(compiler, text, lang, locals, objName, srcName, false);
 	}
-
-	if (named && moved)
-		return EmitClassTransfer(compiler, text, lang, locals, objName, srcName, true);
-
-	/* Temporary: rax holds source pointer. Spill and move. */
-	ehs::UInt_32 srcSpill = AllocFrameSlots(1);
-	if (!srcSpill)
+	if (!expr.Size() || expr[0].GetValue() == "Mv")
 		return false;
-	EmitStoreLocalFromRax(text, srcSpill, 8);
-	ehs::Str_8 tmpName = ehs::Str_8("$ctmp") + ehs::Str_8::FromNum(g_classTempSeq++);
-	LocalVar tmp;
-	tmp.name = tmpName;
-	tmp.typeName = cls->GetName();
-	tmp.offset = srcSpill;
-	tmp.size = 8;
-	tmp.isPtr = true;
-	locals.Push((LocalVar &&)tmp);
-	return EmitClassTransfer(compiler, text, lang, locals, objName, tmpName, true);
+	PathType path;
+	if (PathTypeOf(compiler, lang, locals, expr, path))
+		return path.built;
+	ehs::Str_8 className;
+	if (ClassMemberPath(compiler, locals, expr, className))
+		return false;
+	return true;
+}
+
+/* Jumps when the locals at a and b hold the same address. The caller patches the jump. */
+static ehs::UInt_64 EmitJumpIfSame(Section *text, ehs::UInt_32 a, ehs::UInt_32 b)
+{
+	EmitLoadLocalToStoreReg(text, a);
+	EmitLoadLocalRax64(text, b);
+	if (EmitIsAArch64())
+		A64_EmitInsn(text, 0xEB01001F); // cmp x0, x1
+	else
+	{
+		EmitU8(text, 0x48); EmitU8(text, 0x39); EmitU8(text, 0xC8); // cmp rax, rcx
+	}
+	const ehs::UInt_64 at = text->Size();
+	EmitJeRel32(text, 0);
+	return at;
+}
+
+static bool ClassHasVptr(Compiler *compiler, const ehs::Str_8 &className)
+{
+	Symbol *cls = FindClassByName(compiler, className);
+	return cls && compiler->GetSymbol(SymbolType::VARIABLE, VTableSymbolName(cls->GetName())) != nullptr;
+}
+
+/* Replaces the value of the object dstName. fill builds the new value in the emptied object. dstName can be the base
+   of a larger object, so only its own part is destroyed, and it keeps its vtable. */
+template <typename Fill>
+static bool EmitReplaceObject(Compiler *compiler, Section *text, ehs::Vector<LocalVar> &locals,
+	const ehs::Str_8 &dstName, bool fillZeroed, Fill fill)
+{
+	LocalVar *dst = FindLocal(locals, dstName);
+	Symbol *cls = dst ? FindClassByName(compiler, dst->typeName) : nullptr;
+	if (!cls)
+		return false;
+	const ehs::Str_8 className = cls->GetName();
+	const ehs::UInt_32 size = (ehs::UInt_32)cls->GetSize();
+	const bool hasVptr = ClassHasVptr(compiler, className);
+	ehs::UInt_32 addrOff = 0;
+	if (!SpillObjectAddr(compiler, text, locals, dstName, addrOff))
+		return false;
+	const ehs::UInt_32 vptrOff = hasVptr ? AllocFrameSlots(1) : 0;
+	if (vptrOff)
+	{
+		EmitLoadLocalRax64(text, addrOff);
+		EmitLoadRaxDisp(text, 8);
+		EmitStoreLocalFromRax(text, vptrOff, 8);
+	}
+	Symbol *dtor = FindDestructor(compiler, className);
+	const ehs::Str_8 dtorName = dtor ? dtor->GetName() : ehs::Str_8();
+	if (dtorName.Size() && !EmitCallDestructorPtr(compiler, text, dtorName, addrOff))
+		return false;
+	if (fillZeroed)
+		EmitZeroObject(text, addrOff, size);
+	if (!fill())
+		return false;
+	if (vptrOff)
+	{
+		EmitLoadLocalToStoreReg(text, vptrOff);
+		EmitLoadLocalRax64(text, addrOff);
+		EmitStoreRcxAtRax(text, 8);
+	}
+	return true;
+}
+
+/* dst = src for two objects of one class that both stay in use. */
+static bool EmitClassCopyAssign(Compiler *compiler, Section *text, const Language *lang, ehs::Vector<LocalVar> &locals,
+	const ehs::Str_8 &dstName, const ehs::Str_8 &srcName)
+{
+	LocalVar *dst = FindLocal(locals, dstName);
+	Symbol *cls = dst ? FindClassByName(compiler, dst->typeName) : nullptr;
+	if (!cls)
+		return false;
+	const ehs::Str_8 className = cls->GetName();
+	if (Symbol *op = FindCopyAssign(compiler, className))
+	{
+		if (!CheckSymbolAccess(compiler, op))
+			return false;
+		ehs::Vector<ehs::Vector<Token>> args;
+		ehs::Vector<Token> thisArg, srcArg;
+		thisArg.Push(Token(TokenT::IDENTIFIER, dstName));
+		srcArg.Push(Token(TokenT::IDENTIFIER, srcName));
+		args.Push((ehs::Vector<Token> &&)thisArg);
+		args.Push((ehs::Vector<Token> &&)srcArg);
+		return EmitVirtualInstanceCall(compiler, text, lang, locals, dstName, className, op, args);
+	}
+	if (RejectBlockedCopy(compiler, lang, className))
+		return false;
+	/* An object that is assigned to itself keeps its value. */
+	ehs::UInt_32 dstOff = 0, srcOff = 0;
+	if (!SpillObjectAddr(compiler, text, locals, dstName, dstOff) ||
+		!SpillObjectAddr(compiler, text, locals, srcName, srcOff))
+		return false;
+	const ehs::UInt_64 sameAt = EmitJumpIfSame(text, dstOff, srcOff);
+	if (!EmitReplaceObject(compiler, text, locals, dstName, ClassHasCopyCtor(compiler, className), [&]()
+		{ return EmitClassTransfer(compiler, text, lang, locals, dstName, srcName, false); }))
+		return false;
+	PatchCondBrRel(text, sameAt, text->Size());
+	return true;
+}
+
+/* The body of the copy constructor or copy '=' that the compiler writes. thisOff and srcOff hold the addresses. */
+static bool EmitImplicitCopyBody(Compiler *compiler, Section *text, const Language *lang,
+	ehs::Vector<LocalVar> &locals, const ehs::Str_8 &className, ehs::UInt_32 thisOff, ehs::UInt_32 srcOff, bool assign)
+{
+	Symbol *cls = FindClassByName(compiler, className);
+	if (!cls)
+		return false;
+	const ehs::UInt_32 size = (ehs::UInt_32)cls->GetSize();
+	const ehs::UInt_32 vptrSize = ClassHasVptr(compiler, className) ? 8 : 0;
+	ehs::UInt_64 sameAt = 0;
+	if (assign)
+		sameAt = EmitJumpIfSame(text, thisOff, srcOff);
+
+	auto spillAt = [&](ehs::UInt_32 objOff, ehs::UInt_32 offset)
+	{
+		const ehs::UInt_32 spill = AllocFrameSlots(1);
+		EmitLoadLocalRax64(text, objOff);
+		if (offset)
+			EmitAddRaxImm(text, offset);
+		EmitStoreLocalFromRax(text, spill, 8);
+		return spill;
+	};
+	auto copyPlain = [&](ehs::UInt_32 from, ehs::UInt_32 to)
+	{
+		if (from >= to)
+			return;
+		const ehs::UInt_32 dst = spillAt(thisOff, from);
+		const ehs::UInt_32 src = spillAt(srcOff, from);
+		EmitCopyBytes(text, dst, src, to - from);
+	};
+	auto bind = [&](const ehs::Str_8 &typeName, ehs::UInt_32 offset)
+	{
+		LocalVar tmp;
+		tmp.name = ehs::Str_8("$sub") + ehs::Str_8::FromNum(g_classTempSeq++);
+		tmp.typeName = typeName;
+		tmp.offset = offset;
+		tmp.size = 8;
+		tmp.isPtr = true;
+		const ehs::Str_8 name = tmp.name;
+		locals.Push((LocalVar &&)tmp);
+		return name;
+	};
+
+	ehs::Vector<SubObject> subs;
+	CollectSubObjects(compiler, lang, className, subs);
+	ehs::UInt_32 cursor = vptrSize;
+	for (ehs::UInt_64 i = 0; i < subs.Size(); ++i)
+	{
+		const SubObject &sub = subs[i];
+		const bool own = ClassHasCopyCtor(compiler, sub.className) ||
+			(assign && (FindCopyAssign(compiler, sub.className) || FindDestructor(compiler, sub.className)));
+		if (!own)
+			continue;
+		copyPlain(cursor, sub.offset);
+		cursor = sub.offset + sub.elemSize * (ehs::UInt_32)(sub.count ? sub.count : 1);
+		const ehs::UInt_32 src = spillAt(srcOff, sub.offset);
+		const ehs::Str_8 srcName = bind(sub.className, src);
+		auto copyOne = [&](ehs::UInt_32 dst)
+		{
+			const ehs::Str_8 dstName = bind(sub.className, dst);
+			if (assign)
+				return EmitClassCopyAssign(compiler, text, lang, locals, dstName, srcName);
+			EmitZeroObject(text, dst, sub.elemSize);
+			return EmitClassTransfer(compiler, text, lang, locals, dstName, srcName, false);
+		};
+		const ehs::UInt_32 dst = spillAt(thisOff, sub.offset);
+		if (!sub.count)
+		{
+			if (!copyOne(dst))
+				return false;
+			continue;
+		}
+		if (!EmitForEachElement(text, dst, sub.count, sub.elemSize, false, [&](ehs::UInt_32 elem)
+			{
+				if (!copyOne(elem))
+					return false;
+				EmitLoadLocalRax64(text, src);
+				EmitAddRaxImm(text, sub.elemSize);
+				EmitStoreLocalFromRax(text, src, 8);
+				return true;
+			}))
+			return false;
+	}
+	copyPlain(cursor, size);
+	if (!assign)
+	{
+		EmitLoadLocalRax64(text, thisOff);
+		EmitStoreClassVptr(compiler, text, className);
+	}
+	else
+		PatchCondBrRel(text, sameAt, text->Size());
+	return true;
 }
 
 bool EmitClassAssign(Compiler *compiler, Section *text, const Language *lang, ehs::Vector<LocalVar> &locals,
@@ -14257,147 +15759,103 @@ bool EmitClassAssign(Compiler *compiler, Section *text, const Language *lang, eh
 	if (!dst)
 		BindGlobalClassReceiver(compiler, text, locals, dstName);
 	dst = FindLocal(locals, dstName);
-	if (!dst)
+	if (!dst || !rhs.Size())
 		return false;
 	if (LocalPointeeIsConst(dst) && !g_inConstructor)
 		return RejectPointeeWrite(dstName);
-	ehs::Str_8 memberClass;
-	if (ClassMemberPath(compiler, locals, rhs, memberClass))
-	{
-		ehs::Str_8 srcName;
-		if (!BindClassMemberPath(compiler, text, lang, locals, rhs, srcName, memberClass))
-			return false;
-		ehs::Array<Token> bound;
-		bound.Push(Token(TokenT::UNARY_OPERATOR, ehs::Str_8("*")));
-		bound.Push(Token(TokenT::IDENTIFIER, srcName));
-		return EmitClassAssign(compiler, text, lang, locals, dstName, bound);
-	}
 	ehs::Str_8 className = dst->typeName;
-	bool wantMove = rhs.Size() && rhs[0].GetType() == TokenT::KEYWORD && rhs[0].GetValue() == "Mv";
-	bool named = false;
-	if (rhs.Size() == 1 && rhs[0].GetType() == TokenT::IDENTIFIER)
+	if (IsBraceList(rhs))
 	{
-		LocalVar *srcLocal = FindLocal(locals, rhs[0].GetValue());
-		if (srcLocal && LocalIsClassObject(compiler, srcLocal))
-			named = true;
-		else if (GlobalIsClassObject(compiler, FindGlobalVariable(compiler, rhs[0].GetValue())))
-			named = true;
-	}
-	else if (rhs.Size() == 2 && rhs[0].GetValue() == "*" && rhs[1].GetType() == TokenT::IDENTIFIER)
-	{
-		LocalVar *srcPtr = FindLocal(locals, rhs[1].GetValue());
-		if (LocalIsClassPointer(compiler, srcPtr))
-			named = true;
-	}
-	bool copySrc = named || ClassIndexExpr(compiler, locals, rhs);
-
-	if (!wantMove && copySrc && ClassHasUserMove(compiler, className) && !ClassHasUserCopy(compiler, className) &&
-		!FindClassOperator(compiler, className, ehs::Str_8("="), false))
-	{
-		LangErr("Cannot copy-assign " + className + "; the class defines a move and no copy.");
-		return false;
+		ehs::Array<Token> call;
+		return BraceListToCall(compiler, text, lang, locals, className, rhs, call) &&
+			EmitClassAssign(compiler, text, lang, locals, dstName, call);
 	}
 
-	Symbol *op = FindClassOperator(compiler, className, ehs::Str_8("="), wantMove || !copySrc);
-	if (!op && (wantMove || !copySrc))
-		op = FindClassOperator(compiler, className, ehs::Str_8("="), true);
-	if (!op && copySrc)
-		op = FindClassOperator(compiler, className, ehs::Str_8("="), false);
+	const bool given = rhs[0].GetValue() == "Mv" || ExprBuildsObject(compiler, lang, locals, rhs);
+	const ehs::UInt_64 at = rhs[0].GetValue() == "Mv" ? 1 : 0;
+	ehs::Array<Token> value(rhs.Size() > at ? &rhs[at] : nullptr, rhs.Size() - at);
+	ehs::Str_8 valueClass;
+	const bool sameClass = ExprYieldsClass(compiler, locals, value, valueClass) &&
+		ClassIsOrDerivesFrom(compiler, FindClassByName(compiler, valueClass), FindClassByName(compiler, className));
 
-	if (!op && FindDestructor(compiler, className))
+	auto callAssign = [&](Symbol *op, const ehs::Array<Token> &arg)
 	{
-		bool same = named && rhs.Size() && rhs[0].GetValue() == dstName;
-		if (!same && !EmitCallDestructorLocal(compiler, text, locals, dst))
+		if (!CheckSymbolAccess(compiler, op))
 			return false;
-		dst = FindLocal(locals, dstName);
-		if (!dst)
-			return false;
-	}
-
-	if (op)
-	{
-		ehs::Str_8 opName = op->GetName();
-		ehs::Vector<ehs::Vector<Token>> callArgs;
-		ehs::Vector<Token> thisArg;
+		ehs::Vector<ehs::Vector<Token>> args;
+		ehs::Vector<Token> thisArg, srcArg;
 		thisArg.Push(Token(TokenT::IDENTIFIER, dstName));
-		callArgs.Push((ehs::Vector<Token> &&)thisArg);
-		ehs::Vector<Token> srcArg;
-		ehs::Str_8 yielded;
-		bool rhsClass = ExprYieldsClass(compiler, locals, rhs, yielded);
-		if (!rhsClass && rhs.Size() == 1 && rhs[0].GetType() == TokenT::IDENTIFIER)
-		{
-			LocalVar *srcLocal = FindLocal(locals, rhs[0].GetValue());
-			if (LocalIsClassObject(compiler, srcLocal))
-				rhsClass = true;
-			else if (GlobalIsClassObject(compiler, FindGlobalVariable(compiler, rhs[0].GetValue())))
-				rhsClass = true;
-		}
-		if (!rhsClass)
-		{
-			ehs::Vector<ehs::Vector<Token>> ctorArgs;
-			ehs::Vector<Token> one;
-			for (ehs::UInt_64 i = 0; i < rhs.Size(); ++i)
-				one.Push(rhs[i]);
-			ctorArgs.Push((ehs::Vector<Token> &&)one);
-			if (!CompileClassCtorToRax(compiler, text, lang, locals, className, ctorArgs))
-				return false;
-			ehs::UInt_32 srcSpill = AllocFrameSlots(1);
-			if (!srcSpill)
-				return false;
-			EmitStoreLocalFromRax(text, srcSpill, 8);
-			ehs::Str_8 tmpName = ehs::Str_8("$ctmp") + ehs::Str_8::FromNum(g_classTempSeq++);
-			LocalVar tmp;
-			tmp.name = tmpName;
-			tmp.typeName = className;
-			tmp.offset = srcSpill;
-			tmp.size = 8;
-			tmp.isPtr = true;
-			locals.Push((LocalVar &&)tmp);
-			srcArg.Push(Token(TokenT::IDENTIFIER, tmpName));
-		}
-		else
-		{
-			for (ehs::UInt_64 i = 0; i < rhs.Size(); ++i)
-				srcArg.Push(rhs[i]);
-		}
-		callArgs.Push((ehs::Vector<Token> &&)srcArg);
-		op = FindCallableByName(compiler, opName);
-		return EmitVirtualInstanceCall(compiler, text, lang, locals, dstName, className, op, callArgs);
+		for (ehs::UInt_64 i = 0; i < arg.Size(); ++i)
+			srcArg.Push(arg[i]);
+		args.Push((ehs::Vector<Token> &&)thisArg);
+		args.Push((ehs::Vector<Token> &&)srcArg);
+		return EmitVirtualInstanceCall(compiler, text, lang, locals, dstName, className, op, args);
+	};
+	/* An object of its own that nothing else uses is moved in. */
+	auto handOver = [&](const ehs::Str_8 &srcName)
+	{
+		return EmitReplaceObject(compiler, text, locals, dstName, true, [&]()
+			{ return EmitHandOver(compiler, text, lang, locals, dstName, srcName); });
+	};
+
+	if (sameClass)
+	{
+		if (given)
+			if (Symbol *op = FindMoveAssign(compiler, className))
+				return callAssign(op, rhs);
+		bool isNamed = false, moved = false;
+		ehs::Str_8 srcName;
+		/* The new value is complete before the old one is destroyed, since it can use the old one. */
+		if (!MaterializeClassPtr(compiler, text, lang, locals, rhs, isNamed, srcName, moved))
+			return false;
+		if (!isNamed)
+			return handOver(srcName);
+		if (!moved)
+			return EmitClassCopyAssign(compiler, text, lang, locals, dstName, srcName);
+		ehs::UInt_32 dstOff = 0, srcOff = 0;
+		if (!SpillObjectAddr(compiler, text, locals, dstName, dstOff) ||
+			!SpillObjectAddr(compiler, text, locals, srcName, srcOff))
+			return false;
+		const ehs::UInt_64 sameAt = EmitJumpIfSame(text, dstOff, srcOff);
+		if (!EmitReplaceObject(compiler, text, locals, dstName, true, [&]()
+			{ return EmitClassTransfer(compiler, text, lang, locals, dstName, srcName, true); }))
+			return false;
+		PatchCondBrRel(text, sameAt, text->Size());
+		return true;
 	}
 
-	bool isNamed = false, moved = false;
-	ehs::Str_8 srcName;
-	if (!MaterializeClassPtr(compiler, text, lang, locals, rhs, isNamed, srcName, moved))
+	/* '=' for this kind of value comes first. Otherwise a constructor turns the value into an object. */
+	bool fits = false;
+	Symbol *op = ClassOperatorFor(compiler, lang, locals, className, ehs::Str_8("="), rhs, &fits);
+	if (op && fits)
+		return callAssign(op, rhs);
+	bool converted = false;
+	if (!EmitConvertClassRhs(compiler, text, lang, locals, className, value, converted))
 		return false;
-	if (isNamed && !moved)
-		return EmitClassTransfer(compiler, text, lang, locals, dstName, srcName, false);
-	if (isNamed && moved)
-		return EmitClassTransfer(compiler, text, lang, locals, dstName, srcName, true);
-
-	ehs::UInt_32 srcSpill = AllocFrameSlots(1);
-	EmitStoreLocalFromRax(text, srcSpill, 8);
-	ehs::Str_8 tmpName = ehs::Str_8("$ctmp") + ehs::Str_8::FromNum(g_classTempSeq++);
-	LocalVar tmp;
-	tmp.name = tmpName;
-	tmp.typeName = className;
-	tmp.offset = srcSpill;
-	tmp.size = 8;
-	tmp.isPtr = true;
-	locals.Push((LocalVar &&)tmp);
-	return EmitClassTransfer(compiler, text, lang, locals, dstName, tmpName, true);
+	if (!converted)
+	{
+		ehs::Vector<ehs::Vector<Token>> ctorArgs;
+		ehs::Vector<Token> arg;
+		for (ehs::UInt_64 i = 0; i < value.Size(); ++i)
+			arg.Push(value[i]);
+		ctorArgs.Push((ehs::Vector<Token> &&)arg);
+		if (!CompileClassCtorToRax(compiler, text, lang, locals, className, ctorArgs))
+			return false;
+	}
+	const ehs::Str_8 built = g_valueTemp;
+	if (Symbol *move = FindMoveAssign(compiler, className))
+	{
+		ehs::Array<Token> arg;
+		arg.Push(Token(TokenT::KEYWORD, ehs::Str_8("Mv")));
+		arg.Push(Token(TokenT::IDENTIFIER, built));
+		return callAssign(move, arg);
+	}
+	return handOver(built);
 }
 
 bool ClassHasCopyCtor(Compiler *compiler, const ehs::Str_8 &className)
 {
-	const ehs::Array<Symbol> *symbols = compiler->GetSymbols();
-	for (ehs::UInt_64 i = 0; symbols && i < symbols->Size(); ++i)
-	{
-		Symbol *sym = &(*symbols)[i];
-		if (sym->GetType() == SymbolType::CONSTRUCTOR && CtorIsCopy(compiler, sym) &&
-			CtorBelongsToClass(compiler, sym, className))
-			return true;
-	}
-	return false;
+	return FindCopyCtor(compiler, className) != nullptr;
 }
 
 bool EmitClassReturn(Compiler *compiler, Section *text, const Language *lang, ehs::Vector<LocalVar> &locals,
@@ -14406,34 +15864,34 @@ bool EmitClassReturn(Compiler *compiler, Section *text, const Language *lang, eh
 	if (!g_fnClassRetOff)
 		return false;
 	ehs::Array<Token> rhs(&line[1], line.Size() - 1);
+	if (IsBraceList(rhs))
+	{
+		ehs::Array<Token> result;
+		result.Push(line[0]);
+		return BraceListToCall(compiler, text, lang, locals, g_fnRetType, rhs, result) &&
+			EmitClassReturn(compiler, text, lang, locals, result);
+	}
+	bool converted = false;
+	if (!EmitConvertClassRhs(compiler, text, lang, locals, g_fnRetType, rhs, converted))
+		return false;
+	const ehs::Str_8 dst("$ret");
+	if (!FindLocal(locals, dst))
+		return false;
+	if (converted)
+		return EmitHandOver(compiler, text, lang, locals, dst, ehs::Str_8(g_valueTemp));
+
 	bool named = false, moved = false;
 	ehs::Str_8 srcName;
 	if (!MaterializeClassPtr(compiler, text, lang, locals, rhs, named, srcName, moved))
 		return false;
-	if (!named)
-	{
-		ehs::UInt_32 srcSpill = AllocFrameSlots(1);
-		EmitStoreLocalFromRax(text, srcSpill, 8);
-		srcName = ehs::Str_8("$ctmp") + ehs::Str_8::FromNum(g_classTempSeq++);
-		LocalVar tmp;
-		tmp.name = srcName;
-		tmp.typeName = g_fnRetType;
-		tmp.offset = srcSpill;
-		tmp.size = 8;
-		tmp.isPtr = true;
-		locals.Push((LocalVar &&)tmp);
-		moved = true;
-		named = true;
-	}
-	ehs::Str_8 dst = ehs::Str_8("$ret");
-	LocalVar *ret = FindLocal(locals, dst);
-	if (!ret)
-		return false;
-	/* $ret is a pointer to the caller buffer. Transfer through a pointer local. Only an object this
-	   function owns may be emptied. A member, a parameter, or *ptr is copied. */
 	LocalVar *src = FindLocal(locals, srcName);
-	const bool borrowed = !moved && src && src->isPtr;
-	const bool copy = borrowed && (ClassHasCopyCtor(compiler, g_fnRetType) ||
+	if (!src)
+		return false;
+	/* The function ends here, so its own objects are handed to the caller like a temporary. A member, a parameter,
+	   or *ptr has another owner and is copied. */
+	if (!src->isPtr && !src->isStatic)
+		return EmitHandOver(compiler, text, lang, locals, dst, srcName);
+	const bool copy = !moved && (ClassHasCopyCtor(compiler, g_fnRetType) ||
 		(!FindDestructor(compiler, g_fnRetType) && !ClassHasUserMove(compiler, g_fnRetType)));
 	return EmitClassTransfer(compiler, text, lang, locals, dst, srcName, !copy);
 }
@@ -15023,7 +16481,7 @@ bool EmitResolvedCall(Compiler *compiler, Section *text, const Language *lang, e
 }
 
 bool TryCompileMethodCall(Compiler *compiler, Section *text, const Language *lang, ehs::Vector<LocalVar> &locals,
-	const ehs::Array<Token> &expr, bool *recognized)
+	const ehs::Array<Token> &expr, bool *recognized, ehs::Str_8 *called)
 {
 	if (recognized)
 		*recognized = false;
@@ -15056,7 +16514,7 @@ bool TryCompileMethodCall(Compiler *compiler, Section *text, const Language *lan
 			rewritten.Push(Token(TokenT::IDENTIFIER, objName));
 			for (ehs::UInt_64 i = callOpen - 2; i < expr.Size(); ++i)
 				rewritten.Push(expr[i]);
-			if (TryCompileMethodCall(compiler, text, lang, locals, rewritten, recognized))
+			if (TryCompileMethodCall(compiler, text, lang, locals, rewritten, recognized, called))
 				return true;
 			if (recognized && !*recognized)
 			{
@@ -15086,7 +16544,7 @@ bool TryCompileMethodCall(Compiler *compiler, Section *text, const Language *lan
 			rewritten.Push(expr[close + 1]);
 			for (ehs::UInt_64 i = close + 2; i < expr.Size(); ++i)
 				rewritten.Push(expr[i]);
-			return TryCompileMethodCall(compiler, text, lang, locals, rewritten, recognized);
+			return TryCompileMethodCall(compiler, text, lang, locals, rewritten, recognized, called);
 		}
 	}
 
@@ -15130,6 +16588,8 @@ bool TryCompileMethodCall(Compiler *compiler, Section *text, const Language *lan
 		return false;
 	}
 	ehs::Str_8 methodName = method->GetName();
+	if (called)
+		*called = methodName;
 	ehs::Vector<ehs::Vector<Token>> callArgs;
 	ehs::Vector<Token> thisArg;
 	thisArg.Push(Token(TokenT::IDENTIFIER, expr[0].GetValue()));
@@ -15146,32 +16606,21 @@ bool TryCompileClassBinary(Compiler *compiler, Section *text, const Language *la
 	ehs::Str_8 objName;
 	ehs::Str_8 className;
 	const bool named = ClassConvSource(compiler, locals, lhs, objName, className);
-	/* A call or another operator result: a.Copy() + b, a + b + c. */
-	if (!named && (!lhs.Size() || lhs[lhs.Size() - 1].GetValue() == "]" ||
-		!ExprYieldsClass(compiler, locals, lhs, className)))
+	/* A field, an element, a call, or another operator result: a.b + c, a[1] + b, a.Copy() + b, a + b + c. */
+	if (!named && (!lhs.Size() || !ExprYieldsClass(compiler, locals, lhs, className)))
 		return false;
 	if (!FindClassByName(compiler, className))
 		return false;
-	Symbol *method = FindClassOperator(compiler, className, op, false);
-	if (!method)
+	bool fits = false;
+	Symbol *method = ClassOperatorFor(compiler, lang, locals, className, op, rhs, &fits);
+	if (!method || (!fits && FindFreeOperatorFor(compiler, locals, lhs, rhs, op, &className)))
 		return false;
 	ehs::Str_8 methodName = method->GetName();
 	if (!named)
 	{
-		if (!CompileExpressionToRax(compiler, text, lang, locals, lhs))
+		bool owned = false, moved = false;
+		if (!MaterializeClassPtr(compiler, text, lang, locals, lhs, owned, objName, moved))
 			return false;
-		ehs::UInt_32 spill = AllocFrameSlots(1);
-		if (!spill)
-			return false;
-		EmitStoreLocalFromRax(text, spill, 8);
-		objName = ehs::Str_8("$cbin") + ehs::Str_8::FromNum(g_classTempSeq++);
-		LocalVar tmp;
-		tmp.name = objName;
-		tmp.typeName = className;
-		tmp.offset = spill;
-		tmp.size = 8;
-		tmp.isPtr = true;
-		locals.Push((LocalVar &&)tmp);
 	}
 	ehs::Vector<ehs::Vector<Token>> callArgs;
 	ehs::Vector<Token> thisArg;
@@ -15384,10 +16833,13 @@ bool EmitClassCompoundAssign(Compiler *compiler, Section *text, const Language *
 		return RejectPointeeWrite(recvName);
 	if (recvName == "this" && g_thisConst && !g_inConstructor)
 		return RejectConstWrite(ehs::Str_8("this"));
-	Symbol *method = FindClassOperator(compiler, className, op, false);
+	Symbol *method = ClassOperatorFor(compiler, lang, locals, className, op, rhs);
 	if (!method)
 	{
-		LangErr("Class '" + className + "' has no " + op + " operator.");
+		if (FindClassOperator(compiler, className, op, false))
+			LangErr("Class '" + className + "' has no " + op + " operator that takes the number '" + PathText(rhs) + "'.");
+		else
+			LangErr("Class '" + className + "' has no " + op + " operator.");
 		return false;
 	}
 	if (!CheckSymbolAccess(compiler, method))
@@ -15769,7 +17221,7 @@ bool EmitDestroyClassLocals(Compiler *compiler, Section *text, ehs::Vector<Local
 	for (ehs::UInt_64 i = locals.Size(); i > keepCount; --i)
 	{
 		LocalVar *local = &locals[i - 1];
-		if (local->isStatic || local->isPtr)
+		if (local->isStatic || local->isPtr || local->handedOver)
 			continue;
 		if (TypeNameIsArray(local->typeName) && LocalIsClassArray(compiler, local))
 		{
@@ -16427,6 +17879,27 @@ bool ParseCallRhs(Compiler *compiler, const ehs::Array<Token> &line, ehs::UInt_6
 	return MatchCallParens(line, open, close) && close + 1 == line.Size();
 }
 
+/* object.Method(...) from start to the end of the line. */
+static bool IsMethodCallRhs(const ehs::Array<Token> &line, ehs::UInt_64 start)
+{
+	ehs::UInt_64 open = 0;
+	return start + 4 < line.Size() && line[line.Size() - 1].GetValue() == ")" && OpenOfLastBracket(line, open) &&
+		open >= start + 3 && line[open - 1].GetType() == TokenT::IDENTIFIER &&
+		(line[open - 2].GetValue() == "." || line[open - 2].GetValue() == "->");
+}
+
+static bool EmitMultiMethodCall(Compiler *compiler, Section *text, const Language *lang, ehs::Vector<LocalVar> &locals,
+	const ehs::Array<Token> &line, ehs::UInt_64 start, ehs::Str_8 &fnName)
+{
+	const ehs::Array<Token> call(&line[start], line.Size() - start);
+	bool recognized = false;
+	if (TryCompileMethodCall(compiler, text, lang, locals, call, &recognized, &fnName))
+		return true;
+	if (!recognized)
+		LangErr("No method matches '" + PathText(call) + "'.");
+	return false;
+}
+
 Symbol *ResolveCallSymbol(Compiler *compiler, const ehs::Str_8 &callName)
 {
 	return FindFunctionByCallName(compiler, callName);
@@ -16491,20 +17964,23 @@ bool CompileMultiAssign(Compiler *compiler, Section *text, const Language *lang,
 
 	ehs::Str_8 callName;
 	ehs::UInt_64 open = 0, close = 0;
-	if (!ParseCallRhs(compiler, line, eqAt + 1, callName, open, close))
+	ehs::Vector<ehs::Vector<Token>> args;
+	const bool method = !ParseCallRhs(compiler, line, eqAt + 1, callName, open, close);
+	if (!method)
+	{
+		CollectCallArgs(line, open, close, args);
+		Symbol *fn = ResolveFunctionOverload(compiler, lang, locals, callName, args);
+		if (!fn)
+			return false;
+		if (FnRetCount(fn) != dests.Size())
+		{
+			LangErr("Multi-value assignment count does not match " + callName);
+			return false;
+		}
+	}
+	else if (!IsMethodCallRhs(line, eqAt + 1))
 	{
 		LangErr("Multi-value assignment needs a function call on the right.");
-		return false;
-	}
-	ehs::Vector<ehs::Vector<Token>> callArgs;
-	CollectCallArgs(line, open, close, callArgs);
-	Symbol *fn = ResolveFunctionOverload(compiler, lang, locals, callName, callArgs);
-	if (!fn)
-		return false;
-	ehs::UInt_64 retCount = FnRetCount(fn);
-	if (retCount != dests.Size())
-	{
-		LangErr("Multi-value assignment count does not match " + callName);
 		return false;
 	}
 
@@ -16529,27 +18005,47 @@ bool CompileMultiAssign(Compiler *compiler, Section *text, const Language *lang,
 		locals.Push((LocalVar &&)lv);
 	}
 
-	ehs::UInt_8 maxRet = MaxRetRegs();
-	ehs::UInt_64 overflow = (FnCustomMulti(fn) && retCount > maxRet) ? (retCount - maxRet) : 0;
-	ehs::UInt_32 before = stackSize;
-	ehs::Vector<ehs::Vector<Token>> args;
-	CollectCallArgs(line, open, close, args);
-	if (!EmitResolvedCall(compiler, text, lang, locals, callName, fn, args))
-		return false;
-	/* EmitFunctionCall may grow the frame for its own overflow buffer. */
-	ehs::UInt_32 callBufOff = 0;
-	if (overflow)
-		callBufOff = stackSize;
+	ehs::Str_8 fnName;
+	if (method)
+	{
+		if (!EmitMultiMethodCall(compiler, text, lang, locals, line, eqAt + 1, fnName))
+			return false;
+		if (FnRetCount(FindCallableByName(compiler, fnName)) != dests.Size())
+		{
+			LangErr("Multi-value assignment count does not match " + CallableShortName(fnName));
+			return false;
+		}
+	}
+	else
+	{
+		Symbol *fn = ResolveFunctionOverload(compiler, lang, locals, callName, args);
+		if (!fn)
+			return false;
+		fnName = fn->GetName();
+		if (!EmitResolvedCall(compiler, text, lang, locals, callName, fn, args))
+			return false;
+	}
+	const ehs::UInt_64 retCount = dests.Size();
+	const ehs::UInt_32 callBufOff = g_lastCallRetBuf;
 
 	ehs::UInt_32 spillOff = AllocFrameSlots(retCount);
 	if (!spillOff)
 		return false;
 	SpillCallRets(text, retCount, callBufOff, spillOff);
-	(void)before;
 
-	FnRetInfo *info = FindFnRet(fn->GetName());
+	FnRetInfo *info = FindFnRet(fnName);
 	if (!info)
-		info = FindFnRetMatch(callName);
+		info = FindFnRetMatch(method ? fnName : callName);
+
+	/* Each result is one register or slot. An object would arrive as the address of a local that is gone. */
+	for (ehs::UInt_64 i = 0; info && i < info->rets.Size(); ++i)
+	{
+		if (info->rets[i].pointer || info->rets[i].reference || !FindClassByName(compiler, info->rets[i].typeName))
+			continue;
+		LangErr("Multi-value assignment cannot receive the object '" + info->rets[i].typeName + "' from " +
+			CallableShortName(fnName) + ". Return a pointer to it.");
+		return false;
+	}
 
 	for (ehs::UInt_64 i = 0; i < dests.Size(); ++i)
 	{
@@ -16572,6 +18068,27 @@ bool CompileMultiAssign(Compiler *compiler, Section *text, const Language *lang,
 	return true;
 }
 
+static bool SplitsAtComma(const ehs::Array<Token> &line, ehs::UInt_64 start)
+{
+	ehs::Vector<ehs::Array<Token>> parts;
+	return SplitTopCommas(line, start, parts) && parts.Size() > 1;
+}
+
+/* Returns every result of the call that was just emitted. */
+static bool EmitReturnCallRets(Compiler *compiler, Section *text, const Language *lang, ehs::Vector<LocalVar> &locals)
+{
+	const ehs::UInt_32 callBufOff = g_lastCallRetBuf;
+	const ehs::UInt_32 spillOff = AllocFrameSlots(g_fnRetCount);
+	if (!spillOff)
+		return false;
+	SpillCallRets(text, g_fnRetCount, callBufOff, spillOff);
+	if (g_compileLines && !EmitReturnDestructors(compiler, text, lang, locals, *g_compileLines, false))
+		return false;
+	EmitPlaceRetsFromSpill(text, g_fnRetCount, spillOff);
+	EmitEpilogue(text);
+	return true;
+}
+
 bool CompileMultiReturn(Compiler *compiler, Section *text, const Language *lang, ehs::Vector<LocalVar> &locals,
 	const ehs::Array<Token> &line)
 {
@@ -16584,6 +18101,19 @@ bool CompileMultiReturn(Compiler *compiler, Section *text, const Language *lang,
 	ehs::Str_8 callName;
 	ehs::UInt_64 open = 0, close = 0;
 	ehs::Vector<ehs::Array<Token>> parts;
+	if (!ParseCallRhs(compiler, line, 1, callName, open, close) && IsMethodCallRhs(line, 1) &&
+		!SplitsAtComma(line, 1))
+	{
+		ehs::Str_8 fnName;
+		if (!EmitMultiMethodCall(compiler, text, lang, locals, line, 1, fnName))
+			return false;
+		if (FnRetCount(FindCallableByName(compiler, fnName)) != g_fnRetCount)
+		{
+			LangErr("Return value count does not match the function signature.");
+			return false;
+		}
+		return EmitReturnCallRets(compiler, text, lang, locals);
+	}
 	if (line.Size() > 1 && ParseCallRhs(compiler, line, 1, callName, open, close))
 	{
 		ehs::Vector<ehs::Vector<Token>> args;
@@ -16591,20 +18121,8 @@ bool CompileMultiReturn(Compiler *compiler, Section *text, const Language *lang,
 		Symbol *fn = ResolveFunctionOverload(compiler, lang, locals, callName, args);
 		if (!fn || FnRetCount(fn) != g_fnRetCount)
 			return false;
-		ehs::UInt_8 maxRet = MaxRetRegs();
-		ehs::UInt_64 overflow = (FnCustomMulti(fn) && g_fnRetCount > maxRet) ? (g_fnRetCount - maxRet) : 0;
-		if (!EmitResolvedCall(compiler, text, lang, locals, callName, fn, args))
-			return false;
-		ehs::UInt_32 callBufOff = overflow ? (g_fnStackSizePtr ? *g_fnStackSizePtr : 0) : 0;
-		ehs::UInt_32 spillOff = AllocFrameSlots(g_fnRetCount);
-		if (!spillOff)
-			return false;
-		SpillCallRets(text, g_fnRetCount, callBufOff, spillOff);
-		if (g_compileLines && !EmitReturnDestructors(compiler, text, lang, locals, *g_compileLines, false))
-			return false;
-		EmitPlaceRetsFromSpill(text, g_fnRetCount, spillOff);
-		EmitEpilogue(text);
-		return true;
+		return EmitResolvedCall(compiler, text, lang, locals, callName, fn, args) &&
+			EmitReturnCallRets(compiler, text, lang, locals);
 	}
 
 	if (line.Size() < 2 || !SplitTopCommas(line, 1, parts) || parts.Size() != g_fnRetCount)
@@ -16832,8 +18350,9 @@ bool TryDeclareFnPtr(Compiler *compiler, Section *text, const Language *lang, eh
 }
 
 bool CompileStatement(Compiler *compiler, Section *text, const Language *lang, ehs::Vector<LocalVar> &locals,
-	ehs::UInt_32 &stackSize, const ehs::Array<Token> &lineIn, const ehs::Str_8 &thisType)
+	ehs::UInt_32 &stackSize, const ehs::Array<Token> &source, const ehs::Str_8 &thisType)
 {
+	const ehs::Array<Token> lineIn = QualifyFields(compiler, locals, source, thisType);
 	if (!lineIn.Size())
 		return true;
 	if (!RejectWrongCaseReservedTokens(lang, lineIn))
@@ -17029,7 +18548,6 @@ bool CompileStatement(Compiler *compiler, Section *text, const Language *lang, e
 		if (!lv.size)
 			lv.size = 8;
 		lv.isPtr = staticPtr;
-		g_havePointerStorage = g_havePointerStorage || staticPtr;
 		lv.isConst = (mods.isConst && !staticPtr) || ptrConst;
 		lv.pointeeConst = mods.isConst && staticPtr;
 		lv.isStatic = true;
@@ -17072,9 +18590,9 @@ bool CompileStatement(Compiler *compiler, Section *text, const Language *lang, e
 		ehs::SInt_64 depth = 0;
 		for (ehs::UInt_64 t = 1; t < line.Size(); ++t)
 		{
-			if (line[t].GetValue() == "(" || line[t].GetValue() == "[")
+			if (line[t].GetValue() == "(" || line[t].GetValue() == "[" || BraceAt(line, t, "{"))
 				++depth;
-			else if (line[t].GetValue() == ")" || line[t].GetValue() == "]")
+			else if (line[t].GetValue() == ")" || line[t].GetValue() == "]" || BraceAt(line, t, "}"))
 				--depth;
 			else if (depth == 0 && line[t].GetType() == TokenT::SEPARATOR && line[t].GetValue() == ",")
 				multi = true;
@@ -17152,15 +18670,37 @@ bool CompileStatement(Compiler *compiler, Section *text, const Language *lang, e
 		}
 	}
 
-	/* o.count++ / --o.items[i] / count++ on a field of this */
-	bool fieldIncrement = line.Size() > 3;
+	/* o.count++ / --o.items[i] / count++ on a field of this. x = n++ and Return n++ are not steps of the whole line. */
+	bool fieldIncrement = line.Size() > 3 && line[0].GetType() != TokenT::KEYWORD &&
+		line[0].GetType() != TokenT::TYPE;
+	{
+		ehs::SInt_64 depth = 0;
+		for (ehs::UInt_64 i = 0; i < line.Size() && fieldIncrement; ++i)
+		{
+			const ehs::Str_8 &v = line[i].GetValue();
+			if (v == "(" || v == "[")
+				++depth;
+			else if (v == ")" || v == "]")
+				--depth;
+			else if (!depth && line[i].GetType() != TokenT::STRING && line[i].GetType() != TokenT::CHARACTER)
+				fieldIncrement = v != "=" && !IsCompoundAssignOp(v);
+		}
+	}
 	if (line.Size() == 2)
 	{
+		const bool post = line[0].GetType() == TokenT::IDENTIFIER;
+		const ehs::Str_8 &step = line[post ? 1 : 0].GetValue();
+		const ehs::Array<Token> target(&line[post ? 0 : 1], 1);
+		if ((step == "++" || step == "--") && NamesArray(compiler, lang, locals, target))
+		{
+			LangErr("Cannot apply '" + step + "' to the array '" + PathText(target) + "'. Apply it to an element.");
+			return false;
+		}
 		const ehs::Str_8 &name = line[line[0].GetType() == TokenT::IDENTIFIER ? 0 : 1].GetValue();
 		fieldIncrement = g_stmtThisType.Size() && FindMember(compiler, g_stmtThisType, name) &&
 			!FindLocal(locals, name) && !FindGlobalVariable(compiler, name);
 		PathType path;
-		fieldIncrement = fieldIncrement || (g_havePointerStorage && GeneralPath(compiler, lang, locals,
+		fieldIncrement = fieldIncrement || (GeneralPath(compiler, lang, locals,
 			ehs::Array<Token>(&line[line[0].GetType() == TokenT::IDENTIFIER ? 0 : 1], 1), path) &&
 			path.kind == PathKind::POINTER);
 	}
@@ -17176,12 +18716,10 @@ bool CompileStatement(Compiler *compiler, Section *text, const Language *lang, e
 			if (PathTypeOf(compiler, lang, locals, target, path) && (path.kind == PathKind::POINTER ||
 				(path.kind == PathKind::VALUE && lang->GetPrimitive(path.typeName))))
 			{
-				ehs::Array<Token> rewritten;
-				for (ehs::UInt_64 i = 0; i < target.Size(); ++i)
-					rewritten.Push(target[i]);
-				rewritten.Push(Token(TokenT::COMPOUND_OPERATOR, ehs::Str_8((pre ? first : last) == "++" ? "+=" : "-=")));
-				rewritten.Push(Token(TokenT::NUMBER, ehs::Str_8("1")));
-				return CompileStatement(compiler, text, lang, locals, stackSize, rewritten, thisType);
+				ehs::Array<Token> one;
+				one.Push(Token(TokenT::NUMBER, ehs::Str_8("1")));
+				return EmitValueCompoundAssign(compiler, text, lang, locals, stackSize, target, one,
+					ehs::Str_8((pre ? first : last) == "++" ? "+=" : "-="), thisType);
 			}
 			LangErr("Cannot apply '" + (pre ? first : last) + "' to '" + PathText(target) + "'.");
 			return false;
@@ -17722,6 +19260,10 @@ bool CompileStatement(Compiler *compiler, Section *text, const Language *lang, e
 				return false;
 			if (g_compileLines && !EmitReturnDestructors(compiler, text, lang, locals, *g_compileLines, false))
 				return false;
+			/* Code after this Return still owns the variable. */
+			for (ehs::UInt_64 i = 0; i < locals.Size(); ++i)
+				if (locals[i].name.Size() && locals[i].name[0] != '$')
+					locals[i].handedOver = false;
 			EmitEpilogue(text);
 			return true;
 		}
@@ -17960,7 +19502,7 @@ bool CompileStatement(Compiler *compiler, Section *text, const Language *lang, e
 		{
 			ehs::Vector<ehs::UInt_64> inits;
 			bool hasInits = false;
-			if (!ParseOptionalArrayBraceInit(line, afterDecl, inits, hasInits))
+			if (!ParseOptionalArrayBraceInit(compiler, &locals, line, afterDecl, inits, hasInits))
 			{
 				LangErr("Invalid array initializer for " + line[1].GetValue() + ".");
 				return false;
@@ -18020,8 +19562,12 @@ bool CompileStatement(Compiler *compiler, Section *text, const Language *lang, e
 		bool hasArray = false;
 		for (ehs::UInt_64 t = 2; t < line.Size(); ++t)
 		{
+			/* What follows belongs to the arguments, as in Bar bar(list[0]). */
 			if (line[t].GetValue() == "(")
+			{
 				looksLikeCtorCall = true;
+				break;
+			}
 			if (line[t].GetValue() == "=")
 				hasAssign = true;
 			if (line[t].GetValue() == "[")
@@ -18254,7 +19800,7 @@ bool CompileStatement(Compiler *compiler, Section *text, const Language *lang, e
 					return false;
 				}
 				ehs::UInt_64 end = 0;
-				if (!ParseBraceInitializer(line, braceAt, arrayInits, end) || end != line.Size())
+				if (!ParseBraceInitializer(compiler, &locals, line, braceAt, arrayInits, end) || end != line.Size())
 				{
 					LangErr("Invalid heap array initializer for " + ptrName + ".");
 					return false;
@@ -18536,6 +20082,14 @@ bool CompileStatement(Compiler *compiler, Section *text, const Language *lang, e
 		FindClassByName(compiler, line[0].GetValue()))
 	{
 		ehs::Array<Token> rhs(&line[3], line.Size() - 3);
+		if (IsBraceList(rhs))
+		{
+			ehs::Array<Token> decl;
+			decl.Push(line[0]);
+			decl.Push(line[1]);
+			return EmitBraceListArgs(compiler, text, lang, locals, FindClassByName(compiler, line[0].GetValue())->GetName(),
+				rhs, decl) && CompileStatement(compiler, text, lang, locals, stackSize, decl, thisType);
+		}
 		return EmitClassInit(compiler, text, lang, locals, stackSize, line[0].GetValue(), line[1].GetValue(), rhs);
 	}
 
@@ -19081,7 +20635,8 @@ bool CompileStatement(Compiler *compiler, Section *text, const Language *lang, e
 		if (close && close + 1 < line.Size() && line[close + 1].GetValue() == "=" && idxObj &&
 			FindClassByName(compiler, idxObj->typeName) && !LocalIsClassArray(compiler, idxObj))
 		{
-			Symbol *method = FindClassOperator(compiler, idxObj->typeName, ehs::Str_8("[]"), false);
+			Symbol *method = ClassOperatorFor(compiler, lang, locals, idxObj->typeName, ehs::Str_8("[]"),
+				ehs::Array<Token>(&line[2], close - 2));
 			if (method)
 			{
 				ehs::Array<Token> rhs(&line[close + 2], line.Size() - close - 2);
@@ -19484,23 +21039,8 @@ bool CompileStatement(Compiler *compiler, Section *text, const Language *lang, e
 					BindClassMemberPath(compiler, text, lang, locals, lhs, recvName, className) &&
 					EmitClassCompoundAssign(compiler, text, lang, locals, recvName, className, rhs, op);
 
-			ehs::Str_8 baseOp = CompoundAssignBaseOp(op);
-			ehs::Array<Token> rewritten;
-			for (ehs::UInt_64 i = 0; i < lhs.Size(); ++i)
-				rewritten.Push(lhs[i]);
-			rewritten.Push(Token(TokenT::UNARY_OPERATOR, ehs::Str_8("=")));
-			for (ehs::UInt_64 i = 0; i < lhs.Size(); ++i)
-				rewritten.Push(lhs[i]);
-			rewritten.Push(Token(baseOp.Size() > 1 ? TokenT::COMPOUND_OPERATOR : TokenT::UNARY_OPERATOR, baseOp));
-			/* a -= b - c is a - (b - c). */
-			const bool group = !IsUnaryExpr(rhs);
-			if (group)
-				rewritten.Push(Token(TokenT::ENCAPSULATOR, ehs::Str_8("(")));
-			for (ehs::UInt_64 i = 0; i < rhs.Size(); ++i)
-				rewritten.Push(rhs[i]);
-			if (group)
-				rewritten.Push(Token(TokenT::ENCAPSULATOR, ehs::Str_8(")")));
-			return CompileStatement(compiler, text, lang, locals, stackSize, rewritten, thisType);
+			return CheckCompoundTarget(compiler, lang, locals, lhs, op) &&
+				EmitValueCompoundAssign(compiler, text, lang, locals, stackSize, lhs, rhs, op, thisType);
 		}
 	}
 
@@ -19816,11 +21356,6 @@ static bool KeywordAt(const ehs::Array<Token> &line, ehs::UInt_64 at, const char
 	return at < line.Size() && line[at].GetType() == TokenT::KEYWORD && line[at].GetValue() == kw;
 }
 
-static bool BraceAt(const ehs::Array<Token> &line, ehs::UInt_64 at, const char *brace)
-{
-	return at < line.Size() && line[at].GetType() == TokenT::ENCAPSULATOR && line[at].GetValue() == brace;
-}
-
 static bool ElseIfAt(const ehs::Array<Token> &line, ehs::UInt_64 at)
 {
 	return KeywordAt(line, at, "ElIf") || (KeywordAt(line, at, "Else") && KeywordAt(line, at + 1, "If"));
@@ -20091,50 +21626,15 @@ void EmitDebugLine(Compiler *compiler, Section *text, bool emitDebug, ehs::UInt_
 
 bool EvalSwitchCaseValue(Compiler *compiler, const ehs::Array<Token> &toks, ehs::UInt_64 &outVal)
 {
-	if (!toks.Size())
-		return false;
-
-	bool neg = false;
-	ehs::UInt_64 at = 0;
-	if (toks[0].GetValue() == "-" && toks.Size() >= 2)
+	if (toks.Size() == 1 && toks[0].GetType() == TokenT::BOOLEAN)
 	{
-		neg = true;
-		at = 1;
-	}
-
-	if (at < toks.Size() && (toks[at].GetType() == TokenT::NUMBER || toks[at].GetType() == TokenT::BOOLEAN))
-	{
-		if (at + 1 != toks.Size())
-			return false;
-		bool ok = false;
-		outVal = ParseLiteral(toks[at], ok);
-		if (!ok)
-			return false;
-		if (neg)
-			outVal = (ehs::UInt_64)(-(ehs::SInt_64)outVal);
+		outVal = toks[0].GetValue() == "True" ? 1 : 0;
 		return true;
 	}
-
-	if (!neg && at < toks.Size() && toks[at].GetType() == TokenT::CHARACTER && at + 1 == toks.Size())
-	{
-		const ehs::Str_8 &ch = toks[at].GetLiteral();
-		if (!ch.Size())
-			return false;
-		outVal = (ehs::UInt_8)ch[0];
-		return true;
-	}
-
-	if (neg)
+	ehs::SInt_64 value = 0;
+	if (!EvalConstTokens(compiler, nullptr, toks, 0, toks.Size(), value))
 		return false;
-
-	ehs::Str_8 name;
-	ehs::UInt_64 after = 0;
-	if (!ParseColonQualifiedName(toks, 0, name, after, false) || after != toks.Size())
-		return false;
-	Symbol *sym = FindGlobalVariable(compiler, name);
-	if (!sym || sym->GetAddress() != 18446744073709551615ull)
-		return false;
-	outVal = sym->GetSize();
+	outVal = (ehs::UInt_64)value;
 	return true;
 }
 
@@ -20154,7 +21654,7 @@ bool CompileSwitch(Compiler *compiler, Section *text, const Language *lang, ehs:
 	const ehs::Str_8 &fnName)
 {
 	const ehs::Array<Token> &line = lines[headerLine];
-	ehs::Array<Token> cond = ExtractCondTokens(line);
+	ehs::Array<Token> cond = QualifyFields(compiler, locals, ExtractCondTokens(line), thisType);
 	if (!cond.Size())
 	{
 		LangErr("Switch needs a condition in parentheses.");
@@ -20648,7 +22148,8 @@ void CompileLinesInRange(Compiler *compiler, Section *text, const Language *lang
 					}
 					else if (line[openAt + 1].GetType() == TokenT::IDENTIFIER)
 						elemName = line[openAt + 1].GetValue();
-					ehs::Array<Token> range(&line[colonAt + 1], closeAt - colonAt - 1);
+					ehs::Array<Token> range = QualifyFields(compiler, locals,
+						ehs::Array<Token>(&line[colonAt + 1], closeAt - colonAt - 1), thisType);
 					ehs::UInt_64 fieldCount = 0;
 					PathType fieldPath;
 					const bool globalRange = range.Size() == 1 && !FindLocal(locals, range[0].GetValue()) &&
@@ -20844,7 +22345,8 @@ void CompileLinesInRange(Compiler *compiler, Section *text, const Language *lang
 				{
 					if (!CompileStatement(compiler, text, lang, locals, stackSize, init, thisType))
 					{
-						LangWarn("Skipping unhandled for-init in " + fnName + ".");
+						LangErr("Failed to compile the For initializer in " + fnName + ".");
+						g_fnCompileFailed = true;
 					}
 				}
 				LoopContext loopCtx;
@@ -20862,7 +22364,8 @@ void CompileLinesInRange(Compiler *compiler, Section *text, const Language *lang
 					if (!EmitBranchIfFalse(compiler, text, lang, locals, cond, jzAt))
 					{
 						g_activeLoop = prev;
-						LangWarn("Skipping unhandled for-cond in " + fnName);
+						LangErr("Failed to compile the For condition in " + fnName + ".");
+						g_fnCompileFailed = true;
 						continue;
 					}
 				}
@@ -20874,7 +22377,8 @@ void CompileLinesInRange(Compiler *compiler, Section *text, const Language *lang
 				{
 					if (!CompileStatement(compiler, text, lang, locals, stackSize, step, thisType))
 					{
-						LangWarn("Skipping unhandled for-step in " + fnName);
+						LangErr("Failed to compile the For step in " + fnName + ".");
+						g_fnCompileFailed = true;
 					}
 				}
 				ehs::UInt_64 backAt = text->Size();
@@ -20909,6 +22413,45 @@ void CompileLinesInRange(Compiler *compiler, Section *text, const Language *lang
 	}
 }
 
+/* Each temporary has a flag that says whether it holds an object. The code between these two calls uses them. */
+static ehs::UInt_64 BeginTempFlags(Section *text)
+{
+	while (g_tempLiveOffs.Size())
+		g_tempLiveOffs.Pop();
+	g_trackTemps = true;
+	const ehs::UInt_64 clearTempsAt = text->Size();
+	EmitJmpRel32(text, 0);
+	return clearTempsAt;
+}
+
+/* Follows the epilogue. */
+static void EndTempFlags(Section *text, ehs::UInt_64 clearTempsAt)
+{
+	g_trackTemps = false;
+	/* The temporaries are only known now, so the entry code jumps out here to clear their flags. */
+	if (g_tempLiveOffs.Size())
+	{
+		PatchJmpRel(text, clearTempsAt, text->Size());
+		for (ehs::UInt_64 ti = 0; ti < g_tempLiveOffs.Size(); ++ti)
+			EmitStoreLocalImm(text, g_tempLiveOffs[ti], 8, 0);
+		ehs::UInt_64 backAt = text->Size();
+		EmitJmpRel32(text, 0);
+		PatchJmpRel(text, backAt, clearTempsAt + (EmitIsAArch64() ? 4 : 5));
+	}
+	else if (EmitIsAArch64())
+	{
+		const ehs::UInt_8 nop[4] = {0x1F, 0x20, 0x03, 0xD5};
+		for (ehs::UInt_64 ni = 0; ni < 4; ++ni)
+			(*text)[clearTempsAt + ni] = nop[ni];
+	}
+	else
+	{
+		const ehs::UInt_8 nop[5] = {0x0F, 0x1F, 0x44, 0x00, 0x00};
+		for (ehs::UInt_64 ni = 0; ni < 5; ++ni)
+			(*text)[clearTempsAt + ni] = nop[ni];
+	}
+}
+
 void CompileFunction(Compiler *compiler, const Language *lang, ehs::UInt_64 symIndex,
 	const ehs::Vector<ehs::Array<Token>> &lines)
 {
@@ -20936,6 +22479,8 @@ void CompileFunction(Compiler *compiler, const Language *lang, ehs::UInt_64 symI
 	ehs::UInt_64 paramCount = 0;
 	ehs::Str_8 thisType;
 
+	const bool implicitCopy = IsImplicitCopy(fnName);
+	ehs::UInt_32 implicitSrcOff = 0;
 	g_fnClassRetOff = 0;
 	if (fnType == SymbolType::CONSTRUCTOR || fnType == SymbolType::DESTRUCTOR)
 		thisType = CtorClassName(StripOverloadSuffix(fnName));
@@ -20970,6 +22515,12 @@ void CompileFunction(Compiler *compiler, const Language *lang, ehs::UInt_64 symI
 	{
 		symbol = &(*compiler->GetSymbols())[symIndex];
 		BindFunctionParams(compiler, lang, symbol, lines, locals, stackSize, text);
+		if (implicitCopy)
+		{
+			stackSize += 8;
+			implicitSrcOff = stackSize;
+			EmitStoreArgToLocal(text, Target::UsesSysVAbi(compiler->GetTargetOS()), 1, implicitSrcOff, 8);
+		}
 		paramCount = locals.Size();
 		symbol = nullptr;
 	}
@@ -21042,12 +22593,8 @@ void CompileFunction(Compiler *compiler, const Language *lang, ehs::UInt_64 symI
 		g_spillSlotOff[si] = 0;
 	g_fnStackSizePtr = &stackSize;
 	g_fnCompileFailed = false;
-	while (g_tempLiveOffs.Size())
-		g_tempLiveOffs.Pop();
-	g_trackTemps = true;
-	const ehs::UInt_64 clearTempsAt = text->Size();
-	EmitJmpRel32(text, 0);
-	const ehs::UInt_64 bodyAt = text->Size();
+	g_bodyThisType = thisType;
+	const ehs::UInt_64 clearTempsAt = BeginTempFlags(text);
 	if (platformMulti)
 	{
 		LangErr("Platform ABI function cannot return multiple values: " + fnName);
@@ -21056,7 +22603,14 @@ void CompileFunction(Compiler *compiler, const Language *lang, ehs::UInt_64 symI
 	const bool implicitCtor = fnType == SymbolType::CONSTRUCTOR && IsImplicitConstructor(fnName);
 	const bool implicitDtor = fnType == SymbolType::DESTRUCTOR && IsImplicitDestructor(fnName);
 	ehs::Vector<ehs::Vector<Token>> parentCtorArgs;
-	if (fnType == SymbolType::CONSTRUCTOR)
+	if (implicitCopy)
+	{
+		LocalVar *thisLocal = FindLocal(locals, "this");
+		if (!thisLocal || !EmitImplicitCopyBody(compiler, text, lang, locals, thisType, thisLocal->offset,
+			implicitSrcOff, fnType != SymbolType::CONSTRUCTOR))
+			g_fnCompileFailed = true;
+	}
+	else if (fnType == SymbolType::CONSTRUCTOR)
 	{
 		if (!implicitCtor)
 		{
@@ -21086,7 +22640,7 @@ void CompileFunction(Compiler *compiler, const Language *lang, ehs::UInt_64 symI
 				g_fnCompileFailed = true;
 		}
 	}
-	if (!implicitDtor && !implicitCtor)
+	if (!implicitDtor && !implicitCtor && !implicitCopy)
 	{
 		ehs::UInt_64 bodyEnd = FindBodyEnd(lines, fnLine);
 		/* Bind global class objects before any branch so If/Else paths share a live receiver. */
@@ -21131,7 +22685,7 @@ void CompileFunction(Compiler *compiler, const Language *lang, ehs::UInt_64 symI
 		!EmitDestructorCleanup(compiler, text, lang, locals, lines, thisType))
 		g_fnCompileFailed = true;
 	ResetDefers();
-	g_trackTemps = false;
+	g_bodyThisType = {};
 	g_fnStackSizePtr = nullptr;
 	g_activeFnScope = prevScope;
 	g_fnRetType = prevRet;
@@ -21160,28 +22714,7 @@ void CompileFunction(Compiler *compiler, const Language *lang, ehs::UInt_64 symI
 	EmitMovEaxImm32(text, 0);
 	EmitEpilogue(text);
 
-	/* The temporaries are only known now, so the entry code jumps out here to clear their flags. */
-	if (g_tempLiveOffs.Size())
-	{
-		PatchJmpRel(text, clearTempsAt, text->Size());
-		for (ehs::UInt_64 ti = 0; ti < g_tempLiveOffs.Size(); ++ti)
-			EmitStoreLocalImm(text, g_tempLiveOffs[ti], 8, 0);
-		ehs::UInt_64 backAt = text->Size();
-		EmitJmpRel32(text, 0);
-		PatchJmpRel(text, backAt, bodyAt);
-	}
-	else if (EmitIsAArch64())
-	{
-		const ehs::UInt_8 nop[4] = {0x1F, 0x20, 0x03, 0xD5};
-		for (ehs::UInt_64 ni = 0; ni < 4; ++ni)
-			(*text)[clearTempsAt + ni] = nop[ni];
-	}
-	else
-	{
-		const ehs::UInt_8 nop[5] = {0x0F, 0x1F, 0x44, 0x00, 0x00};
-		for (ehs::UInt_64 ni = 0; ni < 5; ++ni)
-			(*text)[clearTempsAt + ni] = nop[ni];
-	}
+	EndTempFlags(text, clearTempsAt);
 
 	symbol = &(*compiler->GetSymbols())[symIndex];
 	symbol->SetSize(text->Size() - start);
@@ -21252,6 +22785,42 @@ static ehs::Array<Token> GlobalRuntimeInit(const Language *lang, const Symbol &g
 }
 
 /* name = init, for a global whose initializer is not a literal. */
+static ehs::Str_8 GlobalScopeOf(const ehs::Str_8 &name)
+{
+	ehs::UInt_64 cut = 0;
+	for (ehs::UInt_64 i = 0; i < name.Size(); ++i)
+		if (name[i] == '.' || (name[i] == ':' && i && name[i - 1] != ':'))
+			cut = i;
+	return cut ? ehs::Str_8(&name[0], cut) : ehs::Str_8();
+}
+
+/* Type name = init for a global object, by the same rules as for a local one. */
+static bool EmitGlobalObjectInit(Compiler *compiler, Section *text, const Language *lang,
+	ehs::Vector<LocalVar> &locals, const ehs::Str_8 &name, const ehs::Str_8 &typeName, const ehs::Array<Token> &init)
+{
+	Symbol *cls = FindClassByName(compiler, typeName);
+	if (!cls)
+		return false;
+	const ehs::Str_8 className = cls->GetName();
+	const ehs::Str_8 scope = g_activeFnScope;
+	g_activeFnScope = GlobalScopeOf(name);
+	const ehs::UInt_64 mark = locals.Size();
+	bool ok = BindGlobalClassReceiver(compiler, text, locals, name) &&
+		EmitObjectAddrToRax(compiler, text, locals, name);
+	if (ok)
+	{
+		EmitStoreClassVptr(compiler, text, className);
+		ok = EmitFillObject(compiler, text, lang, locals, name, className, init) &&
+			EmitDestroyClassLocals(compiler, text, locals, mark);
+	}
+	while (locals.Size() > mark)
+		locals.Pop();
+	g_activeFnScope = scope;
+	if (!ok)
+		LangErr("Failed to initialize global " + name + ".");
+	return ok;
+}
+
 static bool EmitGlobalRuntimeInit(Compiler *compiler, Section *text, const Language *lang,
 	ehs::Vector<LocalVar> &locals, ehs::UInt_32 &stackSize, ehs::UInt_64 index, const ehs::Array<Token> &init)
 {
@@ -21265,11 +22834,7 @@ static bool EmitGlobalRuntimeInit(Compiler *compiler, Section *text, const Langu
 		line.Push(init[i]);
 
 	const ehs::Str_8 scope = g_activeFnScope;
-	ehs::UInt_64 cut = 0;
-	for (ehs::UInt_64 i = 0; i < name.Size(); ++i)
-		if (name[i] == '.' || (name[i] == ':' && i && name[i - 1] != ':'))
-			cut = i;
-	g_activeFnScope = cut ? ehs::Str_8(&name[0], cut) : ehs::Str_8();
+	g_activeFnScope = GlobalScopeOf(name);
 	const ehs::UInt_64 mark = locals.Size();
 	global->SetConst(false);
 	const bool ok = CompileStatement(compiler, text, lang, locals, stackSize, line, {}) &&
@@ -21330,7 +22895,6 @@ void CompileGlobalSymbol(Compiler *compiler, const Language *lang, const Archite
 			symbol->SetValueType(classType->GetName() + "[]");
 			for (ehs::UInt_64 z = 0; z < bytes; ++z)
 				dataSect->Push(0);
-			g_haveArrayFields = true;
 			return;
 		}
 
@@ -21371,7 +22935,7 @@ void CompileGlobalSymbol(Compiler *compiler, const Language *lang, const Archite
 
 			ehs::Vector<ehs::UInt_64> inits;
 			bool hasInits = false;
-			if (!ParseOptionalArrayBraceInit(line, globalClose + 1, inits, hasInits))
+			if (!ParseOptionalArrayBraceInit(compiler, nullptr, line, globalClose + 1, inits, hasInits))
 			{
 				LangErr("Invalid array initializer for " + line[1].GetValue() + ".");
 				return;
@@ -21423,7 +22987,7 @@ void CompileGlobalSymbol(Compiler *compiler, const Language *lang, const Archite
 		{
 			ehs::Vector<ehs::UInt_64> inits;
 			bool hasInits = false;
-			if (!ParseOptionalArrayBraceInit(line, 4, inits, hasInits) || !inits.Size())
+			if (!ParseOptionalArrayBraceInit(compiler, nullptr, line, 4, inits, hasInits) || !inits.Size())
 			{
 				LangErr("Invalid array initializer for " + line[1].GetValue() + ".");
 				return;
@@ -22141,12 +23705,32 @@ ehs::Vector<ehs::Byte> CompileIntoMachineCode(Compiler *compiler, const Language
 
 	const ehs::Vector<ehs::Array<Token>> parsed = SplitLines(tokens);
 	ehs::Vector<ehs::Array<Token>> lines = parsed;
-	if (!ExpandTemplates(compiler, lang, parsed, lines))
+	ehs::Vector<EnumType> enums;
+	if (!ExpandTemplates(compiler, lang, parsed, lines, enums))
+	{
+		compiler->SetFailed();
 		return {};
+	}
+
+	/* An enum is a type of its own with the size and sign of its values. The language is shared by every
+	   compile, so this one adds its enums to a copy. */
+	static Language typed;
+	typed = *lang;
+	for (ehs::UInt_64 i = 0; i < enums.Size(); ++i)
+	{
+		const Primitive *base = lang->GetPrimitive(enums[i].base);
+		const ehs::UInt_8 size = base ? base->GetByteDepth() : 8;
+		const Signedness sign = base ? base->GetSignedness() : Signedness::UNSIGNED;
+		typed.AddPrimitive({enums[i].name, size, sign});
+		compiler->GetDebugInfo().AddEnum(enums[i].name, size, sign == Signedness::SIGNED);
+	}
+	lang = &typed;
+
 	if (!ResolveClassHashIf(compiler, lang, lines))
 		return {};
 
 	ehs::Console::Write_8("  Resolving symbols...");
+	g_pathLang = lang;
 	ParseGlobalSymbols(compiler, lang, lines);
 	/* Operators and conversions too, so that a library says how to call them. */
 	for (ehs::UInt_64 i = 0; i < compiler->GetSymbols()->Size(); ++i)
@@ -22181,22 +23765,10 @@ ehs::Vector<ehs::Byte> CompileIntoMachineCode(Compiler *compiler, const Language
 		return {};
 	}
 	LayoutTypes(compiler, lang, lines);
-	g_haveArrayFields = false;
-	g_pathLang = lang;
-	for (ehs::UInt_64 i = 0; i < compiler->GetSymbols()->Size(); ++i)
-		if ((*compiler->GetSymbols())[i].IsArray())
-			g_haveArrayFields = true;
-	g_havePointerStorage = false;
-	for (ehs::UInt_64 i = 0; i < compiler->GetSymbols()->Size(); ++i)
-		if (GlobalIsPointer(&(*compiler->GetSymbols())[i]))
-			g_havePointerStorage = true;
 	CollectMixedOverloads(compiler);
-	g_haveRefReturns = false;
-	for (ehs::UInt_64 i = 0; i < g_fnRets.Size(); ++i)
-		if (g_fnRets[i].rets.Size() == 1 && g_fnRets[i].rets[0].reference)
-			g_haveRefReturns = true;
 	GenerateImplicitDestructors(compiler, lang, lines);
 	GenerateImplicitConstructors(compiler);
+	GenerateImplicitCopies(compiler, lang);
 	BuildClassVTables(compiler);
 
 	compiler->AddSection({".data", 8});
@@ -22353,6 +23925,7 @@ ehs::Vector<ehs::Byte> CompileIntoMachineCode(Compiler *compiler, const Language
 	EmitPrologue(text);
 	ehs::UInt_64 initSubRspAt = text->Size();
 	EmitSubRspImm32(text, 0);
+	const ehs::UInt_64 initTempsAt = BeginTempFlags(text);
 	{
 		ehs::Vector<LocalVar> initLocals;
 		ehs::UInt_32 initStackSize = 0;
@@ -22456,6 +24029,7 @@ ehs::Vector<ehs::Byte> CompileIntoMachineCode(Compiler *compiler, const Language
 		{
 			const ehs::UInt_64 i = ready[oi];
 			Symbol *global = &(*compiler->GetSymbols())[i];
+			const ehs::UInt_64 mark = initLocals.Size();
 			/* A Static of a constructor is constructed when control reaches it. */
 			if (global->GetName().Size() && global->GetName()[0] == '$')
 				continue;
@@ -22488,6 +24062,14 @@ ehs::Vector<ehs::Byte> CompileIntoMachineCode(Compiler *compiler, const Language
 			if (globalLine < lines.Size())
 			{
 				ehs::Array<Token> decl = StripDeclMods(lines[globalLine]);
+				if (decl.Size() > 3 && decl[2].GetValue() == "=")
+				{
+					SetErrorLine(globalLine);
+					if (!EmitGlobalObjectInit(compiler, text, lang, initLocals, globalName, className,
+						ehs::Array<Token>(&decl[3], decl.Size() - 3)))
+						g_codegenFailed = true;
+					continue;
+				}
 				ehs::UInt_64 ctorOpen = 0, ctorClose = 0;
 				for (ehs::UInt_64 t = 0; t < decl.Size(); ++t)
 				{
@@ -22508,8 +24090,11 @@ ehs::Vector<ehs::Byte> CompileIntoMachineCode(Compiler *compiler, const Language
 					CollectCallArgs(decl, ctorOpen, ctorClose, userArgs);
 				}
 			}
-			if (!EmitConstructGlobalObject(compiler, text, lang, initLocals, globalName, className, userArgs))
+			if (!EmitConstructGlobalObject(compiler, text, lang, initLocals, globalName, className, userArgs) ||
+				!EmitDestroyClassLocals(compiler, text, initLocals, mark))
 				g_codegenFailed = true;
+			while (initLocals.Size() > mark)
+				initLocals.Pop();
 		}
 		g_fnStackSizePtr = prevStack;
 		g_compileLines = prevLines;
@@ -22521,6 +24106,7 @@ ehs::Vector<ehs::Byte> CompileIntoMachineCode(Compiler *compiler, const Language
 		PatchFrameSub(text, initSubRspAt, frame);
 	}
 	EmitEpilogue(text);
+	EndTempFlags(text, initTempsAt);
 	if (executable && initCallAt)
 		PatchCallRel(text, initCallAt, initAddr);
 

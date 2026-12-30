@@ -1,0 +1,5 @@
+UInt_8 Main(Const Char_8 *args)
+{
+	Box<UInt_64> a
+	Return 0
+}

@@ -1,0 +1,14 @@
+Class Text
+{
+	UInt_64 +(Const Char_8 *src)
+	{
+		Return 1
+	}
+}
+
+UInt_8 Main(Const Char_8 *args)
+{
+	Text text
+	UInt_64 n = text + 'N'
+	Return 0
+}

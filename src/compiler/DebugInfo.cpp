@@ -99,8 +99,19 @@ static ehs::Str_8 DirNameOnly(const ehs::Str_8 &path)
 	return ehs::Str_8(&path[0], cut);
 }
 
-static ehs::UInt_8 BaseTypeEncoding(const ehs::Str_8 &typeName)
+const DebugEnum *DebugInfo::FindEnum(const ehs::Str_8 &name) const
 {
+	for (ehs::UInt_64 i = 0; i < enums.Size(); ++i)
+		if (enums[i].name == name)
+			return &enums[i];
+	return nullptr;
+}
+
+ehs::UInt_8 DebugInfo::BaseTypeEncoding(const ehs::Str_8 &typeName) const
+{
+	const DebugEnum *found = FindEnum(typeName);
+	if (found)
+		return found->isSigned ? 0x05 : 0x07; // DW_ATE_signed, DW_ATE_unsigned
 	if (typeName == "Bool")
 		return 0x02; // DW_ATE_boolean
 	if (typeName.Size() >= 4 && typeName[0] == 'S' && typeName[1] == 'I' &&
@@ -151,7 +162,7 @@ static const DebugType *FindStructType(const ehs::Array<DebugType> &types, const
 	return nullptr;
 }
 
-static ehs::UInt_16 BaseTypeSize(const ehs::Str_8 &typeName, ehs::UInt_32 fallback)
+ehs::UInt_16 DebugInfo::BaseTypeSize(const ehs::Str_8 &typeName, ehs::UInt_32 fallback) const
 {
 	/* Arrays keep the local's byte size (UInt_8[10] is 10, not 1). */
 	if (TypeNameIsArray(typeName) || typeName == "[]")
@@ -163,6 +174,9 @@ static ehs::UInt_16 BaseTypeSize(const ehs::Str_8 &typeName, ehs::UInt_32 fallba
 	/* Pointers are 8-byte addresses (UInt_8* must not shrink to 1). */
 	if (typeName == "*" || TypeNameIsPointer(typeName))
 		return 8;
+	const DebugEnum *found = FindEnum(typeName);
+	if (found)
+		return found->size;
 	/* Primitive widths only — class names such as Str$Char_8 must keep object size. */
 	if (typeName == "Bool" || typeName == "Byte" || typeName == "Char_8" ||
 		typeName == "UInt_8" || typeName == "SInt_8")
@@ -191,6 +205,7 @@ void DebugInfo::Clear()
 	functions.Clear();
 	sourceMap.Clear();
 	types.Clear();
+	enums.Clear();
 }
 
 void DebugInfo::SetCompileUnitPath(ehs::Str_8 path)
@@ -226,8 +241,6 @@ void DebugInfo::MapConcatLine(ehs::UInt_32 fileIndex, ehs::UInt_32 origLine)
 {
 	if (!fileIndex)
 		fileIndex = 1;
-	if (!origLine)
-		origLine = 1;
 	sourceMap.Push({fileIndex, origLine});
 }
 
@@ -235,8 +248,6 @@ void DebugInfo::InsertConcatLine(ehs::UInt_32 at, ehs::UInt_32 fileIndex, ehs::U
 {
 	if (!fileIndex)
 		fileIndex = 1;
-	if (!origLine)
-		origLine = 1;
 	if (at > sourceMap.Size())
 		at = (ehs::UInt_32)sourceMap.Size();
 	sourceMap.Insert(at, {fileIndex, origLine});
@@ -256,8 +267,6 @@ void DebugInfo::AddLine(ehs::UInt_64 textOffset, ehs::UInt_32 fileIndex, ehs::UI
 {
 	if (!fileIndex)
 		fileIndex = 1;
-	if (!line)
-		line = 1;
 	lines.Push({textOffset, fileIndex, line});
 }
 
@@ -280,6 +289,11 @@ void DebugInfo::AddType(DebugType type)
 			return;
 		}
 	types.Push((DebugType &&)type);
+}
+
+void DebugInfo::AddEnum(ehs::Str_8 name, ehs::UInt_8 size, bool isSigned)
+{
+	enums.Push({(ehs::Str_8 &&)name, size, isSigned});
 }
 
 const ehs::Array<DebugLineEntry> &DebugInfo::GetLines() const

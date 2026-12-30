@@ -1,0 +1,29 @@
+Class Only
+{
+	Public:
+	UInt_64 *p
+	Only()
+	{
+		p = New UInt_64
+	}
+	Only(Mv Only &src)
+	{
+		p = src.p
+		src.p = Null
+	}
+	~Only()
+	{
+		Del p
+	}
+}
+Class Hold
+{
+	Public:
+	Only item
+}
+UInt_8 Main(Const Char_8 *args)
+{
+	Hold a
+	Hold b = a
+	Return 0
+}

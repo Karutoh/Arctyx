@@ -1,0 +1,12 @@
+Class Holder
+{
+	Char_8 *ptr
+}
+
+UInt_8 Main(Const Char_8 *args)
+{
+	Holder h
+	h.ptr = Null
+	h.ptr += 1
+	Return 0
+}

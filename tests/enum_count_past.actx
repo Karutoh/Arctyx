@@ -1,0 +1,11 @@
+/* The value after 127 does not fit in SInt_8. */
+Enum State : SInt_8
+{
+	OPEN = 127,
+	CLOSED
+}
+
+UInt_8 Main(Const Char_8 *args)
+{
+	Return 0
+}

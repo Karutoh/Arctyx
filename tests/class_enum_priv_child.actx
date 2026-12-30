@@ -1,0 +1,32 @@
+/* A class that extends another one does not see its Priv enum. */
+Class Door
+{
+	Enum State
+	{
+		OPEN
+	}
+
+	Priv Enum Secret
+	{
+		CODE
+	}
+
+	Prot Enum Shared
+	{
+		TAG
+	}
+}
+
+Class Gate : Door
+{
+	UInt_64 Get()
+	{
+		Return Secret::CODE
+	}
+}
+
+UInt_8 Main(Const Char_8 *args)
+{
+	Gate gate
+	Return 0
+}

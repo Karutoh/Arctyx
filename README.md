@@ -40,6 +40,8 @@ cmake -S . -B build
 cmake --build build
 ```
 
+The build also runs `scripts/run-tests.sh` whenever the compiler, a test or the script changed, and it fails when a test fails. The full output is in `build/tests.log`. The script needs `bash`, which comes with Git on Windows. Configure with `-DARCTYX_RUN_TESTS=OFF` to build without the tests.
+
 On Windows, configure and build from a Visual Studio x64 developer shell, or from CLion with the Visual Studio toolchain.
 
 Linux outputs:
@@ -150,7 +152,7 @@ Request an untagged `.actx` file. ArctyxTools picks the first existing match for
 
 A tagged file is compiled first. Any symbol that tagged file does not declare is taken from the untagged base file. A request that already includes a tag is loaded as written and must match `--arch` and `--target`.
 
-The same rule applies to `#include` paths and to the heap unit. Pass an untagged heap name such as `--heap /path/to/Heap` and let the compiler select the tagged file.
+The same rule applies to `#Include` paths and to the heap unit. Pass an untagged heap name such as `--heap /path/to/Heap` and let the compiler select the tagged file.
 
 ## Wiki
 
@@ -159,10 +161,10 @@ Compiler usage and the language reference are in the [GitHub wiki](https://githu
 ## Directives
 
 ```text
-#include "path/to/unit.actx"
+#Include "path/to/unit.actx"
 ```
 
-`#include` splices source. The path is resolved relative to the file that contains the directive. The `.actx` extension may be omitted.
+`#Include` splices source. The path is resolved relative to the file that contains the directive. The `.actx` extension may be omitted.
 
 `#If`, `#ElIf`, and `#Else` choose a branch at compile time. The condition must be a compile-time value, such as `UInt_64 == UInt_64` or `SizeOf(UInt_64) == 8`. Inside a function the compiler emits the taken branch and skips the other. Inside a class, struct, or interface the taken branch keeps its members and the other members are left out, so `Class Test<T>` can declare `Add` when `T == UInt_64` and a different method for another `T`. A class `#If` body is braced. That condition may use `SizeOf` of a class.
 
@@ -196,9 +198,11 @@ Primitives: `Bool`, `Byte`, `Char_8`, `Char_16`, `Char_32`, `UInt_8`, `UInt_16`,
 
 Pointers use `T *`. Arrays use `T name[N]` or `New T[N]`. Stack arrays of classes are allowed, as in `Inner items[2]`. An indexed class element uses `.` for fields, as in `items[i].value`. Member chains such as `o.inner.value`, `items[i].inner.field`, and `Make().value` read or write nested fields.
 
+`+=`, `-=`, `*=`, `/=` and the other compound assignments work on numbers and on classes that define them. A `Char_8 *` rejects them, as does an array of any type: `text[0] += 1` changes an element, and `text++` or `text = text + 1` moves the pointer. A pointer to another type moves with `+=` and `-=`.
+
 Integer literals may be decimal, hexadecimal (`0x10`), or binary (`0b1010`). Character literals such as `'A'` are integer values in expressions. A string literal such as `"hi"` has type `Char_8 *`.
 
-`Struct` groups fields, as in C. A struct has no constructor, destructor, method, inheritance, or operator. `Class` is the type that has those.
+`Struct` groups fields, as in C. A struct has no constructor, destructor, method, inheritance, or operator. `Class` is the type that has those. Classes, structs and interfaces are declared in a namespace or at the top of a file, outside of any other type.
 
 `SizeOf(T)`, `SizeOf(T *)`, and `SizeOf(name)` yield the allocation size in bytes. `SizeOf(UInt_64)` is `8`. For a stack array, `SizeOf(name)` is the full array size. `UInt_64 == UInt_64` and `UInt_64 != Char_8` compare type names and yield `True` or `False` at compile time. Pointer spellings such as `UInt_64 * == UInt_64 *` work the same way. `!` is logical not. `!x` is `True` when `x` is zero, `False`, or `Null`. `~` is bitwise not. `cond ? a : b` selects `a` when `cond` is nonzero and `b` otherwise.
 
@@ -214,7 +218,76 @@ Keywords are case-sensitive. `Return` is a keyword; `return` and `RETURN` are id
 
 Statements end at a newline or `;`. Comments are `//` and `/* */`.
 
-Namespace members use the full path with `::`, as in `ehs::Console::Write`. Class and struct members use `.` and `->`. Enum members use `Color::Green`. `items[i].field` reads or writes a field of an indexed class element.
+Namespace members use the full path with `::`, as in `ehs::Console::Write`. This covers functions, classes, structs, enums, aliases and templates, as in `asl::Vector<asl::Str_8>`. Code inside the namespace may use the short name. Class and struct members use `.` and `->`. Enum members use `Color::Green`, and an enum is a type, as in `Color pick = Color::Green`. `items[i].field` reads or writes a field of an indexed class element.
+
+An enum is stored as a `UInt_64` unless it names another integer type, from `UInt_8` to `UInt_64` or `SInt_8` to `SInt_64`:
+
+```text
+Enum Packet : UInt_8
+{
+	HELLO,
+	DATA,
+	BYE = 200
+}
+
+Enum Result : SInt_16
+{
+	DENIED = -300,
+	FINE = 0
+}
+
+Struct Header
+{
+	Packet kind
+	UInt_8 flags
+	Result code
+}
+```
+
+`SizeOf(Packet)` is `1`, and `SizeOf(Header)` is `4`. A value without `=` is one more than the value before it. A value can be any whole number that is known when compiling, such as `1 << 3`, `'c'`, or a `Const`. A value that does not fit the type is rejected.
+
+Values that each use their own bit combine with `|`, `&`, `^` and `~`:
+
+```text
+Enum Mode : UInt_8
+{
+	READ = 1,
+	WRITE = 2,
+	HIDDEN = 4,
+	BOTH = READ | WRITE
+}
+
+Mode mode = Mode::READ | Mode::WRITE
+
+If ((mode & Mode::WRITE) == Mode::WRITE)
+	mode = mode & ~Mode::WRITE
+```
+
+Combining two values of one enum gives a value of that enum, so `Open(Mode::READ | Mode::WRITE)` selects the `Open` that takes a `Mode`. Arithmetic such as `Mode::READ + 1` gives a number. A combination of known values also works as a `Case`, a `Const`, a default argument, and in an array list.
+
+An enum can belong to a class. The class and the classes that extend it use the short name, and other code writes the full path:
+
+```text
+Class Door
+{
+	Enum State
+	{
+		OPEN,
+		CLOSED
+	}
+
+	State state
+
+	Door()
+	{
+		state = State::CLOSED
+	}
+}
+
+Door::State next = Door::State::OPEN
+```
+
+`Priv Enum` keeps an enum inside its class, and `Prot Enum` also allows the classes that extend it. Every instance of a class template shares one enum, written `Box::Mode::FULL`.
 
 ### Classes, heap, and move
 
@@ -250,7 +323,7 @@ Box *box = New Box(4)
 Defer Del box
 ```
 
-`Switch` selects a `Case` by integer, character, or enum value. `Default` runs when no `Case` matches. A `Case` falls through to the next arm unless `Break` leaves the `Switch`.
+`Switch` selects a `Case` by integer, character, or enum value, or by any expression of these that is known when compiling. `Default` runs when no `Case` matches. A `Case` falls through to the next arm unless `Break` leaves the `Switch`.
 
 ```text
 Switch (kind)
@@ -265,7 +338,13 @@ Switch (kind)
 }
 ```
 
-`Mv` marks a move constructor or move-assignment source. A move parameter is a reference, as in `Buf(Mv Buf &src)`, and members use `.`, as in `src.len`. A call passes the source with `Mv`, as in `Buf b(Mv a)` or `dst = Mv src`. Classes may overload operators, including `[]`. A load such as `bag[i]` calls `operator[]`. Assignment `bag[i] = v` stores through a pointer or reference returned by `operator[]`. A reference return is written `UInt_64 &[](UInt_64 i)`. A cast overload is written as the destination type and empty `()`, as in `UInt_64()`. `Static` locals persist across calls. `Static` members belong to the class. `Const` values cannot be assigned after initialization. Instance `Const` fields may be set in a constructor. A method marked `Const` is written `Get() Const`. It may be called on a `Const` object and cannot modify `this`.
+`Mv` marks a move constructor or move-assignment source. A move parameter is a reference, as in `Buf(Mv Buf &src)`, and members use `.`, as in `src.len`. A call passes the source with `Mv`, as in `Buf b(Mv a)` or `dst = Mv src`. Classes may overload operators, including `[]`. An operator that takes a pointer rejects a number. A load such as `bag[i]` calls `operator[]`. Assignment `bag[i] = v` stores through a pointer or reference returned by `operator[]`. A reference return is written `UInt_64 &[](UInt_64 i)`. A cast overload is written as the destination type and empty `()`, as in `UInt_64()`. `Static` locals persist across calls. `Static` members belong to the class. `Const` values cannot be assigned after initialization. Instance `Const` fields may be set in a constructor. A method marked `Const` is written `Get() Const`. It may be called on a `Const` object and cannot modify `this`.
+
+A copy constructor is written `Box(Const Box &src)`, and a copy `=` is written `Void =(Const Box &src)`. A class without a copy constructor copies its base and its fields one by one, and an object field uses its own copy constructor or `=`. A class that frees memory in its destructor needs both. A class that contains an object with a move and no copy cannot be copied.
+
+A temporary or a returned local is moved, not copied, so it is destroyed once. `Mv` on a named object without a move constructor leaves that object empty. It can be used again, and its destructor still runs.
+
+When a class has several versions of an operator, the argument selects one, as it does for methods. A binary operator can also be a function outside the class, as in `Box +(Const Box &a, Const Box &b)`. `c ? a : b` works on objects of one class.
 
 `For (Type name : array)` walks a stack array or a heap array. The element name is a copy of each primitive element, or a pointer-like binding for a class element.
 
@@ -325,6 +404,29 @@ UInt_64, UInt_64 Pair(UInt_64 a, UInt_64 b)
 UInt_64 x, y = Pair(10, 20)
 ```
 
+The call may also be a method, as in `Bool ok, UInt_64 last = values.Pop()`. A result may be a primitive or a pointer, not an object.
+
+### Initializer lists
+
+```text
+Vector<UInt_64> values = {12, 56, 77}
+values = {1, 2}
+```
+
+A list calls the constructor that takes a pointer and a count, such as `Vector(Const T *in, Const UInt_64 &count)`. `{}` calls the constructor without parameters. Lists work in declarations, globals, assignments and `Return`. The list is written on one line.
+
+### Increment and decrement
+
+`++` and `--` may be used as values. `n++` gives the old value and `++n` gives the new one:
+
+```text
+data[size++] = value
+UInt_64 last = data[--size]
+UInt_64 *smaller = New UInt_64[--count]
+```
+
+The target must be a number or a pointer. A class `++` or `--` operator is a statement of its own.
+
 ### Libraries and FFI
 
 `--library` writes `.arclib`. `--shared` writes a native shared library and embeds Arctyx metadata so another Arctyx program can link it.
@@ -333,7 +435,7 @@ UInt_64 x, y = Pair(10, 20)
 
 ## Tests
 
-`tests/` contains language programs. Compile them from the repository root so `#include` paths resolve:
+`tests/` contains language programs. Compile them from the repository root so `#Include` paths resolve:
 
 ```bash
 ./build/ArctyxTools tests/destructors.actx destructors

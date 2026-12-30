@@ -1,0 +1,65 @@
+Class Other
+{
+	Public:
+	UInt_64 o
+	Other()
+	{
+		o = 50
+	}
+}
+Class Node
+{
+	Public:
+	Node *up
+	UInt_64 v
+	Node()
+	{
+		up = Null
+		v = 1
+	}
+	Node(Node *parent)
+	{
+		up = parent
+		v = 2
+	}
+	Node(Const Other &src)
+	{
+		up = Null
+		v = src.o
+	}
+}
+Namespace a
+{
+	Class Pt
+	{
+		Public:
+		UInt_64 x
+	}
+}
+Class Pt
+{
+	Public:
+	UInt_64 y
+	UInt_64 z
+}
+UInt_8 Main(Const Char_8 *args)
+{
+	Node n
+	n.v = 7
+	Node m = n
+	If (m.v != 7 || m.up != Null)
+		Return 1
+	Node k(&n)
+	If (k.v != 2 || k.up != &n)
+		Return 2
+	Other o
+	Node q(o)
+	If (q.v != 50)
+		Return 3
+	m = k
+	If (m.v != 2 || m.up != &n)
+		Return 4
+	If (SizeOf(Pt) == SizeOf(a::Pt))
+		Return 5
+	Return 0
+}

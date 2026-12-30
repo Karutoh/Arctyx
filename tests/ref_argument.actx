@@ -1,0 +1,40 @@
+Class Num
+{
+	Public:
+	UInt_64 v
+	Num(Const UInt_64 &n)
+	{
+		v = n
+	}
+}
+UInt_64 Read(Const UInt_64 &n)
+{
+	Return n
+}
+Class Cell
+{
+	Public:
+	UInt_64 value
+	Cell()
+	{
+		value = 5
+	}
+	UInt_64 A()
+	{
+		Num n(value)
+		Return n.v
+	}
+	UInt_64 B()
+	{
+		Return Read(value)
+	}
+}
+UInt_8 Main(Const Char_8 *args)
+{
+	Cell c
+	If (c.A() != 5)
+		Return 1
+	If (c.B() != 5)
+		Return 2
+	Return 0
+}

@@ -1,0 +1,6 @@
+UInt_8 Main(Const Char_8 *args)
+{
+	UInt_64 nums[4]
+	nums++
+	Return 0
+}

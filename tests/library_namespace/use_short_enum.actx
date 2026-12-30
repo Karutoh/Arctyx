@@ -1,0 +1,5 @@
+UInt_8 Main(Const Char_8 *args)
+{
+	Mode mode = Lib::Mode::ON
+	Return 0
+}

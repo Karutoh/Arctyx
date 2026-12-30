@@ -1,0 +1,24 @@
+/* A Prot enum is known to its class and the classes that extend it. */
+Class Door
+{
+	Enum State
+	{
+		OPEN
+	}
+
+	Priv Enum Secret
+	{
+		CODE
+	}
+
+	Prot Enum Shared
+	{
+		TAG
+	}
+}
+
+UInt_8 Main(Const Char_8 *args)
+{
+	Door::Shared v
+	Return 0
+}

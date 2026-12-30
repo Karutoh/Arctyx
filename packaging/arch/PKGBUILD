@@ -12,7 +12,7 @@ source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
 sha256sums=('85cf1855af470eb393bab7f2f06d84d1ea458aa322bdf20e61e83693c699c9c8')
 
 build() {
-	cmake -S "Arctyx-$pkgver" -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+	cmake -S "Arctyx-$pkgver" -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DARCTYX_RUN_TESTS=OFF
 	cmake --build build
 }
 

@@ -47,36 +47,61 @@ run_ok=(
 	array_count
 	array_fields
 	array_length
+	bare_field
 	block_scope
 	call_result_index
 	cast_paths
+	class_assign
 	class_hash_if
+	class_index
 	class_sizeof_if
+	class_list_init
 	class_member_assign
+	class_enum
+	class_convert_assign
+	class_convert_init
 	class_operator
 	const_ref_temp
 	compile_if
 	const_ptr
 	const_ptr_binding
+	copy_ctor_kind
+	copy_members
 	defer
 	destructors
+	compound_pointer
+	enum_flags
+	enum_size
+	enum_type
 	float_impl
+	free_operator
 	global_init
 	global_later
 	global_object_array
+	global_object_init
+	global_object_value
 	global_pointer
 	if_else
 	index_field
 	inheritance
+	keyword_ident
+	inherited_assign
 	integer_rules
 	lang_features
 	literal_punctuation
+	method_multi_return
 	method_owner
 	method_template
 	move
+	object_lifetime
+	object_lifetime_fields
+	pointer_conversion
+	ref_argument
 	ref_template
 	nested_method_call
 	not_op
+	ns_enum
+	ns_types
 	operator_override
 	overload_return default_args member_index type_check
 	pointer_arrays
@@ -84,8 +109,10 @@ run_ok=(
 	reference_return
 	scoped_path
 	self_ptr_array
+	sizeof_compare
 	static_local
 	static_method_template
+	step_value
 	struct_fields
 	switch
 	value_param
@@ -101,21 +128,55 @@ compile_fail=(
 	array_too_many
 	call_result_const
 	class_contains_itself
+	class_enum_priv
+	class_enum_priv_child
+	class_enum_prot
+	class_enum_short
 	class_hash_missing
+	class_in_class
+	class_in_struct
+	class_in_template
+	class_list_no_ctor
 	class_member_const
 	const_address
 	const_arg_error
+	copy_blocked
 	extra_class_parent
+	enum_bad_type
+	enum_count_past
+	compound_array
+	compound_char_array
+	compound_char_ptr_add
+	compound_char_ptr_sub
+	compound_char_ptr_mul
+	compound_char_ptr_div
+	compound_char_ptr_field
+	enum_too_large
+	operator_number_ptr_assign
+	operator_number_ptr_binary
+	step_array
+	enum_too_small
+	enum_value_twice
+	enum_value_unknown
+	for_bad_step
 	function_no_body
 	global_pointer_const
 	hash_else_stray
 	hash_if_runtime
 	move_copy_error
+	multi_return_object
 	nested_method_const
 	no_array_length
+	ns_class_error
+	ns_function_error
+	ns_template_arg_error
+	ns_template_error
 	ref_temp_error
+	step_const
+	step_object
 	struct_ctor
 	struct_dtor
+	struct_in_class
 	struct_inherit
 	struct_method
 	struct_method_template
@@ -213,7 +274,7 @@ mkdir -p "$ext_dir"
 printf 'UInt_8 Main(Const Char_8 *args)\n{\n\tReturn 0\n}\n' > "$ext_dir/input.arc"
 printf 'UInt_64 Unit()\n{\n\tReturn 1\n}\n' > "$ext_dir/unit.arc"
 for name in unit unit.arc; do
-	printf '#include "%s"\n\nUInt_8 Main(Const Char_8 *args)\n{\n\tReturn 0\n}\n' "$name" > "$ext_dir/include_$name.actx"
+	printf '#Include "%s"\n\nUInt_8 Main(Const Char_8 *args)\n{\n\tReturn 0\n}\n' "$name" > "$ext_dir/include_$name.actx"
 done
 for src in input.arc include_unit.actx include_unit.arc.actx; do
 	echo "=== source_extension: $src (expect failure) ==="
@@ -350,6 +411,141 @@ else
 	fi
 fi
 
+# Debug rows of an expanded library template name the library source, not the program that uses it.
+echo "=== library_template_lines ==="
+if ! "$tool" --shared --arch x64 --target linux -o "$field_dir/libbox.so" "$field_dir/box.actx" ||
+	! "$tool" --debug --arch x64 --target linux -o "$field_dir/lines" "$field_dir/libbox.so" "$field_dir/use.actx"; then
+	echo "FAIL library_template_lines: compile or link failed" >&2
+	failed=1
+elif ! python3 - "$field_dir/lines" "$field_dir/box.actx" <<'PY'
+import struct, sys
+data = open(sys.argv[1], "rb").read()
+source = open(sys.argv[2]).read().split("\n")
+shoff, = struct.unpack_from("<Q", data, 40)
+shentsize, shnum, shstrndx = struct.unpack_from("<HHH", data, 58)
+sections = [struct.unpack_from("<IIQQQQ", data, shoff + i * shentsize) for i in range(shnum)]
+names = sections[shstrndx][4]
+debug_line = None
+for s in sections:
+    if data[names + s[0]:].startswith(b".debug_line\0"):
+        debug_line = data[s[4]:s[4] + s[5]]
+if debug_line is None:
+    raise SystemExit("no .debug_line")
+
+def leb(at, signed=False):
+    value = shift = 0
+    while True:
+        byte = debug_line[at]
+        at += 1
+        value |= (byte & 127) << shift
+        shift += 7
+        if byte < 128:
+            break
+    if signed and byte & 64:
+        value -= 1 << shift
+    return value, at
+
+def text(at):
+    end = debug_line.index(b"\0", at)
+    return debug_line[at:end].decode(), end + 1
+
+header_length, = struct.unpack_from("<I", debug_line, 6)
+ops = 10 + header_length
+at = 10 + 5
+at += debug_line[at]
+while debug_line[at]:
+    _, at = text(at)
+at += 1
+files = []
+while debug_line[at]:
+    name, at = text(at)
+    for _ in range(3):
+        _, at = leb(at)
+    files.append(name)
+
+rows = set()
+file = line = 1
+at = ops
+while at < len(debug_line):
+    op = debug_line[at]
+    at += 1
+    if op == 0:
+        size, at = leb(at)
+        at += size
+    elif op == 1:
+        rows.add((files[file - 1], line))
+    elif op == 3:
+        delta, at = leb(at, True)
+        line += delta
+    elif op == 4:
+        file, at = leb(at)
+    else:
+        raise SystemExit("unexpected line opcode %d" % op)
+
+box = [n for f, n in rows if f == "box.actx"]
+if not box:
+    raise SystemExit("no rows for box.actx")
+if any(n == 0 for _, n in rows):
+    raise SystemExit("a row has no source line")
+for n in box:
+    if n > len(source) or source[n - 1].strip() in ("", "{", "}"):
+        raise SystemExit("box.actx:%d is not a statement" % n)
+PY
+then
+	echo "FAIL library_template_lines: wrong debug lines" >&2
+	failed=1
+fi
+
+# A debug Linux shared library carries its own line info, so a debugger can step into it.
+debug_so_dir="$out_dir/debug_so"
+rm -rf "$debug_so_dir"
+mkdir -p "$debug_so_dir"
+printf 'UInt_64 Answer()\n{\n\tReturn 42\n}\n' > "$debug_so_dir/answer.actx"
+echo "=== debug_so: linux ==="
+for arch in x64 aarch64; do
+	if ! "$tool" --debug --shared --arch "$arch" --target linux -o "$debug_so_dir/answer-$arch.so" "$debug_so_dir/answer.actx" ||
+		! "$tool" --release --shared --arch "$arch" --target linux -o "$debug_so_dir/plain-$arch.so" "$debug_so_dir/answer.actx"; then
+		echo "FAIL debug_so: compile failed for $arch" >&2
+		failed=1
+	elif ! python3 - "$debug_so_dir/answer-$arch.so" "$debug_so_dir/plain-$arch.so" <<'PY'
+import struct, sys
+
+def debug_sections(path):
+    data = open(path, "rb").read()
+    phoff, shoff = struct.unpack_from("<QQ", data, 32)
+    phentsize, phnum, shentsize, shnum, shstrndx = struct.unpack_from("<HHHHH", data, 54)
+    loads = []
+    for i in range(phnum):
+        kind, _, offset, _, _, filesz = struct.unpack_from("<IIQQQQ", data, phoff + i * phentsize)
+        if kind == 1:
+            loads.append((offset, offset + filesz))
+    sections = [struct.unpack_from("<IIQQQQ", data, shoff + i * shentsize) for i in range(shnum)]
+    names = sections[shstrndx][4]
+    found = {}
+    for name, _, _, _, offset, size in sections:
+        start = names + name
+        label = data[start:data.index(b"\0", start)].decode()
+        if label.startswith(".debug_"):
+            if any(offset < end and offset + size > begin for begin, end in loads):
+                raise SystemExit(label + " is inside a loaded segment")
+            found[label] = data[offset:offset + size]
+    return found
+
+debug = debug_sections(sys.argv[1])
+for name in (".debug_abbrev", ".debug_info", ".debug_str", ".debug_line"):
+    if not debug.get(name):
+        raise SystemExit("missing " + name)
+if b"answer.actx\0" not in debug[".debug_line"]:
+    raise SystemExit("line info does not name answer.actx")
+if debug_sections(sys.argv[2]):
+    raise SystemExit("release library has debug sections")
+PY
+	then
+		echo "FAIL debug_so: wrong debug sections for $arch" >&2
+		failed=1
+	fi
+done
+
 # A debug macOS dylib keeps segment vmaddrs in load-command order and leaves __LINKEDIT last.
 debug_dylib_dir="$out_dir/debug_dylib"
 rm -rf "$debug_dylib_dir"
@@ -449,6 +645,38 @@ if [[ $status -ne 0 ]]; then
 	echo "FAIL large_data: expected return 0, got $status" >&2
 	failed=1
 fi
+
+# library_namespace: templates, classes and enums of a library keep their namespace in the program that uses them.
+ns_dir="$out_dir/library_namespace"
+rm -rf "$ns_dir"
+mkdir -p "$ns_dir"
+cp "$tests_dir/library_namespace"/* "$ns_dir/"
+for pair in "--library:arclib" "--shared:$host_ext"; do
+	echo "=== library_namespace: ${pair%%:*} ==="
+	ns_lib="$ns_dir/libbox.${pair##*:}"
+	if ! "$tool" "${pair%%:*}" -o "$ns_lib" "$ns_dir/box.actx" ||
+		! "$tool" -o "$ns_dir/use$exe_suffix" "$ns_lib" "$ns_dir/use.actx"; then
+		echo "FAIL library_namespace ${pair%%:*}: compile or link failed" >&2
+		failed=1
+		continue
+	fi
+	prepare_binary "$ns_dir/use$exe_suffix"
+	prepare_binary "$ns_lib"
+	status=0
+	(cd "$ns_dir" && LD_LIBRARY_PATH=. DYLD_LIBRARY_PATH=. "./use$exe_suffix") || status=$?
+	echo "library_namespace exit: $status (expected 0)"
+	if [[ $status -ne 0 ]]; then
+		echo "FAIL library_namespace ${pair%%:*}: expected return 0, got $status" >&2
+		failed=1
+	fi
+	# A short name outside of its namespace, a constant that stands where a type belongs, and hidden enums.
+	for bad in use_short use_short_enum use_const_type use_priv_enum use_prot_enum; do
+		if "$tool" -o "$ns_dir/$bad$exe_suffix" "$ns_lib" "$ns_dir/$bad.actx"; then
+			echo "FAIL library_namespace ${pair%%:*}: expected $bad to be rejected" >&2
+			failed=1
+		fi
+	done
+done
 
 # A library that was cut short is reported instead of crashing the compiler.
 echo "=== damaged_library (expect failure) ==="

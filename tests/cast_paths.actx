@@ -8,6 +8,8 @@ Class B
 	}
 }
 
+UInt_64 *g_cookie
+
 UInt_8 Main(Const Char_8 *args)
 {
 	UInt_64 nums[2] = {4, 9}
@@ -21,5 +23,8 @@ UInt_8 Main(Const Char_8 *args)
 	B *bp = &b
 	If (((B *)bp)->v != 7)
 		Return 3
+	g_cookie = &nums[1]
+	If (*((UInt_64 *)g_cookie - 1) != 4)
+		Return 4
 	Return 0
 }

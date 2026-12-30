@@ -1,0 +1,37 @@
+/* Class value init and return may convert through a constructor. */
+Class Name
+{
+	Char_8 *text
+
+	Name(Const Char_8 *src)
+	{
+		this->text = src
+	}
+
+	UInt_64 First()
+	{
+		Return this->text[0]
+	}
+}
+
+Name Make()
+{
+	Return "Ok"
+}
+
+UInt_8 Main(Const Char_8 *args)
+{
+	Name n = "Hi"
+	If (n.First() != 'H')
+		Return 1
+
+	Name m("Hi")
+	If (m.First() != 'H')
+		Return 2
+
+	Name r = Make()
+	If (r.First() != 'O')
+		Return 3
+
+	Return 0
+}

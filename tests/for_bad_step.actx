@@ -1,0 +1,6 @@
+UInt_8 Main(Const Char_8 *args)
+{
+	For (UInt_64 i = 0; i < 3; missing = missing + 1)
+		++i
+	Return 0
+}

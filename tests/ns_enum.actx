@@ -1,0 +1,110 @@
+/* Inside of a namespace the values of its enums need no qualification. */
+Enum Mode
+{
+	OFF = 50,
+	ON
+}
+
+Enum Top
+{
+	FIRST = 70
+}
+
+Namespace A
+{
+	Enum Mode
+	{
+		OFF,
+		ON,
+		AUTO = 300
+	}
+
+	Const UInt_64 COUNT = 4
+	Mode g_mode = Mode::AUTO
+
+	Class Switchable
+	{
+		Public:
+		Mode mode
+		UInt_64 sizes[Mode::ON]
+
+		Switchable()
+		{
+			mode = Mode::ON
+		}
+
+		Bool Is(Mode wanted = Mode::ON) Const
+		{
+			Return mode == wanted
+		}
+	}
+
+	T Choose<T>(T a, T b, Mode m)
+	{
+		If (m == Mode::ON)
+			Return a
+		Return b
+	}
+
+	UInt_64 Inside()
+	{
+		Mode mode = Mode::AUTO
+		If (mode != Mode::AUTO || mode != A::Mode::AUTO || Mode::ON != 1 || g_mode != Mode::AUTO)
+			Return 1
+		Switch (mode)
+		{
+			Case Mode::OFF:
+				Return 2
+			Case Mode::AUTO:
+				Break
+			Default:
+				Return 3
+		}
+		UInt_64 list[2]
+		list[0] = Mode::ON
+		list[Mode::ON] = Mode::AUTO
+		If (list[0] + list[1] != 301 || (UInt_8)Mode::AUTO != 44)
+			Return 4
+		mode = True ? Mode::ON : Mode::OFF
+		If (mode != Mode::ON || Top::FIRST != 70)
+			Return 5
+		Switchable item
+		If (!item.Is() || item.Is(Mode::OFF) || Choose<UInt_64>(7, 8, Mode::ON) != 7)
+			Return 6
+		Return 0
+	}
+
+	Namespace Deep
+	{
+		Enum Level
+		{
+			LOW = 9
+		}
+
+		/* The nearest enum with the name wins. */
+		UInt_64 Reach()
+		{
+			Return Mode::AUTO + Level::LOW + Deep::Level::LOW + COUNT
+		}
+	}
+}
+
+Namespace B
+{
+	UInt_64 Other()
+	{
+		Return Mode::ON
+	}
+}
+
+UInt_8 Main(Const Char_8 *args)
+{
+	UInt_64 inside = A::Inside()
+	If (inside != 0)
+		Return (UInt_8)inside
+	If (Mode::ON != 51 || B::Other() != 51 || A::Mode::ON != 1)
+		Return 20
+	If (A::Deep::Reach() != 322 || A::g_mode != A::Mode::AUTO)
+		Return 21
+	Return 0
+}

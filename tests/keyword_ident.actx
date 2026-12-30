@@ -1,0 +1,14 @@
+/* Keywords are case-sensitive, so a different spelling is an identifier. */
+UInt_64 Test()
+{
+	UInt_64 return = 7
+	UInt_64 iff = 3
+	Return return + iff
+}
+
+UInt_8 Main(Const Char_8 *args)
+{
+	If (Test() != 10)
+		Return 1
+	Return 0
+}

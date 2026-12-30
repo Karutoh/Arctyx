@@ -1,0 +1,10 @@
+/* Only an integer type can store an enum. */
+Enum State : Float_32
+{
+	OPEN
+}
+
+UInt_8 Main(Const Char_8 *args)
+{
+	Return 0
+}

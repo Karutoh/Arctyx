@@ -1,0 +1,71 @@
+Namespace lib
+{
+	Class Box
+	{
+		Public:
+		UInt_64 v
+		Box()
+		{
+			v = 7
+		}
+	}
+	Class Conv<T>
+	{
+		Public:
+		T *data
+		Conv()
+		{
+			data = New T[4]
+			data[2].v = 42
+		}
+		~Conv()
+		{
+			DelArr data
+		}
+		T *() Const
+		{
+			Return data
+		}
+	}
+}
+Class my_point
+{
+	Public:
+	UInt_64 v
+	my_point()
+	{
+		v = 3
+	}
+}
+Class Both
+{
+	Public:
+	my_point p
+	UInt_64 n[2]
+	Both()
+	{
+		n[1] = 9
+	}
+	my_point() Const
+	{
+		my_point out
+		Return out
+	}
+	UInt_64 *() Const
+	{
+		Return &n[0]
+	}
+}
+UInt_8 Main(Const Char_8 *args)
+{
+	lib::Conv<lib::Box> c
+	If (c[2].v != 42 || c[1].v != 7)
+		Return 1
+	lib::Box *p = c
+	If (p[2].v != 42)
+		Return 2
+	Both b
+	If (b[1] != 9)
+		Return 3
+	Return 0
+}

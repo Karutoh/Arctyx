@@ -1,0 +1,294 @@
+/* An enum inside of a class belongs to the class. */
+Enum State
+{
+	OPEN = 50
+}
+
+Class Door
+{
+	Enum State
+	{
+		OPEN,
+		CLOSED,
+		STUCK = 300
+	}
+
+	Priv Enum Secret
+	{
+		CODE = 77
+	}
+
+	Prot Enum Shared
+	{
+		TAG = 88
+	}
+
+	State state
+	UInt_64 marks[State::CLOSED]
+	Priv Secret secret
+
+	Door(State start = State::CLOSED)
+	{
+		state = start
+		secret = Secret::CODE
+	}
+
+	Bool Is(State wanted) Const
+	{
+		Return state == wanted
+	}
+
+	State Next()
+	{
+		Switch (state)
+		{
+			Case State::OPEN:
+				Return State::CLOSED
+			Case Door::State::CLOSED:
+				Return State::STUCK
+			Default:
+				Return State::OPEN
+		}
+	}
+
+	UInt_64 Code() Const
+	{
+		Return secret
+	}
+
+	Static State First()
+	{
+		Return State::STUCK
+	}
+}
+
+/* Another class may use the same name. */
+Class Light
+{
+	Enum State {
+		OFF = 7,
+		ON
+	}
+
+	State state
+
+	Light()
+	{
+		state = State::ON
+	}
+}
+
+/* A class finds the enums of its parents. */
+Class Gate : Door
+{
+	State last
+
+	Gate()
+	{
+		last = State::STUCK
+	}
+
+	UInt_64 Tag()
+	{
+		Shared tag = Shared::TAG
+		Return tag
+	}
+}
+
+Class Portal : Gate
+{
+	UInt_64 Far()
+	{
+		Return State::STUCK + Shared::TAG
+	}
+}
+
+Class Box<T>
+{
+	Enum Mode
+	{
+		EMPTY = 4,
+		FULL
+	}
+
+	T value
+	Mode mode
+
+	Box()
+	{
+		mode = Mode::EMPTY
+	}
+
+	Void Set(Const T &start)
+	{
+		value = start
+		mode = Mode::FULL
+		Return
+	}
+}
+
+Class Crate : Box<UInt_64>
+{
+	Bool Full()
+	{
+		Return mode == Mode::FULL
+	}
+}
+
+/* No instance of this one exists. */
+Class Unused<T>
+{
+	Enum Kind
+	{
+		ONLY = 21
+	}
+
+	T value
+}
+
+Interface Shape
+{
+	Enum Side
+	{
+		LEFT = 31
+	}
+
+	Virt UInt_64 Area() = Null
+}
+
+Namespace A
+{
+	Enum Mode
+	{
+		ON = 1
+	}
+
+	Class Knob
+	{
+		Enum Turn
+		{
+			LEFT = 41
+		}
+
+		Turn turn
+		Panel::Mode mode
+
+		Knob()
+		{
+			turn = Turn::LEFT
+			mode = Panel::Mode::OFF
+		}
+	}
+
+	Class Panel
+	{
+		Enum Mode
+		{
+			ON = 9,
+			OFF
+		}
+
+		Mode mode
+		Knob knob
+
+		Panel()
+		{
+			mode = Mode::ON
+		}
+	}
+
+	UInt_64 Inside()
+	{
+		Panel panel
+		Return Mode::ON + Panel::Mode::ON + panel.mode + panel.knob.turn + panel.knob.mode
+	}
+
+	Class Lid : Door
+	{
+		State own
+
+		Lid()
+		{
+			own = State::STUCK
+		}
+	}
+}
+
+Door::State g_state = Door::State::STUCK
+
+Door::State Pick(Door::State a, Light::State b)
+{
+	If (b == Light::State::ON)
+		Return a
+	Return Door::State::OPEN
+}
+
+UInt_64 Kind(Door::State state)
+{
+	Return 1
+}
+
+UInt_64 Kind(Light::State state)
+{
+	Return 2
+}
+
+UInt_8 Main(Const Char_8 *args)
+{
+	Door door
+	If (door.state != Door::State::CLOSED || !door.Is(Door::State::CLOSED) || door.Code() != 77)
+		Return 1
+	door.state = door.Next()
+	If (door.state != Door::State::STUCK || door.state != 300 || door.Next() != Door::State::OPEN)
+		Return 2
+	If (State::OPEN != 50 || Door::State::OPEN != 0 || g_state != 300 || Door::First() != 300)
+		Return 3
+	Light light
+	If (light.state != Light::State::ON || Light::State::OFF != 7)
+		Return 4
+	Door::State state = Door::State::CLOSED
+	Light::State lamp = Light::State::ON
+	State top = State::OPEN
+	If (Pick(state, lamp) != 1 || Kind(state) != 1 || Kind(lamp) != 2 || top != 50 || SizeOf(Door::State) != 8)
+		Return 5
+	Gate gate
+	If (gate.last != Door::State::STUCK || gate.Tag() != 88 || Gate::State::STUCK != 300)
+		Return 6
+	Portal portal
+	Portal::State far = Portal::State::STUCK
+	If (portal.Far() != 388 || far != 300)
+		Return 7
+	Box<UInt_64> box
+	If (box.mode != Box::Mode::EMPTY)
+		Return 8
+	box.Set(3)
+	Box<UInt_8> small
+	Box::Mode mode = box.mode
+	If (mode != Box::Mode::FULL || mode != Box<UInt_64>::Mode::FULL || small.mode != Box<UInt_8>::Mode::EMPTY)
+		Return 9
+	Box<UInt_64>::Mode same = Box<UInt_8>::Mode::FULL
+	Crate crate
+	crate.Set(6)
+	If (same != mode || !crate.Full() || Crate::Mode::FULL != 5 || Unused::Kind::ONLY != 21)
+		Return 10
+	If (Shape::Side::LEFT != 31)
+		Return 11
+	If (A::Inside() != 70 || A::Mode::ON != 1 || A::Panel::Mode::ON != 9 || A::Knob::Turn::LEFT != 41)
+		Return 12
+	A::Lid lid
+	If (lid.own != 300 || A::Lid::State::STUCK != 300)
+		Return 13
+	Door::State *link = &state
+	*link = (Door::State)300
+	Box<Door::State> held
+	held.Set(state)
+	If (held.value != Door::State::STUCK)
+		Return 14
+	Switch (state)
+	{
+		Case Door::State::STUCK:
+			Return 0
+		Default:
+			Return 15
+	}
+}

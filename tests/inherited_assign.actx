@@ -1,0 +1,37 @@
+Class Base
+{
+	Public:
+	UInt_64 a
+	UInt_64 how
+	Base()
+	{
+		a = 0
+		how = 0
+	}
+	Void =(Const Base &src)
+	{
+		a = src.a
+		how = 1
+	}
+}
+Class Der : Base
+{
+	Public:
+	UInt_64 b
+	Der()
+	{
+		Base()
+		b = 0
+	}
+}
+UInt_8 Main(Const Char_8 *args)
+{
+	Der x
+	x.a = 3
+	x.b = 4
+	Der y
+	y = x
+	If (y.a != 3 || y.b != 4 || y.how != 1)
+		Return 1
+	Return 0
+}

@@ -1,0 +1,187 @@
+/* A list builds a class through the constructor that takes a pointer and a count. */
+/* Live allocations. An object that was moved from owns nothing. */
+SInt_64 g_live = 0
+
+Class Text
+{
+	Public:
+	Char_8 first
+	UInt_64 *owned
+
+	Text()
+	{
+		first = 0
+		owned = New UInt_64[1]
+		++g_live
+	}
+
+	Text(Const Char_8 *src)
+	{
+		first = src[0]
+		owned = New UInt_64[1]
+		++g_live
+	}
+
+	Text(Const Text &src)
+	{
+		first = src.first
+		owned = New UInt_64[1]
+		++g_live
+	}
+
+	Void =(Const Text &src)
+	{
+		first = src.first
+	}
+
+	~Text()
+	{
+		If (owned)
+			--g_live
+		DelArr owned
+	}
+}
+
+Class List<T>
+{
+	Public:
+	T *data
+	UInt_64 size
+
+	List()
+	{
+		data = Null
+		size = 0
+	}
+
+	List(Const UInt_64 &count)
+	{
+		data = New T[count]
+		size = count
+		++g_live
+	}
+
+	List(Const T *in, Const UInt_64 &count)
+	{
+		data = New T[count]
+		size = count
+		For (UInt_64 i = 0; i < count; ++i)
+			data[i] = in[i]
+		++g_live
+	}
+
+	List(Const List<T> &src)
+	{
+		data = New T[src.size]
+		size = src.size
+		For (UInt_64 i = 0; i < size; ++i)
+			data[i] = src.data[i]
+		++g_live
+	}
+
+	Void =(Const List<T> &src)
+	{
+		If (!data)
+			++g_live
+		DelArr data
+		data = New T[src.size]
+		size = src.size
+		For (UInt_64 i = 0; i < size; ++i)
+			data[i] = src.data[i]
+	}
+
+	~List()
+	{
+		If (data)
+			--g_live
+		DelArr data
+	}
+}
+
+List<UInt_64> g_list = {3, 4, 5}
+List<Text> g_texts = {"x", "y"}
+
+List<UInt_64> Make(UInt_64 n)
+{
+	Return {n, n + 1, n * 2}
+}
+
+UInt_64 Run()
+{
+	List<UInt_64> a = {12, 56, 77, 324, 75647}
+	If (a.size != 5 || a.data[0] != 12 || a.data[3] != 324 || a.data[4] != 75647)
+		Return 1
+
+	/* One element is a list, not a count. An empty list uses the default constructor. */
+	List<UInt_64> one = {9}
+	List<UInt_64> none = {}
+	If (one.size != 1 || one.data[0] != 9 || none.size != 0)
+		Return 2
+
+	/* Constructor arguments can index an array. */
+	UInt_64 raw[3]
+	raw[0] = 2
+	raw[1] = 8
+	raw[2] = 6
+	List<UInt_64> part(&raw[1], raw[0])
+	If (part.size != 2 || part.data[0] != 8 || part.data[1] != 6)
+		Return 22
+
+	/* Elements are expressions and take the element type. */
+	UInt_64 n = 3
+	List<UInt_64> b = {n++, n, (n + 1) * 2, a.data[1],}
+	If (b.size != 4 || b.data[0] != 3 || b.data[1] != 4 || b.data[2] != 10 || b.data[3] != 56)
+		Return 3
+	List<SInt_16> c = {-5, 6}
+	If (c.data[0] != -5 || c.data[1] != 6)
+		Return 4
+	List<Float_32> f = {1.5, -2.5, 3}
+	If (f.data[0] != 1.5 || f.data[1] != -2.5 || f.data[2] != 3.0)
+		Return 5
+
+	List<Text> t = {"one", "two"}
+	If (t.size != 2 || t.data[0].first != 'o' || t.data[1].first != 't')
+		Return 6
+	List<List<UInt_64>> nested = {{1, 2}, {3}}
+	If (nested.size != 2 || nested.data[0].size != 2 || nested.data[0].data[1] != 2 || nested.data[1].data[0] != 3)
+		Return 7
+
+	a = {4, 5}
+	If (a.size != 2 || a.data[1] != 5)
+		Return 8
+	List<UInt_64> m = Make(7)
+	If (m.size != 3 || m.data[0] != 7 || m.data[1] != 8 || m.data[2] != 14)
+		Return 9
+	For (UInt_64 i = 0; i < 3; ++i)
+	{
+		List<UInt_64> each = {i, i + 10}
+		If (each.data[0] != i || each.data[1] != i + 10)
+			Return 10
+	}
+	Static List<UInt_64> kept = {1, 2, 3}
+	kept.data[0]++
+	If (kept.size != 3 || kept.data[2] != 3)
+		Return 11
+	Return 0
+}
+
+UInt_8 Main(Const Char_8 *args)
+{
+	If (g_list.size != 3 || g_list.data[0] != 3 || g_list.data[2] != 5)
+		Return 18
+	If (g_texts.size != 2 || g_texts.data[1].first != 'y')
+		Return 19
+	SInt_64 before = g_live
+	UInt_64 result = Run()
+	If (result)
+		Return (UInt_8)result
+	/* Only the static list is left. */
+	If (g_live != before + 1)
+		Return 20
+	result = Run()
+	If (result)
+		Return (UInt_8)result
+	If (g_live != before + 1)
+		Return 21
+	Return 0
+}

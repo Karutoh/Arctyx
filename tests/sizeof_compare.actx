@@ -1,0 +1,22 @@
+Struct P
+{
+	UInt_64 a
+}
+Struct Q
+{
+	UInt_64 a
+	UInt_64 b
+}
+UInt_8 Main(Const Char_8 *args)
+{
+	If (SizeOf(P) == SizeOf(Q))
+		Return 1
+	If (SizeOf(P) + SizeOf(Q) != 24)
+		Return 2
+	If (SizeOf(Q) < SizeOf(P))
+		Return 3
+	UInt_64 n = SizeOf(Q) * 2 - SizeOf(P)
+	If (n != 24)
+		Return 4
+	Return 0
+}

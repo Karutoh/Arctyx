@@ -1,0 +1,133 @@
+/* An enum is a type with the size and sign of its values, wherever a type can stand. */
+Enum Big
+{
+	SMALL = 1,
+	MID = 200,
+	WIDE = 300,
+	HUGE = 5000000000
+}
+
+Class Holder
+{
+	Public:
+	Big first
+	UInt_8 mark
+	Big second
+
+	Holder(Big start)
+	{
+		mark = 7
+		first = start
+		second = Big::HUGE
+	}
+
+	Big Get() Const
+	{
+		Return second
+	}
+}
+
+Big g_big = Big::WIDE
+Big g_list[2]
+
+Big Give(Const Big value)
+{
+	Return value
+}
+
+Void Raise(Big &value)
+{
+	value = Big::HUGE
+	Return
+}
+
+Big, Bool Both(Big value)
+{
+	Return value, True
+}
+
+UInt_64 Kind(Big value)
+{
+	Return 1
+}
+
+UInt_64 Kind(UInt_64 value)
+{
+	Return 2
+}
+
+Big Kept()
+{
+	Static Big last = Big::MID
+	Big out = last
+	last = Big::HUGE
+	Return out
+}
+
+UInt_8 Main(Const Char_8 *args)
+{
+	/* A name may differ from its enum only in case. */
+	Big big = Big::WIDE
+	If (big != Big::WIDE || big != 300 || SizeOf(Big) != 8 || SizeOf(big) != 8)
+		Return 1
+	big = Big::HUGE
+	If (big != Big::HUGE || big < Big::WIDE)
+		Return 2
+	Big mid = Big::MID
+	If (mid != 200 || mid < Big::SMALL)
+		Return 3
+
+	Holder holder(Big::WIDE)
+	If (holder.first != Big::WIDE || holder.mark != 7 || holder.Get() != Big::HUGE)
+		Return 4
+	g_list[1] = Big::HUGE
+	If (g_big != Big::WIDE || g_list[0] != 0 || g_list[1] != Big::HUGE)
+		Return 5
+	Big list[3]
+	list[0] = Big::MID
+	list[1] = Big::HUGE
+	list[2] = Big::SMALL
+	If (list[0] != Big::MID || list[1] != Big::HUGE || list[2] != Big::SMALL)
+		Return 6
+
+	If (Give(Big::HUGE) != Big::HUGE)
+		Return 7
+	Raise(mid)
+	If (mid != Big::HUGE)
+		Return 8
+	Bool ok = False
+	mid, ok = Both(Big::WIDE)
+	If (mid != Big::WIDE || !ok)
+		Return 9
+	UInt_64 number = 1
+	If (Kind(mid) != 1 || Kind(number) != 2)
+		Return 10
+
+	Big *link = &mid
+	*link = Big::HUGE
+	If (mid != Big::HUGE || *link != Big::HUGE)
+		Return 11
+	Big *heap = New Big[2]
+	heap[0] = Big::SMALL
+	heap[1] = Big::WIDE
+	If (heap[0] != Big::SMALL || heap[1] != Big::WIDE)
+		Return 12
+	DelArr heap
+
+	number = 300
+	mid = (Big)number
+	If (mid != Big::WIDE || (UInt_8)mid != 44)
+		Return 13
+	Switch (mid)
+	{
+		Case Big::MID:
+			Return 14
+		Case Big::WIDE:
+			Break
+		Default:
+			Return 15
+	}
+	If (Kept() != Big::MID || Kept() != Big::HUGE)
+		Return 16
+	Return 0
+}

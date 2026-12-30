@@ -1,0 +1,217 @@
+/* Values of one enum combine to a value of that enum. */
+Namespace asl
+{
+	Class File
+	{
+		Enum Mode : UInt_8
+		{
+			READ = 1 << 0,
+			WRITE = 1 << 1,
+			APPEND = 1 << 2,
+			ALL = Mode::READ | Mode::WRITE | Mode::APPEND,
+			NOT_READ = ~Mode::READ,
+			SHORT = WRITE | APPEND
+		}
+
+		Static Const Mode BOTH = Mode::READ | Mode::WRITE
+
+		Mode mode
+
+		File(Mode start = Mode::READ | Mode::WRITE)
+		{
+			mode = start
+		}
+
+		File(UInt_64 number)
+		{
+			mode = Mode::APPEND
+		}
+
+		Mode Get() Const
+		{
+			Return mode
+		}
+
+		Bool Has(Mode wanted) Const
+		{
+			Return (mode & wanted) == wanted
+		}
+
+		Void Add(Mode more)
+		{
+			mode |= more
+			Return
+		}
+
+		Void Drop(Mode less)
+		{
+			mode &= ~less
+			Return
+		}
+	}
+}
+
+Enum Wide
+{
+	HIGH = 5000000000,
+	LOW = 1
+}
+
+Enum Sign : SInt_16
+{
+	NONE = 0,
+	ONE = 1,
+	MINUS = -2
+}
+
+Const asl::File::Mode SAVED = asl::File::Mode::WRITE | asl::File::Mode::APPEND
+Const asl::File::Mode OTHERS = ~asl::File::Mode::READ
+asl::File::Mode g_mode = asl::File::Mode::READ | asl::File::Mode::APPEND
+asl::File::Mode g_list[] = {asl::File::Mode::READ, asl::File::Mode::READ | asl::File::Mode::WRITE}
+
+/* The narrow overloads come first, so that a tie would pick the wrong one. */
+UInt_64 Kind(UInt_8 value)
+{
+	Return 1
+}
+
+UInt_64 Kind(UInt_64 value)
+{
+	Return 2
+}
+
+UInt_64 Kind(asl::File::Mode value)
+{
+	Return 3
+}
+
+UInt_64 Kind(Sign value)
+{
+	Return 4
+}
+
+UInt_64 Stored(UInt_8 value)
+{
+	Return 1
+}
+
+UInt_64 Stored(SInt_16 value)
+{
+	Return 2
+}
+
+UInt_64 Stored(UInt_64 value)
+{
+	Return 3
+}
+
+asl::File::Mode Pick(asl::File::Mode a, asl::File::Mode b, Bool both)
+{
+	If (both)
+		Return a | b
+	Return a & b
+}
+
+UInt_8 Types()
+{
+	asl::File::Mode read = asl::File::Mode::READ
+	asl::File::Mode write = asl::File::Mode::WRITE
+	asl::File file
+	asl::File::Mode list[2]
+	list[1] = write
+	asl::File::Mode *link = &write
+	If (Kind(asl::File::Mode::READ) != 3 || Kind(asl::File::Mode::READ | asl::File::Mode::WRITE) != 3)
+		Return 1
+	If (Kind(read | write) != 3 || Kind(read & write) != 3 || Kind(read ^ write) != 3 || Kind(~read) != 3)
+		Return 2
+	If (Kind((read | write) & ~read) != 3 || Kind(True ? read : write) != 3 || Kind((read)) != 3)
+		Return 3
+	If (Kind(file.mode) != 3 || Kind(file.mode | read) != 3 || Kind(list[1]) != 3 || Kind(list[1] | read) != 3)
+		Return 4
+	If (Kind(file.Get()) != 3 || Kind(file.Get() | write) != 3 || Kind(*link) != 3 || Kind((asl::File::Mode)3) != 3)
+		Return 5
+	If (Kind(SAVED) != 3 || Kind(asl::File.BOTH | read) != 3 || Kind(g_mode | read) != 3 || Kind(g_list[1]) != 3)
+		Return 6
+	/* Anything else is a number. */
+	UInt_64 number = 1
+	If (Kind(read | number) != 2 || Kind(read + write) == 3 || Kind(number) != 2)
+		Return 7
+	If (Kind(Sign::ONE | Sign::MINUS) != 4 || Kind(~Sign::ONE) != 4)
+		Return 8
+	/* An enum prefers the integer that stores it. */
+	Wide wide = Wide::HIGH
+	Sign sign = Sign::ONE
+	If (Stored(wide) != 3 || Stored(wide | Wide::LOW) != 3 || Stored(read) != 1 || Stored(sign) != 2)
+		Return 9
+	UInt_64 bytes[2]
+	bytes[0] = 5000000000
+	If (Stored(bytes[0]) != 3)
+		Return 10
+	Return 0
+}
+
+UInt_8 Values()
+{
+	asl::File::Mode mode = asl::File::Mode::READ | asl::File::Mode::WRITE
+	If (mode != 3 || asl::File::Mode::ALL != 7 || asl::File::Mode::NOT_READ != 254 || asl::File::Mode::SHORT != 6)
+		Return 20
+	/* The result of ~ stays inside of the byte. */
+	asl::File::Mode others = ~asl::File::Mode::READ
+	mode = asl::File::Mode::READ
+	If (others != ~mode || ~mode != 254 || ~asl::File::Mode::READ != OTHERS || (UInt_64)~mode != 254)
+		Return 21
+	Sign sign = ~Sign::ONE
+	If (sign != Sign::MINUS || ~sign != Sign::ONE || sign >= 0)
+		Return 22
+	If (SAVED != 6 || asl::File.BOTH != 3 || g_mode != 5 || g_list[0] != 1 || g_list[1] != 3)
+		Return 23
+	asl::File::Mode list[2] = {asl::File::Mode::WRITE, ~asl::File::Mode::WRITE & asl::File::Mode::ALL}
+	If (list[0] != 2 || list[1] != 5)
+		Return 24
+	asl::File::Mode *heap = New asl::File::Mode[2] {asl::File::Mode::READ | asl::File::Mode::APPEND, SAVED}
+	If (heap[0] != 5 || heap[1] != 6)
+		Return 25
+	DelArr heap
+	If (Pick(mode, asl::File::Mode::WRITE, True) != 3 || Pick(mode, asl::File::Mode::WRITE, False) != 0)
+		Return 26
+	Return 0
+}
+
+UInt_8 Objects()
+{
+	asl::File plain
+	If (plain.mode != 3 || !plain.Has(asl::File::Mode::READ | asl::File::Mode::WRITE))
+		Return 40
+	asl::File file(asl::File::Mode::READ | asl::File::Mode::APPEND)
+	If (file.mode != 5 || file.Has(asl::File::Mode::WRITE))
+		Return 41
+	file.Add(asl::File::Mode::WRITE)
+	If (file.mode != asl::File::Mode::ALL)
+		Return 42
+	file.Drop(asl::File::Mode::READ | asl::File::Mode::APPEND)
+	If (file.mode != asl::File::Mode::WRITE)
+		Return 43
+	file.mode |= asl::File::Mode::READ
+	Switch (file.mode)
+	{
+		Case asl::File::Mode::READ:
+			Return 44
+		Case asl::File::Mode::READ | asl::File::Mode::WRITE:
+			Break
+		Default:
+			Return 45
+	}
+	If (file.mode & asl::File::Mode::APPEND)
+		Return 46
+	Return 0
+}
+
+UInt_8 Main(Const Char_8 *args)
+{
+	UInt_8 failed = Types()
+	If (failed == 0)
+		failed = Values()
+	If (failed == 0)
+		failed = Objects()
+	Return failed
+}

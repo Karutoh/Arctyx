@@ -1,0 +1,18 @@
+Class Pair
+{
+	Public:
+	UInt_64 a
+	UInt_64 b
+
+	Pair()
+	{
+		a = 0
+		b = 0
+	}
+}
+
+UInt_8 Main(Const Char_8 *args)
+{
+	Pair pair = {1, 2}
+	Return 0
+}

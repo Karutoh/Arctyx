@@ -1,0 +1,119 @@
+Class Box
+{
+	Public:
+	UInt_64 v
+	UInt_64 w
+	Box()
+	{
+		v = 1
+	}
+	Box(UInt_64 n)
+	{
+		v = n
+	}
+	Box(Const Box &src)
+	{
+		v = src.v
+	}
+	~Box()
+	{
+	}
+}
+Class Arr
+{
+	Public:
+	Box data[4]
+	Box [](UInt_64 i)
+	{
+		Return Box(i + 10)
+	}
+}
+Class Refs
+{
+	Public:
+	Box *data
+	Refs()
+	{
+		data = New Box[4]
+		data[2].v = 22
+	}
+	~Refs()
+	{
+		DelArr data
+	}
+	Box &[](UInt_64 i)
+	{
+		Return data[i]
+	}
+}
+Class Ptrs
+{
+	Public:
+	Box *data
+	Ptrs()
+	{
+		data = New Box[4]
+		data[2].v = 32
+	}
+	~Ptrs()
+	{
+		DelArr data
+	}
+	Box *[](UInt_64 i)
+	{
+		Return &data[i]
+	}
+}
+Class Conv
+{
+	Public:
+	Box *data
+	Conv()
+	{
+		data = New Box[4]
+		data[2].v = 42
+	}
+	~Conv()
+	{
+		DelArr data
+	}
+	Box *() Const
+	{
+		Return data
+	}
+}
+UInt_8 Main(Const Char_8 *args)
+{
+	Arr a
+	Box m = a[1]
+	If (m.v != 11)
+		Return 1
+	m = a[2]
+	If (m.v != 12)
+		Return 2
+	Refs r
+	Box n = r[2]
+	If (n.v != 22)
+		Return 3
+	n = r[1]
+	If (n.v != 1 || r[2].v != 22)
+		Return 4
+	Ptrs p
+	Box q = p[2]
+	If (q.v != 32)
+		Return 5
+	q = p[1]
+	If (q.v != 1)
+		Return 6
+	Conv c
+	Box s = c[2]
+	If (s.v != 42)
+		Return 7
+	s = c[1]
+	If (s.v != 1)
+		Return 8
+	Box t(c[2])
+	If (t.v != 42)
+		Return 9
+	Return 0
+}

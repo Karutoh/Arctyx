@@ -1,0 +1,15 @@
+/* A struct has fields only. */
+Struct Point
+{
+	UInt_64 x
+
+	Interface Named
+	{
+		Virt UInt_64 Id() = Null
+	}
+}
+
+UInt_8 Main(Const Char_8 *args)
+{
+	Return 0
+}

@@ -1,0 +1,17 @@
+Class Counter
+{
+	Public:
+	UInt_64 value
+
+	Void ++()
+	{
+		this->value = this->value + 1
+	}
+}
+
+UInt_8 Main(Const Char_8 *args)
+{
+	Counter counter
+	UInt_64 value = counter++
+	Return 0
+}

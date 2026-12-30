@@ -1,0 +1,281 @@
+/* An enum outside of any namespace. */
+Enum Side
+{
+	LEFT,
+	RIGHT = 4
+}
+
+Namespace Lib
+{
+	Enum Mode
+	{
+		OFF,
+		ON,
+		AUTO = 6
+	}
+
+	/* Enums that a small integer stores. */
+	Enum Kind : UInt_8
+	{
+		HELLO,
+		BYE = 255
+	}
+
+	Enum Code : SInt_16
+	{
+		DENIED = -300,
+		FINE = 0
+	}
+
+	Struct Header
+	{
+		Kind kind
+		UInt_8 mark
+		Code code
+	}
+
+	Code Check(Kind kind)
+	{
+		If (kind == Kind::BYE)
+			Return Code::DENIED
+		Return Code::FINE
+	}
+
+	/* Enums whose values combine. */
+	Class BaseFile
+	{
+		Enum Mode : UInt_8
+		{
+			READ = 1,
+			WRITE = 2,
+			BOTH = READ | WRITE
+		}
+
+		Static Const Mode FULL = Mode::READ | Mode::WRITE
+		Mode mode
+
+		BaseFile(Mode start)
+		{
+			mode = start
+		}
+
+		Bool Has(Mode part)
+		{
+			Return (mode & part) == part
+		}
+	}
+
+	Class File : BaseFile
+	{
+		File(Mode start)
+		{
+			BaseFile(start | Mode::READ)
+		}
+	}
+
+	Const BaseFile::Mode SAVED = BaseFile::Mode::READ | BaseFile::Mode::WRITE
+
+	UInt_64 Sort(UInt_64 v)
+	{
+		Return 1
+	}
+
+	UInt_64 Sort(UInt_8 v)
+	{
+		Return 2
+	}
+
+	UInt_64 Sort(BaseFile::Mode v)
+	{
+		Return 3
+	}
+
+	/* A constant is not a type, although a library stores it like an enum value. */
+	Const UInt_64 LIMIT = 9
+
+	Namespace Deep
+	{
+		Enum Level
+		{
+			LOW = 2,
+			HIGH
+		}
+
+		/* An enum of the namespace around this one. */
+		Mode Outer()
+		{
+			Return Mode::AUTO
+		}
+	}
+
+	Class Switchable
+	{
+		Public:
+		Mode mode
+
+		Switchable(Mode start)
+		{
+			mode = start
+		}
+
+		Mode Next(Mode from)
+		{
+			If (from == Mode::OFF)
+				Return Mode::ON
+			Return Mode::AUTO
+		}
+	}
+
+	/* Enums that belong to a class. */
+	Class Door
+	{
+		Enum State
+		{
+			OPEN,
+			CLOSED,
+			STUCK = 300
+		}
+
+		Priv Enum Secret
+		{
+			CODE = 77
+		}
+
+		Prot Enum Shared
+		{
+			TAG = 88
+		}
+
+		State state
+		UInt_8 mark
+
+		Door(State start)
+		{
+			state = start
+			mark = 5
+		}
+
+		State Next()
+		{
+			If (state == State::OPEN)
+				Return State::CLOSED
+			Return State::STUCK
+		}
+
+		UInt_64 Code()
+		{
+			Return Secret::CODE
+		}
+	}
+
+	/* The code of these methods is compiled in the program. */
+	Class Slot<T>
+	{
+		Enum Fill
+		{
+			EMPTY = 4,
+			FULL
+		}
+
+		Enum Step : SInt_8
+		{
+			BACK = -1,
+			STAY,
+			AHEAD
+		}
+
+		Priv Enum Hidden
+		{
+			KEY = 61
+		}
+
+		Enum Flag : UInt_8
+		{
+			WET = 1,
+			HOT = 2
+		}
+
+		Flag Mixed()
+		{
+			Return Flag::WET | Flag::HOT
+		}
+
+		T value
+		Fill fill
+		Step step
+		UInt_8 mark
+
+		Slot()
+		{
+			step = Step::BACK
+			mark = 6
+			fill = Fill::EMPTY
+		}
+
+		Void Set(Const T &start)
+		{
+			value = start
+			fill = Fill::FULL
+			Return
+		}
+
+		UInt_64 Key()
+		{
+			Return Hidden::KEY
+		}
+
+		Door::State Closed()
+		{
+			Return Door::State::CLOSED
+		}
+	}
+
+	Mode Flip(Mode m)
+	{
+		If (m == Mode::OFF)
+			Return Mode::ON
+		Return Mode::OFF
+	}
+
+	Class Item
+	{
+		Public:
+		UInt_64 v
+
+		Item()
+		{
+			v = 7
+		}
+	}
+
+	Class Box<T>
+	{
+		Public:
+		T value
+		Item item
+
+		Box()
+		{
+		}
+
+		UInt_64 Get()
+		{
+			Return item.v
+		}
+	}
+
+	/* The code of a template is compiled in the program that uses it. */
+	T Pick<T>(T a, T b, Mode m)
+	{
+		If (m == Mode::ON)
+			Return a
+		Return b
+	}
+
+	T Twice<T>(T a)
+	{
+		Return a + a
+	}
+
+	Alias Box_64 = Box<UInt_64>
+}

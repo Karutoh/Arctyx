@@ -88,16 +88,6 @@ static void WriteSymbolMeta(ehs::Serializer<ehs::UInt_64> &out, const Symbol &sy
 	}
 }
 
-static bool NameEndsWith(const ehs::Str_8 &full, const ehs::Str_8 &suffix)
-{
-	if (suffix.Size() > full.Size())
-		return false;
-	for (ehs::UInt_64 i = 0; i < suffix.Size(); ++i)
-		if (full[full.Size() - suffix.Size() + i] != suffix[i])
-			return false;
-	return true;
-}
-
 static bool FindLinkedSymbol(const ehs::Array<Symbol> &syms, const ehs::Str_8 &name, Symbol &out)
 {
 	bool found = false;
@@ -108,9 +98,9 @@ static bool FindLinkedSymbol(const ehs::Array<Symbol> &syms, const ehs::Str_8 &n
 			sym.GetType() != SymbolType::DESTRUCTOR &&
 			sym.GetType() != SymbolType::VARIABLE)
 			continue;
-
-		ehs::Str_8 full = sym.GetName();
-		if (full == name || NameEndsWith(full, "::" + name) || NameEndsWith(full, "." + name))
+		/* Relocations carry full names. A library and a program can both hold one template instance, and the
+		   last one is used. */
+		if (sym.GetName() == name)
 		{
 			out = sym;
 			found = true;

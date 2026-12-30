@@ -1,0 +1,333 @@
+/* An enum can name the integer type that stores it. */
+Enum Tiny : UInt_8
+{
+	NONE,
+	ONE,
+	LAST = 255
+}
+
+Enum Short : UInt_16 {
+	LOW = 300, HIGH = 65535
+}
+
+Enum Mid : UInt_32
+{
+	START = 4294967294
+	END
+}
+
+Enum Full : UInt_64
+{
+	TOP = 18446744073709551615
+}
+
+Enum Plain
+{
+	WIDE = 5000000000
+}
+
+Enum Sign_8 : SInt_8
+{
+	BOTTOM = -128,
+	BEFORE = -1,
+	ZERO,
+	TOP = 127
+}
+
+Enum Sign_16 : SInt_16
+{
+	BOTTOM = -32768,
+	NEXT
+}
+
+Enum Sign_32 : SInt_32
+{
+	FAILED = -2,
+	AGAIN,
+	DONE
+}
+
+Enum Sign_64 : SInt_64
+{
+	BOTTOM = -9223372036854775808,
+	TOP = 9223372036854775807
+}
+
+Const UInt_64 SHIFT = 3
+Const SInt_8 LIMIT = 1
+
+/* Any whole number that is known when compiling can be a value. */
+Enum Flag : UInt_8
+{
+	READ = 1 << 0, WRITE = 1 << 1,
+	EXEC = 1 << SHIFT,
+	ALL = Flag::READ | Flag::WRITE | Flag::EXEC,
+	REST = ~Flag::ALL & 0xFF,
+	LETTER = 'c',
+	AFTER,
+	MATH = (2 + 3) * 4 - 10 / 5 % 3
+}
+
+/* The fields of a packet stay as small as their types. */
+Struct Header
+{
+	Tiny kind
+	Sign_8 level
+	Short port
+	Mid id
+}
+
+Class Packet
+{
+	Enum Kind : UInt_8
+	{
+		HELLO,
+		DATA,
+		BYE = 200
+	}
+
+	Kind kind
+	UInt_8 mark
+	Kind history[4]
+	UInt_8 guard
+
+	Packet(Kind start)
+	{
+		mark = 7
+		guard = 9
+		kind = start
+		history[3] = Kind::BYE
+	}
+
+	Kind Last() Const
+	{
+		Return history[3]
+	}
+}
+
+Class Slot<T>
+{
+	Enum Fill : SInt_16
+	{
+		LOST = -5,
+		EMPTY = 0,
+		FULL
+	}
+
+	T value
+	Fill fill
+
+	Slot()
+	{
+		fill = Fill::LOST
+	}
+}
+
+Namespace Net
+{
+	Enum Code : SInt_8
+	{
+		DENIED = -3,
+		FINE = 0
+	}
+
+	Code Check(Bool good)
+	{
+		If (good)
+			Return Code::FINE
+		Return Code::DENIED
+	}
+}
+
+Tiny g_tiny = Tiny::LAST
+UInt_8 g_guard = 5
+Sign_8 g_sign = Sign_8::BEFORE
+Tiny g_list[3]
+Sign_8 g_signs[2]
+
+Tiny Give(Const Tiny value)
+{
+	Return value
+}
+
+Void Raise(Tiny &value)
+{
+	value = Tiny::LAST
+	Return
+}
+
+Sign_8, Short Both()
+{
+	Return Sign_8::BOTTOM, Short::HIGH
+}
+
+UInt_64 Kind(Tiny value)
+{
+	Return 1
+}
+
+UInt_64 Kind(UInt_8 value)
+{
+	Return 2
+}
+
+UInt_64 Kind(Sign_8 value)
+{
+	Return 3
+}
+
+UInt_8 Sizes()
+{
+	If (SizeOf(Tiny) != 1 || SizeOf(Short) != 2 || SizeOf(Mid) != 4 || SizeOf(Full) != 8 || SizeOf(Plain) != 8)
+		Return 1
+	If (SizeOf(Sign_8) != 1 || SizeOf(Sign_16) != 2 || SizeOf(Sign_32) != 4 || SizeOf(Sign_64) != 8)
+		Return 2
+	If (SizeOf(Packet::Kind) != 1 || SizeOf(Slot<UInt_8>::Fill) != 2 || SizeOf(Net::Code) != 1)
+		Return 3
+	/* A class has 8 bytes in front of its fields. */
+	If (SizeOf(Header) != 8 || SizeOf(Packet) != 15)
+		Return 4
+	Return 0
+}
+
+UInt_8 Values()
+{
+	If (Tiny::ONE != 1 || Mid::END != 4294967295 || Full::TOP != 18446744073709551615 || Plain::WIDE != 5000000000)
+		Return 10
+	If (Sign_8::ZERO != 0 || Sign_16::NEXT != -32767 || Sign_32::AGAIN != -1 || Sign_32::DONE != 0)
+		Return 11
+	If (Flag::WRITE != 2 || Flag::EXEC != 8 || Flag::ALL != 11 || Flag::REST != 244)
+		Return 12
+	If (Flag::LETTER != 99 || Flag::AFTER != 100 || Flag::MATH != 18)
+		Return 13
+	Return 0
+}
+
+UInt_8 Signs()
+{
+	/* A signed enum and a signed constant compare below zero. */
+	Sign_8 low = Sign_8::BOTTOM
+	If (low >= Sign_8::ZERO || Sign_8::BEFORE >= Sign_8::ZERO || Sign_8::TOP <= low)
+		Return 20
+	SInt_8 number = -5
+	If (number >= LIMIT || LIMIT <= number || low >= number)
+		Return 21
+	SInt_64 wide = low
+	If (wide != -128 || wide >= 0)
+		Return 22
+	Sign_64 big = Sign_64::BOTTOM
+	If (big >= Sign_64::TOP || big >= 0)
+		Return 23
+	Tiny high = Tiny::LAST
+	If (high < Tiny::ONE || high <= 0)
+		Return 24
+	Sign_32 state = Sign_32::FAILED
+	Switch (state)
+	{
+		Case Sign_32::AGAIN:
+			Return 25
+		Case Sign_32::FAILED:
+			Break
+		Default:
+			Return 26
+	}
+	low = (Sign_8)number
+	If (low != -5 || (SInt_32)low != -5)
+		Return 27
+	If (Net::Check(False) != Net::Code::DENIED || Net::Check(False) >= 0 || Net::Check(True) != 0)
+		Return 28
+	Return 0
+}
+
+UInt_8 Places()
+{
+	If (g_tiny != Tiny::LAST || g_guard != 5 || g_sign != Sign_8::BEFORE || g_sign >= 0)
+		Return 30
+	g_tiny = Tiny::ONE
+	g_list[1] = Tiny::LAST
+	If (g_guard != 5 || g_list[0] != 0 || g_list[1] != 255 || g_list[2] != 0)
+		Return 31
+
+	Header header
+	header.kind = Tiny::LAST
+	header.level = Sign_8::BEFORE
+	header.port = Short::HIGH
+	header.id = Mid::END
+	header.kind = Tiny::ONE
+	If (header.kind != 1 || header.level != -1 || header.port != 65535 || header.id != Mid::END)
+		Return 32
+	UInt_8 *raw = (UInt_8 *)&header
+	If (raw[0] != 1 || raw[1] != 255 || raw[2] != 255 || raw[7] != 255)
+		Return 33
+
+	Packet packet(Packet::Kind::BYE)
+	If (packet.kind != Packet::Kind::BYE || packet.mark != 7 || packet.guard != 9 || packet.Last() != 200)
+		Return 34
+	packet.history[0] = Packet::Kind::DATA
+	If (packet.mark != 7 || packet.history[0] != 1 || packet.history[3] != 200)
+		Return 35
+
+	Tiny list[4]
+	For (UInt_64 i = 0; i < 4; ++i)
+		list[i] = Tiny::ONE
+	list[2] = Tiny::LAST
+	If (list[1] != Tiny::ONE || list[2] != Tiny::LAST || list[3] != Tiny::ONE)
+		Return 36
+	/* Elements keep their sign. */
+	Sign_8 signs[2]
+	signs[0] = Sign_8::BOTTOM
+	g_signs[1] = Sign_8::BEFORE
+	If (signs[0] >= 0 || g_signs[1] >= 0 || g_signs[1] != Sign_8::BEFORE || Kind(signs[0]) != 3 || Kind(g_list[1]) != 1)
+		Return 46
+	Sign_16 *heap = New Sign_16[3]
+	heap[0] = Sign_16::BOTTOM
+	heap[1] = Sign_16::NEXT
+	heap[2] = Sign_16::BOTTOM
+	If (heap[0] != -32768 || heap[1] != Sign_16::NEXT || heap[1] >= 0)
+		Return 37
+	DelArr heap
+
+	Tiny value = Give(Tiny::ONE)
+	If (value != Tiny::ONE)
+		Return 38
+	Raise(value)
+	If (value != Tiny::LAST)
+		Return 39
+	Tiny *link = &value
+	*link = Tiny::NONE
+	If (value != Tiny::NONE || *link != 0)
+		Return 40
+	Sign_8 sign = Sign_8::ZERO
+	Short port = Short::LOW
+	sign, port = Both()
+	If (sign != Sign_8::BOTTOM || port != Short::HIGH)
+		Return 41
+	UInt_8 plain = 1
+	If (Kind(value) != 1 || Kind(plain) != 2 || Kind(sign) != 3)
+		Return 42
+
+	Slot<UInt_64> slot
+	If (slot.fill != Slot<UInt_64>::Fill::LOST || slot.fill >= 0)
+		Return 43
+	slot.fill = Slot<UInt_64>::Fill::FULL
+	Slot<UInt_64>::Fill fill = slot.fill
+	If (fill != 1)
+		Return 44
+	Flag flags = Flag::READ
+	flags = (Flag)(flags | Flag::EXEC)
+	If (flags != 9 || (flags & Flag::EXEC) == 0 || (flags & Flag::WRITE) != 0)
+		Return 45
+	Return 0
+}
+
+UInt_8 Main(Const Char_8 *args)
+{
+	UInt_8 failed = Sizes()
+	If (failed == 0)
+		failed = Values()
+	If (failed == 0)
+		failed = Signs()
+	If (failed == 0)
+		failed = Places()
+	Return failed
+}

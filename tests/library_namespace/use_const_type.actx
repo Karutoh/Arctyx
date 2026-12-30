@@ -1,0 +1,5 @@
+UInt_8 Main(Const Char_8 *args)
+{
+	Lib::LIMIT mode = 1
+	Return 0
+}

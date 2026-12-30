@@ -1,0 +1,132 @@
+/* A class with only a copy assignment also takes values that its constructors accept. */
+SInt_64 g_live = 0
+
+Class Text
+{
+	Public:
+	Char_8 *data
+
+	Text()
+	{
+		data = Null
+	}
+
+	Text(Const Char_8 *src)
+	{
+		data = New Char_8[1]
+		data[0] = src[0]
+		++g_live
+	}
+
+	Text(Const Text &src)
+	{
+		data = New Char_8[1]
+		data[0] = src.data[0]
+		++g_live
+	}
+
+	Void =(Const Text &src)
+	{
+		If (!data)
+		{
+			data = New Char_8[1]
+			++g_live
+		}
+		data[0] = src.data[0]
+	}
+
+	~Text()
+	{
+		If (data)
+			--g_live
+		DelArr data
+	}
+}
+
+Class Holder
+{
+	Public:
+	Text one
+	Text many[2]
+}
+
+/* No assignment: the old value is destroyed, but only after the new one is ready. */
+Class Plain
+{
+	Public:
+	Char_8 *data
+
+	Plain(Const Char_8 *src)
+	{
+		data = New Char_8[1]
+		data[0] = src[0]
+		++g_live
+	}
+
+	Plain(Const Plain &src)
+	{
+		data = New Char_8[1]
+		data[0] = src.data[0]
+		++g_live
+	}
+
+	~Plain()
+	{
+		If (data)
+			--g_live
+		DelArr data
+	}
+}
+
+Plain Next(Const Plain &from)
+{
+	Plain r(from)
+	r.data[0] = from.data[0] + 1
+	Return r
+}
+
+UInt_64 Run()
+{
+	Text a
+	a = "x"
+	If (a.data[0] != 'x')
+		Return 1
+	a = "y"
+	If (a.data[0] != 'y')
+		Return 2
+
+	Text list[2]
+	list[1] = "z"
+	If (list[1].data[0] != 'z')
+		Return 3
+	Text *heap = New Text[2]
+	heap[1] = "h"
+	If (heap[1].data[0] != 'h')
+		Return 4
+	DelArr heap
+
+	Holder h
+	h.one = "m"
+	h.many[1] = "n"
+	If (h.one.data[0] != 'm' || h.many[1].data[0] != 'n')
+		Return 5
+
+	Plain p("a")
+	p = Next(p)
+	If (p.data[0] != 'b')
+		Return 6
+	p = "q"
+	If (p.data[0] != 'q')
+		Return 7
+	Return 0
+}
+
+UInt_8 Main(Const Char_8 *args)
+{
+	UInt_64 result = Run()
+	If (result)
+		Return (UInt_8)result
+	If (g_live)
+		Return 20
+	Return 0
+}

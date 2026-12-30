@@ -1,0 +1,15 @@
+/* A class is declared outside of other classes. */
+Class Door
+{
+	Class Inner
+	{
+		UInt_64 v
+	}
+
+	UInt_64 k
+}
+
+UInt_8 Main(Const Char_8 *args)
+{
+	Return 0
+}

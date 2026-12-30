@@ -50,11 +50,11 @@ jobs:
 
       - name: Configure
         if: matrix.windows == false
-        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DARCTYX_RUN_TESTS=OFF
 
       - name: Configure Windows
         if: matrix.windows
-        run: cmake -S . -B build -A x64
+        run: cmake -S . -B build -A x64 -DARCTYX_RUN_TESTS=OFF
 
       - name: Build
         if: matrix.windows == false

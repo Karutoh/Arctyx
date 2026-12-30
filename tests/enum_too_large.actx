@@ -1,0 +1,10 @@
+/* 256 needs more than the one byte of UInt_8. */
+Enum State : UInt_8
+{
+	OPEN = 256
+}
+
+UInt_8 Main(Const Char_8 *args)
+{
+	Return 0
+}

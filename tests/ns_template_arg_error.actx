@@ -1,0 +1,25 @@
+Namespace Lib
+{
+	Class Plain
+	{
+		Public:
+		UInt_64 v
+	}
+
+	Class Box<T>
+	{
+		Public:
+		T v
+	}
+
+	T Twice<T>(T a)
+	{
+		Return a + a
+	}
+}
+
+UInt_8 Main(Const Char_8 *args)
+{
+	Lib::Box<Plain> b
+	Return 0
+}

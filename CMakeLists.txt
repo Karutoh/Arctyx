@@ -197,3 +197,45 @@ foreach (heap_src ${ARCTYX_HEAP_UNITS})
 endforeach ()
 add_custom_target(ArctyxHeapUnits ALL DEPENDS ${ARCTYX_HEAP_COPIES})
 add_dependencies(ArctyxTools ArctyxHeapUnits)
+
+# The build runs the test script whenever the compiler, a test or the script changed.
+option(ARCTYX_RUN_TESTS "Run scripts/run-tests.sh as part of the build" ON)
+if (ARCTYX_RUN_TESTS AND NOT CMAKE_CROSSCOMPILING)
+    if (WIN32)
+        # The bash in System32 belongs to WSL and cannot use Windows paths.
+        find_program(ARCTYX_BASH bash
+                PATHS "$ENV{ProgramFiles}/Git/bin" "$ENV{LOCALAPPDATA}/Programs/Git/bin"
+                NO_DEFAULT_PATH)
+    else ()
+        find_program(ARCTYX_BASH bash)
+    endif ()
+
+    if (ARCTYX_BASH)
+        file(GLOB_RECURSE ARCTYX_TEST_FILES CONFIGURE_DEPENDS "${PROJECT_SOURCE_DIR}/tests/*")
+        set(ARCTYX_TEST_STAMP "${CMAKE_BINARY_DIR}/tests-passed.stamp")
+        add_custom_command(
+                OUTPUT "${ARCTYX_TEST_STAMP}"
+                COMMAND ${CMAKE_COMMAND}
+                        "-DBASH=${ARCTYX_BASH}"
+                        "-DSCRIPT=${PROJECT_SOURCE_DIR}/scripts/run-tests.sh"
+                        "-DTOOL=$<TARGET_FILE:ArctyxTools>"
+                        "-DTESTS=${PROJECT_SOURCE_DIR}/tests"
+                        "-DOUT=${ARCTYX_TOOL_DIR}/test-out"
+                        "-DLOG=${CMAKE_BINARY_DIR}/tests.log"
+                        "-DSTAMP=${ARCTYX_TEST_STAMP}"
+                        -P "${PROJECT_SOURCE_DIR}/cmake/RunTests.cmake"
+                DEPENDS
+                        Arctyx ArctyxTools ArctyxLang x64Arch aarch64Arch
+                        ${ARCTYX_HEAP_COPIES}
+                        ${ARCTYX_TEST_FILES}
+                        "${PROJECT_SOURCE_DIR}/scripts/run-tests.sh"
+                        "${PROJECT_SOURCE_DIR}/cmake/RunTests.cmake"
+                COMMENT "Running the Arctyx tests"
+                VERBATIM
+        )
+        add_custom_target(ArctyxTests ALL DEPENDS "${ARCTYX_TEST_STAMP}")
+        add_dependencies(ArctyxTests ArctyxHeapUnits)
+    else ()
+        message(STATUS "bash was not found, so the build does not run the tests.")
+    endif ()
+endif ()

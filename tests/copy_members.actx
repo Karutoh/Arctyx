@@ -1,0 +1,149 @@
+UInt_64 g_live = 0
+UInt_64 g_copies = 0
+Class Box
+{
+	Public:
+	UInt_64 *p
+	Box()
+	{
+		++g_live
+		p = New UInt_64
+		*p = 1
+	}
+	Box(UInt_64 n)
+	{
+		++g_live
+		p = New UInt_64
+		*p = n
+	}
+	Box(Const Box &src)
+	{
+		++g_live
+		++g_copies
+		p = New UInt_64
+		*p = *src.p
+	}
+	~Box()
+	{
+		--g_live
+		Del p
+	}
+	Void =(Const Box &src)
+	{
+		++g_copies
+		*p = *src.p
+	}
+}
+Class Hold
+{
+	Public:
+	Box item
+	UInt_64 n
+	Hold()
+	{
+		n = 5
+	}
+}
+Class Many
+{
+	Public:
+	Hold h
+	Box list[3]
+}
+Class Kid : Hold
+{
+	Public:
+	Box extra
+	Kid()
+	{
+		Hold()
+	}
+}
+Hold Make()
+{
+	Hold h
+	*h.item.p = 9
+	Return h
+}
+Void ByVal(Hold h)
+{
+	*h.item.p = 77
+}
+UInt_64 Run(UInt_64 which)
+{
+	Hold a
+	*a.item.p = 3
+	If (which == 1)
+	{
+		Hold b = a
+		*b.item.p = 4
+		If (*a.item.p != 3 || b.n != 5)
+			Return 1
+	}
+	If (which == 2)
+	{
+		Hold b
+		b = a
+		*b.item.p = 4
+		If (*a.item.p != 3)
+			Return 1
+	}
+	If (which == 3)
+	{
+		Hold b = Make()
+		If (*b.item.p != 9)
+			Return 1
+		b = Make()
+		If (*b.item.p != 9)
+			Return 2
+	}
+	If (which == 4)
+	{
+		ByVal(a)
+		If (*a.item.p != 3)
+			Return 1
+	}
+	If (which == 5)
+	{
+		Many m
+		*m.list[2].p = 6
+		*m.h.item.p = 7
+		Many k = m
+		*k.list[2].p = 8
+		*k.h.item.p = 9
+		If (*m.list[2].p != 6 || *m.h.item.p != 7)
+			Return 1
+		m = k
+		*m.list[2].p = 1
+		If (*k.list[2].p != 8 || *m.h.item.p != 9)
+			Return 2
+	}
+	If (which == 6)
+	{
+		Kid x
+		*x.extra.p = 6
+		*x.item.p = 7
+		Kid y = x
+		*y.extra.p = 1
+		*y.item.p = 1
+		If (*x.extra.p != 6 || *x.item.p != 7)
+			Return 1
+		y = x
+		*y.extra.p = 1
+		If (*x.extra.p != 6 || *y.item.p != 7)
+			Return 2
+	}
+	Return 0
+}
+UInt_8 Main(Const Char_8 *args)
+{
+	For (UInt_64 i = 1; i <= 6; ++i)
+	{
+		UInt_64 r = Run(i)
+		If (r)
+			Return (UInt_8)(i * 10 + r)
+		If (g_live != 0)
+			Return (UInt_8)(100 + i)
+	}
+	Return 0
+}

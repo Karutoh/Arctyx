@@ -1,0 +1,74 @@
+SInt_64 live = 0
+UInt_64 copies = 0
+Class Box
+{
+	Public:
+	UInt_64 v
+	Box(UInt_64 n)
+	{
+		v = n
+		live = live + 1
+	}
+	Box(Const Box &src)
+	{
+		v = src.v
+		live = live + 1
+		copies = copies + 1
+	}
+	~Box()
+	{
+		live = live - 1
+	}
+}
+Box Make(UInt_64 n)
+{
+	Box out(n)
+	Return out
+}
+Box Direct(UInt_64 n)
+{
+	Return Box(n)
+}
+UInt_64 Init()
+{
+	Box m = Make(9)
+	Return m.v
+}
+UInt_64 InitDirect()
+{
+	Box m = Direct(9)
+	Return m.v
+}
+UInt_64 Drop()
+{
+	Make(9)
+	Return 9
+}
+UInt_64 Assign()
+{
+	Box m(1)
+	m = Make(9)
+	Return m.v
+}
+UInt_8 Main(Const Char_8 *args)
+{
+	If (Init() != 9)
+		Return 1
+	If (live != 0)
+		Return 2
+	live = 0
+	If (InitDirect() != 9)
+		Return 3
+	If (live != 0)
+		Return 4
+	live = 0
+	Drop()
+	If (live != 0)
+		Return 5
+	live = 0
+	If (Assign() != 9)
+		Return 8
+	If (live != 0)
+		Return 9
+	Return 0
+}

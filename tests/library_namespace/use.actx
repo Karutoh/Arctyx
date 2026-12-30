@@ -1,0 +1,238 @@
+/* The same short names as the library, in the global namespace. */
+Class Item
+{
+	Public:
+	UInt_8 pad[40]
+	UInt_64 v
+
+	Item()
+	{
+		v = 9
+	}
+}
+
+/* Enums of the library as the type of a global, a field, a parameter and a return value. */
+Lib::Mode g_mode = Lib::Mode::AUTO
+
+Class Panel
+{
+	Public:
+	Lib::Mode mode
+	Lib::Deep::Level level
+
+	Panel()
+	{
+		mode = Lib::Mode::ON
+		level = Lib::Deep::Level::HIGH
+	}
+}
+
+Class Gate : Lib::Door
+{
+	State last
+
+	Gate()
+	{
+		Lib::Door(Lib::Door::State::CLOSED)
+		last = State::STUCK
+	}
+
+	UInt_64 Tag()
+	{
+		Return Shared::TAG
+	}
+}
+
+Class Pocket : Lib::Slot<UInt_64>
+{
+	Bool Full()
+	{
+		Return fill == Fill::FULL
+	}
+}
+
+UInt_64 ClassEnums()
+{
+	Lib::Door door(Lib::Door::State::OPEN)
+	Lib::Door::State state = door.Next()
+	If (state != Lib::Door::State::CLOSED || door.state != 0 || door.mark != 5 || door.Code() != 77)
+		Return 1
+	door.state = Lib::Door::State::STUCK
+	If (door.state != 300 || door.mark != 5 || door.Next() != Lib::Door::State::STUCK)
+		Return 2
+	Lib::Slot<UInt_8> slot
+	If (slot.fill != Lib::Slot::Fill::EMPTY || slot.Key() != 61 || slot.Closed() != 1)
+		Return 3
+	slot.Set(9)
+	Lib::Slot::Fill fill = slot.fill
+	If (fill != Lib::Slot<UInt_8>::Fill::FULL || slot.value != 9)
+		Return 4
+	Pocket pocket
+	pocket.Set(1)
+	If (!pocket.Full() || Pocket::Fill::EMPTY != 4)
+		Return 5
+	Gate gate
+	If (gate.last != 300 || gate.Tag() != 88 || gate.state != Gate::State::CLOSED)
+		Return 6
+	Return 0
+}
+
+/* A value can come from an enum of the library. */
+Enum Local : SInt_16
+{
+	WORSE = Lib::Code::DENIED - 1,
+	WHOLE = Lib::Kind::BYE
+}
+
+Lib::Kind g_kind = Lib::Kind::BYE
+UInt_8 g_after = 3
+
+UInt_64 SmallEnums()
+{
+	If (SizeOf(Lib::Kind) != 1 || SizeOf(Lib::Code) != 2 || SizeOf(Lib::Header) != 4)
+		Return 1
+	If (SizeOf(Lib::Slot<UInt_8>::Step) != 1 || Local::WORSE != -301 || Local::WHOLE != 255)
+		Return 2
+	If (g_kind != Lib::Kind::BYE || g_after != 3)
+		Return 3
+	Lib::Header header
+	header.mark = 9
+	header.code = Lib::Code::DENIED
+	header.kind = Lib::Kind::BYE
+	If (header.kind != 255 || header.mark != 9 || header.code != -300 || header.code >= Lib::Code::FINE)
+		Return 4
+	If (Lib::Check(header.kind) != Lib::Code::DENIED || Lib::Check(Lib::Kind::HELLO) != 0)
+		Return 5
+	Lib::Slot<UInt_32> slot
+	If (slot.step != Lib::Slot<UInt_32>::Step::BACK || slot.step >= 0 || slot.mark != 6)
+		Return 6
+	slot.step = Lib::Slot<UInt_32>::Step::AHEAD
+	If (slot.step != 1 || slot.mark != 6)
+		Return 7
+	Return 0
+}
+
+Const Lib::File::Mode MINE = Lib::File::Mode::READ | Lib::File::Mode::WRITE
+
+UInt_64 Flags()
+{
+	Lib::File::Mode mode = Lib::File::Mode::READ | Lib::File::Mode::WRITE
+	If (mode != 3 || mode != Lib::File::Mode::BOTH || MINE != 3 || Lib::SAVED != 3 || Lib::BaseFile.FULL != 3)
+		Return 1
+	If (Lib::Sort(mode) != 3 || Lib::Sort(Lib::File::Mode::READ | Lib::File::Mode::WRITE) != 3)
+		Return 2
+	If (Lib::Sort(~Lib::File::Mode::READ) != 3 || Lib::Sort(mode & Lib::File::Mode::READ) != 3)
+		Return 3
+	If (Lib::Sort(MINE) != 3 || Lib::Sort(Lib::SAVED) != 3 || Lib::Sort(Lib::BaseFile.FULL) != 3)
+		Return 4
+	UInt_8 small = 3
+	If (Lib::Sort(small) != 2 || Lib::Sort(Lib::LIMIT) != 1)
+		Return 5
+	Lib::File file(Lib::File::Mode::WRITE)
+	If (file.mode != mode || !file.Has(mode) || Lib::Sort(file.mode) != 3)
+		Return 6
+	file.mode = file.mode & ~Lib::File::Mode::READ
+	If (file.mode != Lib::File::Mode::WRITE || file.Has(Lib::File::Mode::READ))
+		Return 7
+	Switch (mode)
+	{
+		Case Lib::File::Mode::READ | Lib::File::Mode::WRITE:
+			Break
+		Default:
+			Return 8
+	}
+	Lib::File::Mode list[2] = {Lib::File::Mode::READ, Lib::File::Mode::READ | Lib::File::Mode::WRITE}
+	If (list[1] != 3 || Lib::Sort(list[1]) != 3)
+		Return 9
+	Lib::Slot<UInt_32> slot
+	Lib::Slot<UInt_32>::Flag flag = Lib::Slot<UInt_32>::Flag::WET | Lib::Slot<UInt_32>::Flag::HOT
+	If (slot.Mixed() != 3 || flag != slot.Mixed())
+		Return 10
+	Return 0
+}
+
+Lib::Mode Pick(Lib::Mode a, Bool useA)
+{
+	If (useA)
+		Return a
+	Return Lib::Mode::OFF
+}
+
+UInt_64 Enums()
+{
+	Lib::Mode mode = Lib::Mode::ON
+	If (mode != 1 || mode != Lib::Mode::ON || g_mode != 6)
+		Return 1
+	mode = Lib::Mode::AUTO
+	Const Lib::Mode fixed = Lib::Mode::AUTO
+	If (mode != fixed)
+		Return 2
+	Lib::Deep::Level level = Lib::Deep::Level::HIGH
+	Side side = Side::RIGHT
+	If (level != 3 || side != 4)
+		Return 3
+	Panel panel
+	If (panel.mode != 1 || panel.level != 3)
+		Return 4
+	If (Pick(mode, True) != 6 || Pick(mode, False) != 0 || Lib::Flip(Lib::Mode::OFF) != 1)
+		Return 5
+	Lib::Switchable item(Lib::Mode::ON)
+	If (item.mode != 1 || item.Next(Lib::Mode::OFF) != 1 || item.Next(mode) != 6)
+		Return 6
+	Lib::Mode *link = &mode
+	*link = Lib::Mode::OFF
+	If (mode != 0)
+		Return 7
+	Lib::Mode list[3]
+	list[2] = Lib::Mode::AUTO
+	If (list[2] != 6)
+		Return 8
+	Lib::Box<Lib::Mode> box
+	box.value = Lib::Mode::AUTO
+	If (box.value != 6 || Lib::Twice<Lib::Mode>(Lib::Mode::ON) != 2)
+		Return 9
+	mode = (Lib::Mode)1
+	Switch (mode)
+	{
+		Case Lib::Mode::ON:
+			Break
+		Default:
+			Return 10
+	}
+	If (SizeOf(Lib::Mode) != 8 || Lib::LIMIT != 9)
+		Return 11
+	If (Lib::Pick<UInt_64>(4, 5, Lib::Mode::ON) != 4 || Lib::Pick<UInt_64>(4, 5, Lib::Mode::OFF) != 5)
+		Return 12
+	If (Lib::Deep::Outer() != Lib::Mode::AUTO)
+		Return 13
+	Return 0
+}
+
+UInt_8 Main(Const Char_8 *args)
+{
+	UInt_64 enums = Enums()
+	If (enums != 0)
+		Return (UInt_8)(enums + 20)
+	enums = ClassEnums()
+	If (enums != 0)
+		Return (UInt_8)(enums + 40)
+	enums = SmallEnums()
+	If (enums != 0)
+		Return (UInt_8)(enums + 60)
+	enums = Flags()
+	If (enums != 0)
+		Return (UInt_8)(enums + 80)
+	Lib::Box<UInt_32> a
+	a.value = 5
+	Lib::Box_64 b
+	b.value = 6
+	Lib::Box<Item> c
+	Lib::Item d
+	If (a.value != 5 || a.Get() != 7 || b.value != 6 || b.Get() != 7)
+		Return 1
+	If (c.value.v != 9 || c.Get() != 7 || d.v != 7)
+		Return 2
+	If (Lib::Twice<UInt_64>(4) != 8)
+		Return 3
+	Return 0
+}

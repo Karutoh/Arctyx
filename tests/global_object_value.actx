@@ -1,0 +1,45 @@
+Class Box
+{
+	Public:
+	UInt_64 v
+	Box()
+	{
+		v = 1
+	}
+	Box(Const Char_8 *s)
+	{
+		v = (UInt_64)s[0]
+	}
+}
+Namespace n
+{
+	Class Bag
+	{
+		Public:
+		UInt_64 v
+		Bag()
+		{
+			v = 1
+		}
+		Bag(UInt_64 x)
+		{
+			v = x
+		}
+	}
+}
+Box a = "A"
+n::Bag b = 7
+n::Bag c = b
+n::Bag d(8)
+UInt_8 Main(Const Char_8 *args)
+{
+	If (a.v != 65)
+		Return 1
+	If (b.v != 7)
+		Return 2
+	If (c.v != 7)
+		Return 3
+	If (d.v != 8)
+		Return 4
+	Return 0
+}

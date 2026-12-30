@@ -775,7 +775,7 @@ ehs::Vector<ehs::Byte> Compiler::Compile(const ehs::Str_8 &code)
 	if (mode == CompileMode::Executable)
 	{
 		Symbol *entryPoint = GetSymbol(SymbolType::FUNCTION, entryPointId);
-		if (!entryPoint)
+		if (!entryPoint && !failed)
 			ehs::Console::Write_8("\nCompiler Error: Function symbol, \"" + entryPointName +
 				"\", for the entry point was not found!");
 	}

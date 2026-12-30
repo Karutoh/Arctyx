@@ -1,0 +1,14 @@
+Class Text
+{
+	Void +=(Const Char_8 *src)
+	{
+		Return
+	}
+}
+
+UInt_8 Main(Const Char_8 *args)
+{
+	Text text
+	text += 'N'
+	Return 0
+}

@@ -1,0 +1,5 @@
+UInt_8 Main(Const Char_8 *args)
+{
+	UInt_64 v = Lib::Door::Secret::CODE
+	Return 0
+}

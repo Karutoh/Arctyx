@@ -1,0 +1,65 @@
+UInt_64 g_live = 0
+UInt_64 g_made = 0
+Class Box
+{
+	Public:
+	UInt_64 v
+	Box(UInt_64 n)
+	{
+		++g_live
+		v = n
+	}
+	Box(Const Box &src)
+	{
+		++g_live
+		v = src.v
+	}
+	~Box()
+	{
+		--g_live
+	}
+	Box +(Const Box &o) Const
+	{
+		Return Box(v + o.v)
+	}
+}
+Box Make(UInt_64 n)
+{
+	++g_made
+	Return Box(n * 2)
+}
+Bool g_yes = True
+Box a = Make(6)
+Box b = 7
+Box c = a + b + Make(1)
+Box d(Make(2).v)
+Box e = g_yes ? Make(10) : a
+Box f = a
+UInt_64 Twice()
+{
+	Static Box s = Make(4)
+	s.v = s.v + 1
+	Return s.v
+}
+UInt_8 Main(Const Char_8 *args)
+{
+	If (a.v != 12)
+		Return 1
+	If (b.v != 7)
+		Return 2
+	If (c.v != 21)
+		Return 3
+	If (d.v != 4)
+		Return 4
+	If (e.v != 20 || f.v != 12)
+		Return 5
+	If (g_made != 4)
+		Return 6
+	If (g_live != 6)
+		Return 7
+	If (Twice() != 9 || Twice() != 10)
+		Return 8
+	If (g_live != 7 || g_made != 5)
+		Return 9
+	Return 0
+}

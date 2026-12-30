@@ -1,0 +1,152 @@
+UInt_64 g_live = 0
+Class Box
+{
+	Public:
+	UInt_64 v
+	UInt_64 how
+	Box()
+	{
+		++g_live
+		v = 0
+		how = 0
+	}
+	Box(UInt_64 n)
+	{
+		++g_live
+		v = n
+		how = 0
+	}
+	Box(Const Box &src)
+	{
+		++g_live
+		v = src.v
+		how = 0
+	}
+	~Box()
+	{
+		--g_live
+	}
+	Void =(Const Char_8 *s)
+	{
+		v = (UInt_64)s[0]
+		how = 1
+	}
+	Void =(UInt_64 n)
+	{
+		v = n
+		how = 2
+	}
+	Void =(Const Box &src)
+	{
+		v = src.v
+		how = 3
+	}
+	Void =(Mv Box &src)
+	{
+		v = src.v
+		how = 4
+		src.v = 0
+	}
+	Box +(Const Box &o) Const
+	{
+		Box r(v + o.v)
+		Return r
+	}
+}
+Class Hold
+{
+	Public:
+	Box item
+	Box list[3]
+	UInt_64 Set()
+	{
+		item = "A"
+		If (item.how != 1 || item.v != 65)
+			Return 1
+		item = 5
+		If (item.how != 2 || item.v != 5)
+			Return 2
+		list[1] = item
+		If (list[1].how != 3 || list[1].v != 5)
+			Return 3
+		list[2] = list[1] + item
+		If (list[2].how != 4 || list[2].v != 10)
+			Return 4
+		list[0] = "B"
+		If (list[0].how != 1 || list[0].v != 66)
+			Return 5
+		Return 0
+	}
+}
+Box Make(UInt_64 n)
+{
+	Box b(n)
+	Return b
+}
+Void Take(Mv Box &b, UInt_64 *out)
+{
+	*out = b.v
+}
+Box g_box
+UInt_64 Run()
+{
+	Box a
+	a = "C"
+	If (a.how != 1 || a.v != 67)
+		Return 10
+	a = 7
+	If (a.how != 2 || a.v != 7)
+		Return 11
+	Box b
+	b = a
+	If (b.how != 3 || b.v != 7)
+		Return 12
+	b = Make(8)
+	If (b.how != 4 || b.v != 8)
+		Return 13
+	b = a + a
+	If (b.how != 4 || b.v != 14)
+		Return 14
+	b = Mv a
+	If (b.how != 4 || b.v != 7 || a.v != 0)
+		Return 15
+	g_box = "D"
+	If (g_box.how != 1 || g_box.v != 68)
+		Return 16
+	g_box = Make(3)
+	If (g_box.how != 4 || g_box.v != 3)
+		Return 17
+	UInt_64 got = 0
+	Take(Make(21), &got)
+	If (got != 21)
+		Return 18
+	Take(Mv b, &got)
+	If (got != 7)
+		Return 19
+	Hold h
+	UInt_64 r = h.Set()
+	If (r)
+		Return 20 + r
+	h.list[1] = 9
+	If (h.list[1].how != 2 || h.list[1].v != 9)
+		Return 30
+	h.item = Make(4)
+	If (h.item.how != 4 || h.item.v != 4)
+		Return 31
+	Box *p = &h.list[0]
+	p[2] = "E"
+	If (h.list[2].how != 1 || h.list[2].v != 69)
+		Return 32
+	*p = 12
+	If (h.list[0].how != 2 || h.list[0].v != 12)
+		Return 33
+	Return 0
+}
+UInt_8 Main(Const Char_8 *args)
+{
+	UInt_64 before = g_live
+	UInt_64 r = Run()
+	If (r)
+		Return (UInt_8)r
+	Return g_live == before ? 0 : 99
+}

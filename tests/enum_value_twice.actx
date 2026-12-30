@@ -1,0 +1,11 @@
+/* A name stands for one value. */
+Enum State
+{
+	OPEN,
+	OPEN = 5
+}
+
+UInt_8 Main(Const Char_8 *args)
+{
+	Return 0
+}

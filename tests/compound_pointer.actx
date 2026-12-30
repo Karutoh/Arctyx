@@ -1,0 +1,85 @@
+/* Compound assignment beside the pointers and arrays that reject it. Returns 0. */
+Class Text
+{
+	UInt_64 len
+	UInt_64 last
+
+	Void +=(Const Char_8 *src)
+	{
+		While (src[0] != 0)
+		{
+			last = src[0]
+			len += 1
+			src++
+		}
+	}
+
+	Void +=(Char_8 one)
+	{
+		last = one
+		len += 1
+	}
+}
+
+Class Holder
+{
+	Char_8 *ptr
+	Char_8 buf[4]
+}
+
+UInt_8 Main(Const Char_8 *args)
+{
+	Char_8 buf[4]
+	buf[0] = 'a'
+	buf[1] = 'b'
+	buf[2] = 'c'
+	buf[3] = 0
+
+	/* An element is a number. */
+	buf[0] += 2
+	buf[1] -= 1
+	If (buf[0] != 'c' || buf[1] != 'a' || buf[2] != 'c')
+		Return 1
+
+	/* A character pointer moves with ++, -- and plain arithmetic. */
+	Char_8 *p = &buf[0]
+	p++
+	*p += 3
+	If (buf[1] != 'd')
+		Return 2
+	p = p + 1
+	--p
+	If (p != &buf[1])
+		Return 3
+
+	Holder h
+	h.ptr = &buf[0]
+	h.ptr++
+	h.buf[1] = 4
+	h.buf[1] *= 3
+	If (h.ptr[0] != 'd' || h.buf[1] != 12)
+		Return 4
+	h.ptr--
+	If (h.ptr != &buf[0])
+		Return 5
+
+	/* Pointers to numbers keep += and -=. */
+	UInt_64 nums[3]
+	nums[2] = 9
+	UInt_64 *n = &nums[0]
+	n += 2
+	If (*n != 9)
+		Return 6
+	n -= 2
+	If (n != &nums[0])
+		Return 7
+
+	/* A class decides what its += takes. */
+	Text text
+	text += "abc"
+	text += 'N'
+	text += &buf[0]
+	If (text.len != 7 || text.last != 'c')
+		Return 8
+	Return 0
+}

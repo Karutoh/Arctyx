@@ -1,0 +1,193 @@
+/* Several results from a method call. */
+UInt_64 g_receivers = 0
+
+Class Stack
+{
+	Public:
+	UInt_64 data[8]
+	UInt_64 size
+
+	Stack()
+	{
+		size = 0
+	}
+
+	Void Push(UInt_64 value)
+	{
+		data[size++] = value
+	}
+
+	Bool, UInt_64 Pop()
+	{
+		If (!size)
+			Return False, 0
+		Return True, data[--size]
+	}
+
+	/* Passes on the results of another call. */
+	Bool, UInt_64 PopAgain()
+	{
+		Return this->Pop()
+	}
+
+	Bool, UInt_64 PopBare()
+	{
+		Bool ok, UInt_64 value = Pop()
+		Return ok, value
+	}
+
+	UInt_8, SInt_32, Float_32 Mixed(UInt_64 add)
+	{
+		Return (UInt_8)add, -3, 1.5
+	}
+
+	UInt_64, UInt_64 Over(UInt_8 a)
+	{
+		Return 8, a
+	}
+
+	UInt_64, UInt_64 Over(Const Char_8 *a)
+	{
+		Return 1, a[0]
+	}
+
+	/* More results than there are registers for. */
+	UInt_64, UInt_64, UInt_64, UInt_64, UInt_64, UInt_64, UInt_64, UInt_64, UInt_64, UInt_64, UInt_64 Many(UInt_64 a)
+	{
+		Return a, a + 1, a + 2, a + 3, a + 4, a + 5, a + 6, a + 7, a + 8, a + 9, a + 10
+	}
+
+	Virt UInt_64, UInt_64 Kind()
+	{
+		Return 1, 1
+	}
+}
+
+Class Deep : Stack
+{
+	Public:
+	Virt UInt_64, UInt_64 Kind()
+	{
+		Return 2, size
+	}
+}
+
+Class Holder
+{
+	Public:
+	Stack inner
+	Stack items[2]
+}
+
+Class List<T>
+{
+	Public:
+	T last
+
+	Bool, T Take()
+	{
+		Return True, last
+	}
+}
+
+Stack g_stack
+
+Stack *Find()
+{
+	++g_receivers
+	Return &g_stack
+}
+
+Bool, UInt_64 Forward(Stack *from)
+{
+	Return from->Pop()
+}
+
+UInt_64 Same(UInt_64 value)
+{
+	Return value
+}
+
+UInt_8 Main(Const Char_8 *args)
+{
+	Stack s
+	s.Push(10)
+	s.Push(20)
+	Bool ok, UInt_64 value = s.Pop()
+	If (!ok || value != 20 || s.size != 1)
+		Return 1
+	ok, value = s.Pop()
+	If (!ok || value != 10 || s.size != 0)
+		Return 2
+	ok, value = s.Pop()
+	If (ok || value != 0)
+		Return 3
+
+	Stack *p = &s
+	p->Push(30)
+	p->Push(40)
+	p->Push(50)
+	Bool ok2, UInt_64 value2 = p->PopAgain()
+	If (!ok2 || value2 != 50)
+		Return 4
+	ok2, value2 = p->PopBare()
+	If (!ok2 || value2 != 40)
+		Return 5
+	ok2, value2 = Forward(p)
+	If (!ok2 || value2 != 30 || s.size != 0)
+		Return 6
+
+	UInt_8 a, SInt_32 b, Float_32 c = s.Mixed(260)
+	If (a != 4 || b != -3 || c != 1.5)
+		Return 7
+	UInt_8 small = 9
+	UInt_64 x, y = s.Over(small)
+	If (x != 8 || y != 9)
+		Return 8
+	x, y = s.Over("A")
+	If (x != 1 || y != 65)
+		Return 9
+
+	/* The argument is a call of its own. */
+	UInt_64 r0, r1, r2, r3, r4, r5, r6, r7, r8, r9, r10 = s.Many(Same(Same(5) + 1))
+	If (r0 != 6 || r1 != 7 || r7 != 13 || r8 != 14 || r9 != 15 || r10 != 16)
+		Return 10
+
+	Deep deep
+	deep.Push(1)
+	Stack *base = &deep
+	x, y = base->Kind()
+	If (x != 2 || y != 1)
+		Return 11
+	x, y = s.Kind()
+	If (x != 1 || y != 1)
+		Return 12
+
+	Holder h
+	h.inner.Push(5)
+	h.items[1].Push(6)
+	ok, value = h.inner.Pop()
+	If (!ok || value != 5)
+		Return 13
+	UInt_64 i = 1
+	ok, value = h.items[i--].Pop()
+	If (!ok || value != 6 || i != 0)
+		Return 14
+
+	/* A global object, and a receiver that is a call. It runs once. */
+	g_stack.Push(7)
+	g_stack.Push(8)
+	ok, value = g_stack.Pop()
+	If (!ok || value != 8)
+		Return 15
+	ok, value = Find()->Pop()
+	If (!ok || value != 7 || g_receivers != 1)
+		Return 16
+
+	List<UInt_16> list
+	list.last = 65535
+	Bool ok3, UInt_16 last = list.Take()
+	If (!ok3 || last != 65535)
+		Return 17
+	Return 0
+}

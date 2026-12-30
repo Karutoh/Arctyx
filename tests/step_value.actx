@@ -1,0 +1,308 @@
+/* ++ and -- as values: the old value after a postfix one, the new value after a prefix one. */
+UInt_64 g_count = 5
+UInt_8 g_small = 255
+UInt_64 g_list[4]
+UInt_64 g_calls = 0
+
+Class Box
+{
+	Public:
+	UInt_64 size
+	SInt_32 delta
+	UInt_64 *data
+	UInt_64 fixed[3]
+	Static UInt_64 made = 0
+
+	Box()
+	{
+		size = 0
+		delta = -1
+		data = New UInt_64[4]
+		For (UInt_64 i = 0; i < 4; ++i)
+			data[i] = i * 10
+		For (UInt_64 i = 0; i < 3; ++i)
+			fixed[i] = 7
+	}
+
+	~Box()
+	{
+		DelArr data
+	}
+
+	Void Add(UInt_64 value)
+	{
+		data[size++] = value
+	}
+
+	UInt_64 Take()
+	{
+		Return data[--size]
+	}
+
+	UInt_64 Next()
+	{
+		Return made++
+	}
+
+	UInt_64 &[](UInt_64 index)
+	{
+		Return this->data[index]
+	}
+}
+
+UInt_64 Pick(UInt_8 value)
+{
+	Return 8
+}
+
+UInt_64 Pick(UInt_64 value)
+{
+	Return 64
+}
+
+UInt_64 Pick(Const UInt_8 *value)
+{
+	Return 1
+}
+
+UInt_64 Pair(UInt_64 a, UInt_64 b)
+{
+	Return a * 100 + b
+}
+
+UInt_64 Bump(UInt_64 &value)
+{
+	Return value++ * 10 + ++value
+}
+
+UInt_64 Count(Const Char_8 *text)
+{
+	UInt_64 n = 0
+	While (*text++)
+		n++
+	Return n
+}
+
+UInt_64 Shared()
+{
+	Static UInt_64 calls = 0
+	Return ++calls
+}
+
+UInt_64 Same(UInt_64 value)
+{
+	++g_calls
+	Return value
+}
+
+UInt_8 Main(Const Char_8 *args)
+{
+	/* Locals. */
+	UInt_64 n = 3
+	UInt_64 m = n++
+	If (m != 3 || n != 4)
+		Return 1
+	m = n--
+	If (m != 4 || n != 3)
+		Return 2
+	m = ++n
+	If (m != 4 || n != 4)
+		Return 3
+	m = --n
+	If (m != 3 || n != 3)
+		Return 4
+	m = n++ + 1
+	If (m != 4 || n != 4)
+		Return 5
+	m = 10 - --n
+	If (m != 7 || n != 3)
+		Return 6
+	m = n++*2
+	If (m != 6 || (n) != 4)
+		Return 7
+	m = (n)--
+	If (m != 4 || n != 3)
+		Return 8
+
+	/* Widths and signs. */
+	UInt_8 small = 255
+	UInt_64 wide = ++small
+	If (wide != 0 || small != 0)
+		Return 10
+	wide = --small
+	If (wide != 255)
+		Return 11
+	wide = small++
+	If (wide != 255 || small != 0)
+		Return 12
+	SInt_32 low = 0
+	SInt_64 deep = --low
+	If (deep != -1 || low != -1)
+		Return 13
+	deep = -low++
+	If (deep != 1 || low != 0)
+		Return 14
+	If (--low >= 0)
+		Return 15
+	SInt_16 half = -5
+	deep = half++
+	If (deep != -5 || half != -4)
+		Return 16
+	Float_32 f = 1.5
+	Float_32 h = f++
+	If (h != 1.5 || f != 2.5)
+		Return 17
+	Float_64 d = 0.5
+	Float_64 e = --d
+	If (e != -0.5 || d != -0.5)
+		Return 18
+	small = 9
+	wide = (UInt_64)small++ + ~n--
+	If (small != 10 || n != 2)
+		Return 19
+
+	/* Array indexes and sizes. */
+	UInt_64 list[4]
+	UInt_64 w = 0
+	For (UInt_64 i = 0; i < 4;)
+		list[w++] = i++ * 2
+	If (w != 4 || list[0] != 0 || list[1] != 2 || list[3] != 6)
+		Return 20
+	If (list[--w] != 6 || w != 3)
+		Return 21
+	list[1]++
+	m = list[1]--
+	If (m != 3 || list[1] != 2 || ++list[0] != 1)
+		Return 22
+	UInt_64 *heap = New UInt_64[--w]
+	If (w != 2 || *(heap - 1) != 2)
+		Return 23
+	heap[--w] = 5
+	heap[--w] = 4
+	If (heap[0] != 4 || heap[1] != 5 || w != 0)
+		Return 24
+
+	/* The index steps once in a compound assignment and in a step of an element. */
+	heap[w++] += 10
+	If (w != 1 || heap[0] != 14 || heap[1] != 5)
+		Return 25
+	heap[--w]++
+	If (w != 0 || heap[0] != 15)
+		Return 26
+	list[w++] -= 1
+	If (w != 1 || list[0] != 0)
+		Return 27
+
+	/* Pointers. */
+	UInt_64 *p = heap
+	m = *p++
+	If (m != 15 || p != heap + 1 || *p != 5)
+		Return 30
+	m = *--p
+	If (m != 15 || p != heap)
+		Return 31
+	*p++ = 21
+	*p-- = 22
+	If (heap[0] != 21 || heap[1] != 22 || p != heap)
+		Return 32
+	m = (*p)++
+	If (m != 21 || heap[0] != 22 || p != heap)
+		Return 33
+	m = ++*p
+	If (m != 23 || heap[0] != 23)
+		Return 34
+	*p++ += 2
+	If (heap[0] != 25 || heap[1] != 22 || p != heap + 1)
+		Return 35
+	UInt_64 *q = p--
+	If (q != heap + 1 || p != heap || (p++)[1] != 22 || q != p)
+		Return 36
+	DelArr heap
+	If (Count("steps") != 5)
+		Return 37
+
+	/* Conditions evaluate once, and only when they are reached. */
+	n = 3
+	UInt_64 loops = 0
+	While (n--)
+		++loops
+	If (loops != 3)
+		Return 40
+	n = 0
+	If (n && n++)
+		Return 41
+	If (n != 0 || !(n || ++n) || n != 1)
+		Return 42
+	m = n ? n++ : n--
+	If (m != 1 || n != 2)
+		Return 43
+	If (!n-- || !--n == False)
+		Return 44
+	n = 2
+	Switch (n++)
+	{
+		Case 2:
+			m = 77
+			Break
+		Default:
+			m = 0
+	}
+	If (m != 77 || n != 3)
+		Return 45
+
+	/* Arguments. n++ picks the overload of n. */
+	n = 1
+	If (Pair(n++, n++) != 102 || n != 3)
+		Return 50
+	small = 1
+	If (Pick(small++) != 8 || Pick(n++) != 64 || small != 2 || n != 4)
+		Return 51
+	If (Bump(n) != 46 || n != 6)
+		Return 52
+	Const UInt_8 *bytes = &small
+	If (Pick(bytes++) != 1 || bytes != &small + 1)
+		Return 53
+	Shared()
+	If (Shared() != 2)
+		Return 54
+
+	/* Globals and members. */
+	If (g_count++ != 5 || --g_count != 5)
+		Return 60
+	If (++g_small != 0 || g_small-- != 0 || g_small != 255)
+		Return 61
+	g_list[g_count - 5] = 1
+	If (g_list[0]++ != 1 || ++g_list[0] != 3)
+		Return 62
+	Box box
+	box.Add(5)
+	box.Add(6)
+	If (box.size != 2 || box.Take() != 6 || box.size != 1 || box.Take() != 5 || box.size != 0)
+		Return 63
+	Box *other = &box
+	If (other->size++ != 0 || --other->size != 0 || box.delta-- != -1 || box.delta != -2)
+		Return 64
+	If (box.data[2]++ != 20 || ++box.data[2] != 22 || box.fixed[1]-- != 7 || other->fixed[1] != 6)
+		Return 65
+	box.Next()
+	If (box.Next() != 1 || Box.made != 2 || Box.made++ != 2 || Box.made != 3)
+		Return 66
+	n = 2
+	If (box[n++] != 22 || n != 3 || box[--n]++ != 22 || box[n] != 23)
+		Return 67
+	n = 2
+	box[n++] = 1
+	box[--n] += 4
+	If (n != 2 || box[2] != 5)
+		Return 68
+	n = 0
+	box.fixed[n++] += 1
+	If (n != 1 || box.fixed[0] != 8 || box.fixed[1] != 6)
+		Return 69
+
+	/* A call in the target runs once. */
+	If (list[Same(3)]++ != 6 || list[3] != 7 || g_calls != 1)
+		Return 70
+
+	Return 0
+}

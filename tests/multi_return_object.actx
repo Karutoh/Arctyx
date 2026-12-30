@@ -1,0 +1,23 @@
+Class Item
+{
+	Public:
+	UInt_64 value
+}
+
+Class Source
+{
+	Public:
+	Item item
+
+	Bool, Item Take()
+	{
+		Return True, item
+	}
+}
+
+UInt_8 Main(Const Char_8 *args)
+{
+	Source source
+	Bool ok, Item item = source.Take()
+	Return 0
+}

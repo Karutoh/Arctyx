@@ -9,9 +9,19 @@
 #include <ehs/Str.h>
 #include <ehs/Vector.h>
 
+#include <filesystem>
+#include <string>
+#include <system_error>
+#include <unordered_map>
+#include <unordered_set>
+#include <vector>
+
 struct TemplateDef
 {
+	/* The full name, as in asl::Vector. Methods and operators are known by their short name. */
 	ehs::Str_8 name;
+	ehs::Str_8 shortName;
+	ehs::Str_8 ns;
 	bool isClass = false;
 	bool isStruct = false;
 	bool isFunction = false;
@@ -26,7 +36,18 @@ struct TemplateDef
 	ehs::Str_8 sourceText;
 	ehs::Vector<ehs::UInt_32> bodyFiles;
 	ehs::Vector<ehs::UInt_32> bodyLines;
+	/* What follows the name of the class in the path of an enum, as Mode in Box::Mode::FULL. */
+	ehs::Vector<ehs::Str_8> enumPaths;
 };
+
+/* Origin of one tokenized line of stored template source. */
+struct TemplateLine
+{
+	ehs::UInt_32 file = 0;
+	ehs::UInt_32 line = 0;
+};
+
+bool LineEmitsTokens(const ehs::Str_8 &line, bool &inBlockComment);
 
 struct TypeAlias
 {
@@ -117,6 +138,790 @@ static ehs::UInt_64 CloseAngleCount(const Token &tok)
 	return v.Size();
 }
 
+static bool IsTplModifier(const Token &tok);
+
+static ehs::Str_8 JoinScope(const ehs::Str_8 &ns, const ehs::Str_8 &name)
+{
+	return ns.Size() ? ns + "::" + name : name;
+}
+
+/* Splits A::B::Name into A::B and Name. */
+static void SplitScope(const ehs::Str_8 &full, ehs::Str_8 &ns, ehs::Str_8 &name)
+{
+	ehs::UInt_64 cut = full.Size();
+	for (ehs::UInt_64 i = 0; i + 1 < full.Size(); ++i)
+		if (full[i] == ':' && full[i + 1] == ':')
+			cut = i;
+	if (cut == full.Size())
+	{
+		ns = ehs::Str_8();
+		name = full;
+		return;
+	}
+	ns = cut ? ehs::Str_8(&full[0], cut) : ehs::Str_8();
+	name = ehs::Str_8(&full[cut + 2], full.Size() - cut - 2);
+}
+
+static ehs::Vector<ehs::Str_8> ScopeParts(const ehs::Str_8 &ns)
+{
+	ehs::Vector<ehs::Str_8> parts;
+	ehs::UInt_64 start = 0;
+	for (ehs::UInt_64 i = 0; i <= ns.Size(); ++i)
+	{
+		if (i < ns.Size() && ns[i] != ':')
+			continue;
+		if (i > start)
+			parts.Push(ehs::Str_8(&ns[start], i - start));
+		start = i + 1;
+	}
+	return parts;
+}
+
+/* Tracks the namespaces and types that enclose a token. */
+enum class NameScopeKind : ehs::UInt_8
+{
+	BLOCK,
+	NAMESPACE,
+	TYPE,
+	ENUM
+};
+
+class NameScopes
+{
+private:
+	struct Frame
+	{
+		NameScopeKind kind;
+		ehs::Str_8 name;
+	};
+
+	std::vector<Frame> frames;
+	bool pending = false;
+	Frame next;
+
+public:
+	/* Call at the start of each line. */
+	void Line(const ehs::Array<Token> &line)
+	{
+		ehs::UInt_64 at = 0;
+		while (at < line.Size() && IsTplModifier(line[at]))
+			++at;
+		if (at + 1 >= line.Size() || line[at].GetType() != TokenT::KEYWORD || !IsNameToken(line[at + 1]))
+			return;
+		const ehs::Str_8 &kw = line[at].GetValue();
+		if (kw == "Namespace")
+			next.kind = NameScopeKind::NAMESPACE;
+		else if (kw == "Class" || kw == "Struct" || kw == "Interface")
+			next.kind = NameScopeKind::TYPE;
+		else if (kw == "Enum")
+			next.kind = NameScopeKind::ENUM;
+		else
+			return;
+		next.name = line[at + 1].GetValue();
+		pending = true;
+	}
+
+	void Note(const Token &tok)
+	{
+		if (tok.GetType() != TokenT::ENCAPSULATOR)
+			return;
+		if (tok.GetValue() == "{")
+		{
+			if (!pending)
+				next = {NameScopeKind::BLOCK, ehs::Str_8()};
+			frames.push_back(next);
+			pending = false;
+		}
+		else if (tok.GetValue() == "}" && !frames.empty())
+			frames.pop_back();
+	}
+
+	void Line(const ehs::Array<Token> &line, bool whole)
+	{
+		Line(line);
+		for (ehs::UInt_64 t = 0; whole && t < line.Size(); ++t)
+			Note(line[t]);
+	}
+
+	ehs::Str_8 Namespace() const
+	{
+		ehs::Str_8 ns;
+		for (const Frame &frame : frames)
+			if (frame.kind == NameScopeKind::NAMESPACE)
+				ns = JoinScope(ns, frame.name);
+		return ns;
+	}
+
+	/* The namespaces and types around the token, as in asl::Door. */
+	ehs::Str_8 Scope() const
+	{
+		ehs::Str_8 scope;
+		for (const Frame &frame : frames)
+			if (frame.kind == NameScopeKind::NAMESPACE || frame.kind == NameScopeKind::TYPE)
+				scope = JoinScope(scope, frame.name);
+		return scope;
+	}
+
+	NameScopeKind Kind() const
+	{
+		return frames.empty() ? NameScopeKind::NAMESPACE : frames.back().kind;
+	}
+
+	/* The type whose body directly holds the token. */
+	ehs::Str_8 BodyType() const
+	{
+		return Kind() == NameScopeKind::TYPE ? frames.back().name : ehs::Str_8();
+	}
+};
+
+static ehs::Vector<ehs::Str_8> LineNamespaces(const ehs::Vector<ehs::Array<Token>> &lines)
+{
+	ehs::Vector<ehs::Str_8> out;
+	NameScopes scopes;
+	for (ehs::UInt_64 i = 0; i < lines.Size(); ++i)
+	{
+		out.Push(scopes.Namespace());
+		scopes.Line(lines[i], true);
+	}
+	return out;
+}
+
+static ehs::Str_8 NamespaceOfLine(const ehs::Vector<ehs::Array<Token>> &lines, ehs::UInt_64 at)
+{
+	NameScopes scopes;
+	for (ehs::UInt_64 i = 0; i < at && i < lines.Size(); ++i)
+		scopes.Line(lines[i], true);
+	return scopes.Namespace();
+}
+
+enum class ScopedNameKind : ehs::UInt_8
+{
+	TYPE,
+	TYPE_TEMPLATE,
+	FUNCTION_TEMPLATE,
+	ENUM
+};
+
+enum class EnumAccess : ehs::UInt_8
+{
+	PUBLIC,
+	PRIVATE,
+	PROTECTED
+};
+
+/* A parent as a class spells it, and the scope that the spelling belongs to. */
+struct ScopedParent
+{
+	ehs::Str_8 scope;
+	ehs::Str_8 path;
+};
+
+static std::string StdStr(const ehs::Str_8 &str)
+{
+	return str.Size() ? std::string(&str[0], str.Size()) : std::string();
+}
+
+/* Every type and template of the program and its libraries, by full name. */
+struct ScopedNames
+{
+	std::unordered_map<std::string, ScopedNameKind> names;
+	std::unordered_map<std::string, std::string> byShort;
+	std::unordered_set<std::string> namespaces;
+	/* Enums inside a class, by full name. */
+	std::unordered_map<std::string, EnumAccess> typeEnums;
+	/* The integer type of every enum, by full name. */
+	std::unordered_map<std::string, ehs::Str_8> enumBases;
+	std::unordered_map<std::string, std::vector<ScopedParent>> parents;
+	/* Names of variables, parameters, fields and functions. */
+	std::unordered_set<std::string> values;
+
+	void Add(const ehs::Str_8 &ns, const ehs::Str_8 &name, ScopedNameKind kind)
+	{
+		names.emplace(StdStr(JoinScope(ns, name)), kind);
+		std::string &example = byShort[StdStr(name)];
+		if (example.empty())
+			example = StdStr(JoinScope(ns, name));
+		for (ehs::Str_8 at = ns; at.Size();)
+		{
+			namespaces.insert(StdStr(at));
+			ehs::Str_8 parent, last;
+			SplitScope(at, parent, last);
+			at = parent;
+		}
+	}
+
+	void AddTypeEnum(const ehs::Str_8 &owner, const ehs::Str_8 &name, EnumAccess access)
+	{
+		const std::string full = StdStr(JoinScope(owner, name));
+		names.emplace(full, ScopedNameKind::ENUM);
+		typeEnums.emplace(full, access);
+		std::string &example = byShort[StdStr(name)];
+		if (example.empty())
+			example = full;
+	}
+
+	/* The parents of a class by full name. */
+	std::vector<ehs::Str_8> ParentsOf(const ehs::Str_8 &type) const
+	{
+		std::vector<ehs::Str_8> out;
+		const auto found = parents.find(StdStr(type));
+		if (found == parents.end())
+			return out;
+		for (const ScopedParent &parent : found->second)
+		{
+			ehs::Str_8 at = parent.scope;
+			for (;;)
+			{
+				const ehs::Str_8 full = JoinScope(at, parent.path);
+				if (full != type && (names.count(StdStr(full)) || parents.count(StdStr(full))))
+				{
+					out.push_back(full);
+					break;
+				}
+				if (!at.Size())
+					break;
+				ehs::Str_8 outer, last;
+				SplitScope(at, outer, last);
+				at = outer;
+			}
+		}
+		return out;
+	}
+
+	/* type and everything it extends, the nearest first. */
+	std::vector<ehs::Str_8> Family(const ehs::Str_8 &type) const
+	{
+		std::vector<ehs::Str_8> out(1, type);
+		for (std::size_t i = 0; i < out.size(); ++i)
+		{
+			for (const ehs::Str_8 &parent : ParentsOf(out[i]))
+			{
+				bool seen = false;
+				for (const ehs::Str_8 &known : out)
+					if (known == parent)
+						seen = true;
+				if (!seen)
+					out.push_back(parent);
+			}
+		}
+		return out;
+	}
+
+	/* An enum that a parent of the class in full declares, as in Gate::State. */
+	const ScopedNameKind *FindInherited(ehs::Str_8 &full) const
+	{
+		ehs::Str_8 type, name;
+		SplitScope(full, type, name);
+		if (!parents.count(StdStr(type)))
+			return nullptr;
+		const std::vector<ehs::Str_8> family = Family(type);
+		for (std::size_t i = 1; i < family.size(); ++i)
+		{
+			const std::string candidate = StdStr(JoinScope(family[i], name));
+			if (!typeEnums.count(candidate))
+				continue;
+			full = JoinScope(family[i], name);
+			return &names.find(candidate)->second;
+		}
+		return nullptr;
+	}
+
+	/* Whether code in scope may name an enum of a class. */
+	bool MayUse(const ehs::Str_8 &scope, const ehs::Str_8 &full) const
+	{
+		const auto found = typeEnums.find(StdStr(full));
+		if (found == typeEnums.end() || found->second == EnumAccess::PUBLIC)
+			return true;
+		ehs::Str_8 owner, name;
+		SplitScope(full, owner, name);
+		for (ehs::Str_8 at = scope; at.Size();)
+		{
+			if (at == owner)
+				return true;
+			if (found->second == EnumAccess::PROTECTED)
+				for (const ehs::Str_8 &type : Family(at))
+					if (type == owner)
+						return true;
+			ehs::Str_8 outer, last;
+			SplitScope(at, outer, last);
+			at = outer;
+		}
+		return false;
+	}
+
+	/* Looks for name in ns and then in each namespace and class around it. */
+	const ScopedNameKind *Find(const ehs::Str_8 &ns, const ehs::Str_8 &name, ehs::Str_8 &full) const
+	{
+		ehs::Str_8 at = ns;
+		for (;;)
+		{
+			full = JoinScope(at, name);
+			const auto found = names.find(StdStr(full));
+			if (found != names.end())
+				return &found->second;
+			if (const ScopedNameKind *inherited = FindInherited(full))
+				return inherited;
+			if (!at.Size())
+				return nullptr;
+			ehs::Str_8 parent, last;
+			SplitScope(at, parent, last);
+			at = parent;
+		}
+	}
+
+	bool IsNamespace(const ehs::Str_8 &ns, const ehs::Str_8 &name) const
+	{
+		ehs::Str_8 at = ns;
+		for (;;)
+		{
+			if (namespaces.count(StdStr(JoinScope(at, name))))
+				return true;
+			if (!at.Size())
+				return false;
+			ehs::Str_8 parent, last;
+			SplitScope(at, parent, last);
+			at = parent;
+		}
+	}
+};
+
+static bool SkipTemplateReturnType(const ehs::Array<Token> &line, ehs::UInt_64 &at);
+
+/* The name of a function template that line declares, as in T Twice<T>(T a). */
+static bool FunctionTemplateHead(const ehs::Array<Token> &line, ehs::UInt_64 &nameAt)
+{
+	ehs::UInt_64 at = 0;
+	while (at < line.Size() && IsTplModifier(line[at]))
+		++at;
+	if (!SkipTemplateReturnType(line, at) || at + 1 >= line.Size() || !IsTemplateHead(line[at]) ||
+		!IsOpenAngle(line[at + 1]))
+		return false;
+	nameAt = at;
+	return true;
+}
+
+static ehs::UInt_64 ScopeSepAt(const ehs::Array<Token> &toks, ehs::UInt_64 at);
+
+/* The '>' that closes the '<' at open, or the size of the line. */
+static ehs::UInt_64 MatchAngle(const ehs::Array<Token> &line, ehs::UInt_64 open)
+{
+	ehs::UInt_64 depth = 0;
+	for (ehs::UInt_64 at = open; at < line.Size(); ++at)
+	{
+		if (IsOpenAngle(line[at]))
+			++depth;
+		else if (const ehs::UInt_64 closes = CloseAngleCount(line[at]))
+		{
+			if (closes > depth)
+				return line.Size();
+			depth -= closes;
+			if (!depth)
+				return at;
+		}
+	}
+	return line.Size();
+}
+
+/* The parents in Class Name<T> : A::Base, Other<T>. nameAt is the name of the class. */
+static void CollectParents(const ehs::Array<Token> &line, ehs::UInt_64 nameAt, const ehs::Str_8 &scope,
+	std::vector<ScopedParent> &out)
+{
+	ehs::UInt_64 at = nameAt + 1;
+	if (at < line.Size() && IsOpenAngle(line[at]))
+		at = MatchAngle(line, at) + 1;
+	if (at >= line.Size() || line[at].GetValue() != ":")
+		return;
+	++at;
+	while (at < line.Size() && IsNameToken(line[at]))
+	{
+		ScopedParent parent;
+		parent.scope = scope;
+		parent.path = line[at++].GetValue();
+		while (const ehs::UInt_64 sep = ScopeSepAt(line, at))
+		{
+			if (at + sep >= line.Size() || !IsNameToken(line[at + sep]))
+				break;
+			parent.path = parent.path + "::" + line[at + sep].GetValue();
+			at += sep + 1;
+		}
+		out.push_back(parent);
+		if (at < line.Size() && IsOpenAngle(line[at]))
+			at = MatchAngle(line, at) + 1;
+		if (at >= line.Size() || line[at].GetValue() != ",")
+			return;
+		++at;
+	}
+}
+
+static void CollectScopedNames(const ehs::Vector<ehs::Array<Token>> &lines, ScopedNames &out)
+{
+	NameScopes scopes;
+	for (ehs::UInt_64 i = 0; i < lines.Size(); ++i)
+	{
+		const ehs::Array<Token> &line = lines[i];
+		const NameScopeKind where = scopes.Kind();
+		const ehs::Str_8 ns = scopes.Namespace();
+		ehs::UInt_64 at = 0;
+		while (at < line.Size() && IsTplModifier(line[at]))
+			++at;
+		if (at + 1 < line.Size() && line[at].GetType() == TokenT::KEYWORD && IsNameToken(line[at + 1]))
+		{
+			const ehs::Str_8 &kw = line[at].GetValue();
+			const ehs::Str_8 &name = line[at + 1].GetValue();
+			const bool type = kw == "Class" || kw == "Struct" || kw == "Interface";
+			if (type)
+				CollectParents(line, at + 1, scopes.Scope(), out.parents[StdStr(JoinScope(scopes.Scope(), name))]);
+			if (kw == "Enum")
+				out.enumBases.emplace(StdStr(JoinScope(scopes.Scope(), name)),
+					at + 3 < line.Size() && line[at + 2].GetValue() == ":" ? line[at + 3].GetValue() : ehs::Str_8("UInt_64"));
+			if (kw == "Namespace")
+				out.namespaces.insert(StdStr(JoinScope(ns, name)));
+			else if (kw == "Enum" && where == NameScopeKind::TYPE)
+			{
+				EnumAccess access = EnumAccess::PUBLIC;
+				for (ehs::UInt_64 m = 0; m < at; ++m)
+				{
+					if (TplTokEq(line[m], "Priv"))
+						access = EnumAccess::PRIVATE;
+					else if (TplTokEq(line[m], "Prot"))
+						access = EnumAccess::PROTECTED;
+				}
+				out.AddTypeEnum(scopes.Scope(), name, access);
+			}
+			else if (type && where == NameScopeKind::NAMESPACE)
+				out.Add(ns, name, at + 2 < line.Size() && IsOpenAngle(line[at + 2]) ?
+					ScopedNameKind::TYPE_TEMPLATE : ScopedNameKind::TYPE);
+			else if (kw == "Enum" && where == NameScopeKind::NAMESPACE)
+				out.Add(ns, name, ScopedNameKind::ENUM);
+			else if (kw == "Alias")
+				out.Add(ns, name, ScopedNameKind::TYPE);
+		}
+		else if (where == NameScopeKind::NAMESPACE && FunctionTemplateHead(line, at) && IsNameToken(line[at]))
+			out.Add(ns, line[at].GetValue(), ScopedNameKind::FUNCTION_TEMPLATE);
+
+		for (ehs::UInt_64 t = 0; t < line.Size(); ++t)
+		{
+			if (t && line[t].GetType() == TokenT::IDENTIFIER)
+			{
+				const Token &prev = line[t - 1];
+				const bool sigil = prev.GetValue() == "*" || prev.GetValue() == "&" || CloseAngleCount(prev);
+				if (IsNameToken(prev) || (sigil && t > 1 && line[t - 2].GetType() != TokenT::NUMBER))
+					out.values.insert(StdStr(line[t].GetValue()));
+			}
+			if (!t)
+				scopes.Line(line);
+			scopes.Note(line[t]);
+		}
+	}
+}
+
+/* A namespace groups types. The body of a type holds its members and enums. */
+static bool RejectNestedTypes(const ehs::Vector<ehs::Array<Token>> &lines)
+{
+	bool ok = true;
+	NameScopes scopes;
+	for (ehs::UInt_64 i = 0; i < lines.Size(); ++i)
+	{
+		const ehs::Array<Token> &line = lines[i];
+		const ehs::Str_8 owner = scopes.BodyType();
+		ehs::UInt_64 at = 0;
+		while (at < line.Size() && IsTplModifier(line[at]))
+			++at;
+		if (owner.Size() && at + 1 < line.Size() && line[at].GetType() == TokenT::KEYWORD)
+		{
+			if (TplTokEq(line[at], "Class") || TplTokEq(line[at], "Struct") || TplTokEq(line[at], "Interface"))
+			{
+				SetErrorLine(i);
+				LangErr(line[at].GetValue() + " '" + line[at + 1].GetValue() + "' must be declared outside of '" +
+					owner + "'.");
+				ok = false;
+			}
+		}
+		scopes.Line(line, true);
+	}
+	return ok;
+}
+
+/* Length of the '::' at toks[at], or 0. */
+static ehs::UInt_64 ScopeSepAt(const ehs::Array<Token> &toks, ehs::UInt_64 at)
+{
+	if (at < toks.Size() && toks[at].GetValue() == "::")
+		return 1;
+	return at + 1 < toks.Size() && toks[at].GetValue() == ":" && toks[at + 1].GetValue() == ":" ? 2 : 0;
+}
+
+/* A name that is also a variable or function is a type only where nothing else can stand. */
+static bool ReadsAsType(const ehs::Array<Token> &line, ehs::UInt_64 at, ScopedNameKind kind)
+{
+	if (at + 1 < line.Size())
+	{
+		const Token &after = line[at + 1];
+		if (IsNameToken(after))
+			return true;
+		if (kind == ScopedNameKind::TYPE_TEMPLATE && IsOpenAngle(after))
+			return true;
+		const bool opens = !at || line[at - 1].GetType() == TokenT::KEYWORD || line[at - 1].GetValue() == "(" ||
+			line[at - 1].GetValue() == ",";
+		if (opens && (after.GetValue() == "*" || after.GetValue() == "&") && at + 2 < line.Size() &&
+			IsNameToken(line[at + 2]))
+			return true;
+	}
+	return at && line[at - 1].GetType() == TokenT::KEYWORD && line[at - 1].GetValue() == "New";
+}
+
+/* Gives every type and template its full name in one token, so that later steps never guess a namespace.
+   A name from another namespace has to be qualified. */
+static bool QualifyNames(const ScopedNames &names, ehs::Vector<ehs::Array<Token>> &lines, bool report)
+{
+	bool ok = true;
+	NameScopes scopes;
+	ehs::Vector<ehs::Str_8> params;
+	ehs::UInt_64 paramDepth = 0, depth = 0;
+	bool paramBody = false;
+	for (ehs::UInt_64 i = 0; i < lines.Size(); ++i)
+	{
+		const ehs::Array<Token> line = lines[i];
+		if (report)
+			SetErrorLine(i);
+		scopes.Line(line);
+
+		/* Parameters of a template hide types with the same name until its body ends. */
+		ehs::UInt_64 headAt = 0;
+		bool head = line.Size() > 2 && line[0].GetType() == TokenT::KEYWORD &&
+			(TplTokEq(line[0], "Class") || TplTokEq(line[0], "Struct")) && IsOpenAngle(line[2]);
+		if (head)
+			headAt = 1;
+		else if (scopes.Kind() != NameScopeKind::BLOCK && scopes.Kind() != NameScopeKind::ENUM)
+			head = FunctionTemplateHead(line, headAt);
+		if (head && !params.Size())
+		{
+			for (ehs::UInt_64 t = headAt + 2; t < line.Size() && !CloseAngleCount(line[t]); ++t)
+				if (line[t].GetType() == TokenT::IDENTIFIER || line[t].GetType() == TokenT::TYPE)
+					params.Push(line[t].GetValue());
+			paramDepth = depth;
+			paramBody = false;
+		}
+
+		ehs::Vector<Token> built;
+		bool changed = false;
+		for (ehs::UInt_64 t = 0; t < line.Size(); ++t)
+		{
+			const Token &tok = line[t];
+			if (tok.GetType() == TokenT::ENCAPSULATOR)
+			{
+				if (tok.GetValue() == "{")
+				{
+					++depth;
+					paramBody = true;
+				}
+				else if (tok.GetValue() == "}")
+				{
+					if (depth)
+						--depth;
+					if (paramBody && depth <= paramDepth)
+						params.Clear();
+				}
+				scopes.Note(tok);
+			}
+			/* A name alone in an enum is one of its values. */
+			if (!IsNameToken(tok) || (scopes.Kind() == NameScopeKind::ENUM && !ScopeSepAt(line, t + 1)) ||
+				(t && (line[t - 1].GetValue() == "." || line[t - 1].GetValue() == "->")))
+			{
+				built.Push(tok);
+				continue;
+			}
+
+			/* The whole path A::B::C, and the token after each part. */
+			std::vector<ehs::UInt_64> ends;
+			std::vector<ehs::Str_8> paths;
+			paths.push_back(tok.GetValue());
+			ends.push_back(t + 1);
+			for (ehs::UInt_64 at = t + 1; ScopeSepAt(line, at);)
+			{
+				const ehs::UInt_64 part = at + ScopeSepAt(line, at);
+				if (part >= line.Size() || !IsNameToken(line[part]))
+					break;
+				paths.push_back(paths.back() + "::" + line[part].GetValue());
+				at = part + 1;
+				ends.push_back(at);
+			}
+			const ehs::UInt_64 last = ends.back() - 1;
+			const ehs::Str_8 ns = scopes.Scope();
+			ehs::Str_8 full;
+			auto mayUse = [&](const ehs::Str_8 &name)
+			{
+				if (!report || names.MayUse(ns, name))
+					return;
+				LangErr("'" + name + "' is " + (names.typeEnums.at(StdStr(name)) == EnumAccess::PRIVATE ?
+					"Priv." : "Prot."));
+				ok = false;
+			};
+			/* A value is found by its full path, so Mode::ON inside of Lib becomes Lib::Mode::ON. */
+			auto pushPath = [&](const ehs::Str_8 &path, ehs::UInt_64 sep)
+			{
+				const ehs::Vector<ehs::Str_8> parts = ScopeParts(path);
+				for (ehs::UInt_64 p = 0; p < parts.Size(); ++p)
+				{
+					for (ehs::UInt_64 k = 0; p && k < ScopeSepAt(line, sep); ++k)
+						built.Push(line[sep + k]);
+					built.Push(Token(TokenT::IDENTIFIER, parts[p]));
+				}
+			};
+			auto keep = [&]()
+			{
+				for (ehs::UInt_64 k = t; k <= last; ++k)
+					built.Push(line[k]);
+				t = last;
+			};
+
+			/* Box<UInt_64>::Mode is Box::Mode. The enum of a class template does not depend on its arguments. */
+			if (last + 1 < line.Size() && IsOpenAngle(line[last + 1]) && names.Find(ns, paths.back(), full))
+			{
+				const ehs::UInt_64 sep = MatchAngle(line, last + 1) + 1;
+				const ehs::UInt_64 nameAt = sep + ScopeSepAt(line, sep);
+				if (nameAt > sep && nameAt < line.Size() && IsNameToken(line[nameAt]))
+				{
+					ehs::Str_8 owned;
+					const ScopedNameKind *kind = names.Find(ehs::Str_8(), full + "::" + line[nameAt].GetValue(), owned);
+					if (kind && *kind == ScopedNameKind::ENUM)
+					{
+						mayUse(owned);
+						if (ScopeSepAt(line, nameAt + 1))
+							pushPath(owned, sep);
+						else
+							built.Push(Token(TokenT::IDENTIFIER, owned));
+						changed = true;
+						t = nameAt;
+						continue;
+					}
+				}
+			}
+
+			if (paths.size() == 1)
+			{
+				const std::string name = StdStr(tok.GetValue());
+				const auto known = names.byShort.find(name);
+				bool param = false;
+				for (ehs::UInt_64 p = 0; p < params.Size(); ++p)
+					if (params[p] == tok.GetValue())
+						param = true;
+				if (known == names.byShort.end() || param)
+				{
+					built.Push(tok);
+					continue;
+				}
+				/* The name that a declaration introduces stays short. */
+				bool declares = t && (IsNameToken(line[t - 1]) || ScopeSepAt(line, t - 1) ||
+					(line[t - 1].GetType() == TokenT::KEYWORD && (TplTokEq(line[t - 1], "Class") ||
+						TplTokEq(line[t - 1], "Struct") || TplTokEq(line[t - 1], "Interface") ||
+						TplTokEq(line[t - 1], "Enum") || TplTokEq(line[t - 1], "Namespace") ||
+						TplTokEq(line[t - 1], "Alias"))));
+				if (head && t == headAt)
+					declares = true;
+				if (scopes.BodyType() == tok.GetValue() && t + 1 < line.Size() && line[t + 1].GetValue() == "(")
+				{
+					ehs::UInt_64 mods = 0;
+					while (mods < t && IsTplModifier(line[mods]))
+						++mods;
+					if (mods == t || line[t - 1].GetValue() == "~")
+						declares = true;
+				}
+				const ScopedNameKind *kind = names.Find(ns, tok.GetValue(), full);
+				const ScopedNameKind shape = kind ? *kind : names.names.at(known->second);
+				bool use = !declares;
+				if (use && shape == ScopedNameKind::FUNCTION_TEMPLATE)
+					use = t + 1 < line.Size() && IsOpenAngle(line[t + 1]);
+				else if (use && names.values.count(name))
+					use = ReadsAsType(line, t, shape);
+				if (!use)
+				{
+					built.Push(tok);
+					continue;
+				}
+				if (kind)
+				{
+					mayUse(full);
+					built.Push(Token(tok.GetType(), full));
+					changed = true;
+					continue;
+				}
+				if (report)
+				{
+					LangErr((shape == ScopedNameKind::FUNCTION_TEMPLATE ? ehs::Str_8("Function '") :
+						ehs::Str_8("Type '")) + tok.GetValue() + (names.typeEnums.count(known->second) ?
+						"' belongs to a class, as in " : "' requires a namespace, as in ") +
+						known->second.c_str() + ".");
+					ok = false;
+				}
+				built.Push(tok);
+				continue;
+			}
+
+			const ScopedNameKind *kind = nullptr;
+			ehs::UInt_64 used = paths.size();
+			while (used && !(kind = names.Find(ns, paths[used - 1], full)))
+				--used;
+			const bool whole = used == paths.size();
+			if (kind && !whole && (*kind == ScopedNameKind::ENUM || *kind == ScopedNameKind::FUNCTION_TEMPLATE ||
+				names.IsNamespace(ns, paths[used - 1])))
+			{
+				if (*kind == ScopedNameKind::ENUM)
+					mayUse(full);
+				if (*kind == ScopedNameKind::ENUM && full != paths[used - 1])
+				{
+					pushPath(full, ends[0]);
+					for (ehs::UInt_64 k = ends[used - 1]; k <= last; ++k)
+						built.Push(line[k]);
+					changed = true;
+					t = last;
+					continue;
+				}
+				keep();
+				continue;
+			}
+			if (kind && *kind == ScopedNameKind::FUNCTION_TEMPLATE &&
+				!(last + 1 < line.Size() && IsOpenAngle(line[last + 1])))
+			{
+				keep();
+				continue;
+			}
+			if (kind)
+			{
+				mayUse(full);
+				built.Push(Token(TokenT::IDENTIFIER, full));
+				changed = true;
+				/* What follows the type is a member, as in Str<T>::GetLen. */
+				for (ehs::UInt_64 k = ends[used - 1]; k <= last; ++k)
+					built.Push(line[k]);
+				t = last;
+				continue;
+			}
+
+			const auto first = names.byShort.find(StdStr(paths[0]));
+			const auto end = names.byShort.find(StdStr(line[last].GetValue()));
+			const bool asType = last + 1 < line.Size() &&
+				(IsNameToken(line[last + 1]) || IsOpenAngle(line[last + 1]));
+			if (report && first != names.byShort.end() && !names.IsNamespace(ns, paths[0]))
+			{
+				LangErr("Type '" + paths[0] + (names.typeEnums.count(first->second) ?
+					"' belongs to a class, as in " : "' requires a namespace, as in ") + first->second.c_str() + ".");
+				ok = false;
+			}
+			else if (report && asType && end != names.byShort.end())
+			{
+				LangErr("Unknown name '" + paths.back() + "'. There is " + end->second.c_str() + ".");
+				ok = false;
+			}
+			keep();
+		}
+		if (changed)
+			lines[i] = ehs::Array<Token>(&built[0], built.Size());
+	}
+	if (report)
+		ClearErrorLine();
+	return ok;
+}
+
 static bool SkipTemplateReturnType(const ehs::Array<Token> &line, ehs::UInt_64 &at)
 {
 	if (at >= line.Size() || !IsNameToken(line[at]))
@@ -151,14 +956,31 @@ static bool SkipTemplateReturnType(const ehs::Array<Token> &line, ehs::UInt_64 &
 	return true;
 }
 
+ehs::Str_8 MangleScope(const ehs::Str_8 &name)
+{
+	ehs::Str_8 out;
+	for (ehs::UInt_64 i = 0; i < name.Size(); ++i)
+	{
+		if (name[i] == ':' && i + 1 < name.Size() && name[i + 1] == ':')
+		{
+			out += "$$";
+			++i;
+		}
+		else
+			out.Push(name[i]);
+	}
+	return out;
+}
+
 static ehs::Str_8 MangleArg(const ehs::Str_8 &arg)
 {
 	ehs::Str_8 out;
 	ehs::UInt_64 n = arg.Size();
 	while (n && arg[n - 1] == '*')
 		--n;
+	/* '::' separates the namespace of the whole name, so an argument spells it "$$". */
 	if (n)
-		out = ehs::Str_8(&arg[0], n);
+		out = MangleScope(ehs::Str_8(&arg[0], n));
 	for (ehs::UInt_64 i = n; i < arg.Size(); ++i)
 		out += "$P";
 	return out;
@@ -272,12 +1094,12 @@ static ehs::Str_8 FunctionTemplateSig(const TemplateDef &def, const ehs::Vector<
 
 static ehs::Str_8 MangleFunctionInstance(const TemplateDef &def, const ehs::Vector<ehs::Str_8> &args)
 {
-	return MangleName(def.name, args) + "#" + FunctionTemplateSig(def, &args);
+	return MangleName(def.name, args) + "#" + MangleScope(FunctionTemplateSig(def, &args));
 }
 
 static bool SameFunctionTemplateSig(const TemplateDef &a, const TemplateDef &b)
 {
-	return a.isFunction && b.isFunction && a.name == b.name && a.owner == b.owner &&
+	return a.isFunction && b.isFunction && a.name == b.name && a.ns == b.ns && a.owner == b.owner &&
 		FunctionTemplateSig(a, nullptr) == FunctionTemplateSig(b, nullptr);
 }
 
@@ -442,6 +1264,74 @@ static void AppendSourceLine(ehs::Str_8 &out, const ehs::Array<Token> &line)
 	out += "\n";
 }
 
+/* Stored template source keeps its origin in comments: "//@line N PATH", or "//@line N" while the
+   file stays the same. Lines after a marker count up from N. Older compilers skip them as comments. */
+static const char *const TEMPLATE_LINE_MARK = "//@line ";
+
+static ehs::Str_8 AbsoluteSourcePath(const ehs::Str_8 &path)
+{
+	std::error_code err;
+	const std::filesystem::path full = std::filesystem::absolute((const char *)path, err);
+	if (err)
+		return path;
+	return ehs::Str_8(full.lexically_normal().string().c_str());
+}
+
+static void AppendLineMark(Compiler *compiler, ehs::Str_8 &out, const TemplateLine &at, const TemplateLine &prev)
+{
+	if (!at.file || !at.line || (at.file == prev.file && at.line == prev.line + 1))
+		return;
+	out += TEMPLATE_LINE_MARK;
+	out += ehs::Str_8::FromNum(at.line);
+	if (at.file != prev.file)
+	{
+		out += " ";
+		out += AbsoluteSourcePath(compiler->GetDebugInfo().GetFilePath(at.file));
+	}
+	out += "\n";
+}
+
+/* One entry for each line SplitArctyxLines makes from src. */
+static ehs::Vector<TemplateLine> ReadLineMarks(Compiler *compiler, const ehs::Str_8 &src)
+{
+	const ehs::Str_8 mark = TEMPLATE_LINE_MARK;
+	ehs::Vector<TemplateLine> map;
+	TemplateLine next;
+	bool inBlockComment = false;
+	ehs::UInt_64 start = 0;
+	for (ehs::UInt_64 i = 0; i <= src.Size(); ++i)
+	{
+		if (i < src.Size() && src[i] != '\n')
+			continue;
+		const ehs::Str_8 line(&src[start], i - start);
+		/* The tokenizer drops lines without tokens, except one at the very start. */
+		bool opensComment = inBlockComment;
+		if (!start && !LineEmitsTokens(line, opensComment))
+			map.Push(TemplateLine());
+		start = i + 1;
+
+		bool marked = line.Size() > mark.Size();
+		for (ehs::UInt_64 c = 0; marked && c < mark.Size(); ++c)
+			marked = line[c] == mark[c];
+		if (marked)
+		{
+			ehs::UInt_64 at = mark.Size();
+			next.line = 0;
+			for (; at < line.Size() && line[at] >= '0' && line[at] <= '9'; ++at)
+				next.line = next.line * 10 + (ehs::UInt_32)(line[at] - '0');
+			if (at + 1 < line.Size() && line[at] == ' ')
+				next.file = compiler->GetDebugInfo().AddFile(ehs::Str_8(&line[at + 1], line.Size() - at - 1));
+			continue;
+		}
+		if (!LineEmitsTokens(line, inBlockComment))
+			continue;
+		map.Push(next);
+		if (next.line)
+			++next.line;
+	}
+	return map;
+}
+
 static bool IsTplModifier(const Token &tok);
 
 static bool DeclaresTypeName(const Token &tok)
@@ -489,8 +1379,54 @@ static void NoteClassScope(const ehs::Array<Token> &line, ehs::Str_8 &pendingCla
 	}
 }
 
+static void OpenNamespaceText(const ehs::Str_8 &ns, ehs::Str_8 &out)
+{
+	const ehs::Vector<ehs::Str_8> parts = ScopeParts(ns);
+	for (ehs::UInt_64 i = 0; i < parts.Size(); ++i)
+		out += "Namespace " + parts[i] + "\n{\n";
+}
+
+static void CloseNamespaceText(const ehs::Str_8 &ns, ehs::Str_8 &out)
+{
+	const ehs::Vector<ehs::Str_8> parts = ScopeParts(ns);
+	for (ehs::UInt_64 i = 0; i < parts.Size(); ++i)
+		out += "}\n";
+}
+
+/* The name in Priv Enum Name, or 0. */
+static ehs::UInt_64 EnumNameAt(const ehs::Array<Token> &line)
+{
+	ehs::UInt_64 at = 0;
+	while (at < line.Size() && IsTplModifier(line[at]))
+		++at;
+	return at + 1 < line.Size() && line[at].GetType() == TokenT::KEYWORD && TplTokEq(line[at], "Enum") &&
+		IsNameToken(line[at + 1]) ? at + 1 : 0;
+}
+
+/* A class template leaves the program, but its enums stay. They are declared by their full name. */
+static void KeepTemplateEnums(ehs::Vector<ehs::Array<Token>> &lines, ehs::Vector<ehs::UInt_8> &blank)
+{
+	NameScopes scopes;
+	for (ehs::UInt_64 i = 0; i < lines.Size(); ++i)
+	{
+		const ehs::UInt_64 nameAt = EnumNameAt(lines[i]);
+		const bool keep = nameAt && blank[i] && scopes.Kind() == NameScopeKind::TYPE;
+		const ehs::Str_8 scope = scopes.Scope();
+		scopes.Line(lines[i], true);
+		if (!keep)
+			continue;
+		const ehs::UInt_64 end = FindTemplateBodyEnd(lines, i);
+		for (ehs::UInt_64 b = i; b <= end; ++b)
+			blank[b] = 0;
+		ehs::Array<Token> head = lines[i];
+		head[nameAt] = Token(TokenT::IDENTIFIER, JoinScope(scope, head[nameAt].GetValue()));
+		lines[i] = head;
+	}
+}
+
 static bool CollectTemplatesFromLines(Compiler *compiler, const ehs::Vector<ehs::Array<Token>> &lines,
-	ehs::Vector<TemplateDef> &defs, ehs::Vector<ehs::UInt_8> &blank, bool fromLibrary)
+	ehs::Vector<TemplateDef> &defs, ehs::Vector<ehs::UInt_8> &blank, bool fromLibrary,
+	const ehs::Vector<TemplateLine> *libraryMap = nullptr)
 {
 	ehs::Str_8 pendingClass;
 	bool pendingStruct = false;
@@ -498,6 +1434,7 @@ static bool CollectTemplatesFromLines(Compiler *compiler, const ehs::Vector<ehs:
 	ehs::Vector<ehs::UInt_8> ownerStructs;
 	ehs::Vector<ehs::UInt_64> ownerDepths;
 	ehs::UInt_64 depth = 0;
+	const ehs::Vector<ehs::Str_8> lineNs = LineNamespaces(lines);
 	for (ehs::UInt_64 i = 0; i < lines.Size(); ++i)
 	{
 		SetErrorLine(i);
@@ -596,8 +1533,12 @@ static bool CollectTemplatesFromLines(Compiler *compiler, const ehs::Vector<ehs:
 				return false;
 			}
 			def.isMethod = true;
-			def.owner = classOwner;
+			def.owner = JoinScope(lineNs[i], classOwner);
 		}
+		def.shortName = def.name;
+		def.ns = lineNs[i];
+		if (!def.isMethod && IsNameToken(line[nameAt]))
+			def.name = JoinScope(def.ns, def.shortName);
 
 		TemplateDef *existing = def.isMethod ? FindMethodTemplate(defs, def.name) : FindTemplate(defs, def.name);
 		if (existing)
@@ -616,29 +1557,56 @@ static bool CollectTemplatesFromLines(Compiler *compiler, const ehs::Vector<ehs:
 			}
 		}
 
+		OpenNamespaceText(def.ns, def.sourceText);
 		if (def.isMethod && def.owner.Size())
 		{
 			def.sourceText += "Class ";
-			def.sourceText += def.owner;
+			def.sourceText += classOwner;
 			def.sourceText += "\n{\n";
 		}
+		TemplateLine prev;
+		ehs::UInt_64 enumEnd = i;
+		NameScopes inner;
 		for (ehs::UInt_64 b = i; b <= bodyEnd; ++b)
 		{
-			def.body.Push(lines[b]);
-			AppendSourceLine(def.sourceText, lines[b]);
-			ehs::UInt_32 bodyFile = 0;
-			ehs::UInt_32 bodyLine = 0;
+			/* The instances share the enum of the template. KeepTemplateEnums declares it once. */
+			if (!def.isFunction && b > enumEnd && EnumNameAt(lines[b]))
+			{
+				enumEnd = FindTemplateBodyEnd(lines, b);
+				const ehs::Vector<ehs::Str_8> parts = ScopeParts(inner.Scope());
+				def.enumPaths.Push(parts.Size() > 1 ? parts[1] : lines[b][EnumNameAt(lines[b])].GetValue());
+			}
+			inner.Line(lines[b], true);
+			def.body.Push(b > i && b <= enumEnd ? ehs::Array<Token>() : lines[b]);
+			TemplateLine at;
 			if (compiler && !fromLibrary)
-				compiler->GetDebugInfo().ResolveConcatLine((ehs::UInt_32)(b + 1), bodyFile, bodyLine);
-			def.bodyFiles.Push(bodyFile);
-			def.bodyLines.Push(bodyLine);
+				compiler->GetDebugInfo().ResolveConcatLine((ehs::UInt_32)(b + 1), at.file, at.line);
+			else if (libraryMap && b < libraryMap->Size())
+				at = (*libraryMap)[b];
+			if (compiler)
+				AppendLineMark(compiler, def.sourceText, at, prev);
+			prev = at;
+			AppendSourceLine(def.sourceText, lines[b]);
+			def.bodyFiles.Push(at.file);
+			def.bodyLines.Push(at.line);
 			if (!fromLibrary && b < blank.Size())
 				blank[b] = 1;
 		}
 		if (def.isMethod && def.owner.Size())
 			def.sourceText += "}\n";
+		CloseNamespaceText(def.ns, def.sourceText);
 
 		def.fromLibrary = fromLibrary;
+		if (fromLibrary)
+		{
+			/* Line 0 is DWARF for "no source", so unmapped library code is never shown as the main file. */
+			def.debugLine = 0;
+			if (def.bodyFiles[0] && def.bodyLines[0])
+			{
+				def.debugFile = def.bodyFiles[0];
+				def.debugLine = def.bodyLines[0];
+			}
+		}
 		if (compiler && !fromLibrary)
 		{
 			ehs::UInt_32 fi = 1;
@@ -908,13 +1876,13 @@ static void StripOwnTemplateArgs(const TemplateDef &def, ehs::Array<Token> &line
 	if ((def.isClass || def.isStruct) && line.Size() >= 3 &&
 		line[0].GetType() == TokenT::KEYWORD &&
 		(TplTokEq(line[0], "Class") || TplTokEq(line[0], "Struct")) &&
-		line[1].GetValue() == def.name && IsOpenAngle(line[2]))
+		line[1].GetValue() == def.shortName && IsOpenAngle(line[2]))
 		nameAt = 1;
 	else if (def.isFunction)
 	{
 		for (ehs::UInt_64 i = 0; i + 1 < line.Size(); ++i)
 		{
-			if (line[i].GetValue() == def.name && IsOpenAngle(line[i + 1]))
+			if (line[i].GetValue() == def.shortName && IsOpenAngle(line[i + 1]))
 			{
 				nameAt = i;
 				break;
@@ -958,15 +1926,30 @@ static void StripOwnTemplateArgs(const TemplateDef &def, ehs::Array<Token> &line
 
 static void RenameTemplateSelf(const TemplateDef &def, const ehs::Str_8 &mangled, ehs::Array<Token> &line)
 {
+	const ehs::Str_8 declared = def.name == def.shortName ? mangled :
+		def.shortName + ehs::Str_8(&mangled[def.name.Size()], mangled.Size() - def.name.Size());
 	for (ehs::UInt_64 i = 0; i < line.Size(); ++i)
 	{
-		if (!IsTemplateHead(line[i]) || line[i].GetValue() != def.name)
+		const bool full = line[i].GetValue() == def.name;
+		if (!IsTemplateHead(line[i]) || (!full && line[i].GetValue() != def.shortName))
+			continue;
+		/* A field or variable that shares the short name. */
+		if (!full && !def.isFunction && i && (line[i - 1].GetValue() == "." || line[i - 1].GetValue() == "->" ||
+			IsNameToken(line[i - 1])))
+			continue;
+		/* The instances share the enums of the template. */
+		const ehs::UInt_64 next = i + 1 + ScopeSepAt(line, i + 1);
+		bool enumPath = false;
+		for (ehs::UInt_64 e = 0; next > i + 1 && next < line.Size() && e < def.enumPaths.Size(); ++e)
+			if (line[next].GetValue() == def.enumPaths[e])
+				enumPath = true;
+		if (enumPath)
 			continue;
 		/* Function templates named '+' must not rewrite every '+' in the body. */
 		if (def.isFunction && (i + 1 >= line.Size() || line[i + 1].GetValue() != "("))
 			continue;
 		TokenT kind = def.isFunction ? TokenT::IDENTIFIER : line[i].GetType();
-		line[i] = Token(kind, mangled);
+		line[i] = Token(kind, full ? mangled : declared);
 	}
 	NormalizeLineTypes(line);
 }
@@ -994,6 +1977,7 @@ static bool CollectAliasesFromLines(Compiler *compiler, const ehs::Vector<ehs::A
 	ehs::Vector<TemplateDef> &defs, ehs::Vector<TypeAlias> &aliases, ehs::Vector<ehs::UInt_8> &blank,
 	ehs::Vector<TemplateUse> &usesOut, bool fromLibrary)
 {
+	const ehs::Vector<ehs::Str_8> lineNs = LineNamespaces(lines);
 	for (ehs::UInt_64 i = 0; i < lines.Size(); ++i)
 	{
 		SetErrorLine(i);
@@ -1008,7 +1992,7 @@ static bool CollectAliasesFromLines(Compiler *compiler, const ehs::Vector<ehs::A
 			return false;
 		}
 
-		ehs::Str_8 aliasName = line[1].GetValue();
+		ehs::Str_8 aliasName = JoinScope(lineNs[i], line[1].GetValue());
 		if (FindAlias(aliases, aliasName) || FindTemplate(defs, aliasName))
 		{
 			LangErr("Alias " + aliasName + " is already defined.");
@@ -1081,7 +2065,9 @@ static bool CollectAliasesFromLines(Compiler *compiler, const ehs::Vector<ehs::A
 		TypeAlias alias;
 		alias.name = aliasName;
 		alias.spelling = spelling;
+		OpenNamespaceText(lineNs[i], alias.sourceText);
 		AppendSourceLine(alias.sourceText, line);
+		CloseNamespaceText(lineNs[i], alias.sourceText);
 		aliases.Push((TypeAlias &&)alias);
 
 		if (!fromLibrary && i < blank.Size())
@@ -1144,7 +2130,7 @@ static void MapAppendedLine(Compiler *compiler, const TemplateDef &def, ehs::UIn
 static ehs::Str_8 TemplateUseKey(const TemplateDef &def, const ehs::Str_8 &mangled)
 {
 	if (!def.isMethod)
-		return mangled;
+		return def.name == def.shortName ? JoinScope(def.ns, mangled) : mangled;
 	return def.owner + "." + mangled;
 }
 
@@ -1160,6 +2146,17 @@ static bool LineDeclaresType(const ehs::Array<Token> &line, const ehs::Str_8 &na
 	return false;
 }
 
+/* LineDeclaresType for a full name. */
+static bool DeclaresScopedType(const ehs::Vector<ehs::Array<Token>> &lines, ehs::UInt_64 at, const ehs::Str_8 &full)
+{
+	ehs::Str_8 ns, name;
+	SplitScope(full, ns, name);
+	return LineDeclaresType(lines[at], name) && NamespaceOfLine(lines, at) == ns;
+}
+
+static void AppendNamespaceLines(Compiler *compiler, ehs::Vector<ehs::Array<Token>> &lines, const TemplateDef &def,
+	const ehs::Str_8 &ns, bool open);
+
 static void AppendOwnerStubLine(Compiler *compiler, ehs::Vector<ehs::Array<Token>> &lines, const TemplateDef &def,
 	const ehs::Array<Token> &line)
 {
@@ -1169,6 +2166,26 @@ static void AppendOwnerStubLine(Compiler *compiler, ehs::Vector<ehs::Array<Token
 }
 
 static bool FindOwnerClose(const ehs::Vector<ehs::Array<Token>> &lines, const ehs::Str_8 &owner, ehs::UInt_64 &closeAt);
+
+/* Opens or closes ns around generated code. */
+static void AppendNamespaceLines(Compiler *compiler, ehs::Vector<ehs::Array<Token>> &lines, const TemplateDef &def,
+	const ehs::Str_8 &ns, bool open)
+{
+	const ehs::Vector<ehs::Str_8> parts = ScopeParts(ns);
+	for (ehs::UInt_64 i = 0; i < parts.Size(); ++i)
+	{
+		ehs::Array<Token> brace;
+		brace.Push(Token(TokenT::ENCAPSULATOR, ehs::Str_8(open ? "{" : "}")));
+		if (open)
+		{
+			ehs::Array<Token> head;
+			head.Push(Token(TokenT::KEYWORD, ehs::Str_8("Namespace")));
+			head.Push(Token(TokenT::IDENTIFIER, parts[i]));
+			AppendOwnerStubLine(compiler, lines, def, head);
+		}
+		AppendOwnerStubLine(compiler, lines, def, brace);
+	}
+}
 
 static bool EnsureOwnerClass(Compiler *compiler, ehs::Vector<ehs::Array<Token>> &lines, const TemplateDef &def,
 	ehs::UInt_64 &closeAt)
@@ -1181,9 +2198,12 @@ static bool EnsureOwnerClass(Compiler *compiler, ehs::Vector<ehs::Array<Token>> 
 	if (!cls || !cls->IsExternal())
 		return false;
 
+	ehs::Str_8 ns, name;
+	SplitScope(def.owner, ns, name);
+	AppendNamespaceLines(compiler, lines, def, ns, true);
 	ehs::Vector<Token> head;
 	head.Push({TokenT::KEYWORD, ehs::Str_8("Class")});
-	head.Push({TokenT::IDENTIFIER, def.owner});
+	head.Push({TokenT::IDENTIFIER, name});
 	AppendOwnerStubLine(compiler, lines, def, ehs::Array<Token>(&head[0], head.Size()));
 	ehs::Vector<Token> open;
 	open.Push({TokenT::ENCAPSULATOR, ehs::Str_8("{")});
@@ -1191,6 +2211,7 @@ static bool EnsureOwnerClass(Compiler *compiler, ehs::Vector<ehs::Array<Token>> 
 	ehs::Vector<Token> close;
 	close.Push({TokenT::ENCAPSULATOR, ehs::Str_8("}")});
 	AppendOwnerStubLine(compiler, lines, def, ehs::Array<Token>(&close[0], close.Size()));
+	AppendNamespaceLines(compiler, lines, def, ns, false);
 	return FindOwnerClose(lines, def.owner, closeAt);
 }
 
@@ -1198,7 +2219,7 @@ static bool FindOwnerClose(const ehs::Vector<ehs::Array<Token>> &lines, const eh
 {
 	for (ehs::UInt_64 i = 0; i < lines.Size(); ++i)
 	{
-		if (!LineDeclaresType(lines[i], owner))
+		if (!DeclaresScopedType(lines, i, owner))
 			continue;
 		ehs::UInt_64 bodyStart = i;
 		bool opens = false;
@@ -1393,7 +2414,7 @@ static bool NameIsDeclaredType(const ehs::Vector<ehs::Array<Token>> *lines, ehs:
 	if (lines)
 	{
 		for (ehs::UInt_64 i = 0; i < lines->Size(); ++i)
-			if (LineDeclaresType((*lines)[i], name))
+			if (DeclaresScopedType(*lines, i, name))
 				return true;
 	}
 	for (ehs::UInt_64 i = 0; i < defs.Size(); ++i)
@@ -1422,11 +2443,13 @@ static bool TypeIsOrDerives(Compiler *compiler, const ehs::Vector<ehs::Array<Tok
 		}
 		if (!parent.Size() && lines)
 		{
+			ehs::Str_8 curNs, curName;
+			SplitScope(cur, curNs, curName);
 			for (ehs::UInt_64 i = 0; i < lines->Size(); ++i)
 			{
 				const ehs::Array<Token> &decl = (*lines)[i];
-				if (decl.Size() < 4 || !DeclaresTypeName(decl[0]) || decl[1].GetValue() != cur ||
-					decl[2].GetValue() != ":")
+				if (decl.Size() < 4 || !DeclaresTypeName(decl[0]) || decl[1].GetValue() != curName ||
+					decl[2].GetValue() != ":" || NamespaceOfLine(*lines, i) != curNs)
 					continue;
 				if (IsNameToken(decl[3]))
 					parent = decl[3].GetValue();
@@ -1477,7 +2500,7 @@ static ehs::Str_8 EnclosingTypeName(const ehs::Vector<ehs::Array<Token>> &lines,
 			}
 		}
 	}
-	return owners.Size() ? owners[owners.Size() - 1] : ehs::Str_8();
+	return owners.Size() ? JoinScope(NamespaceOfLine(lines, lineIndex), owners[owners.Size() - 1]) : ehs::Str_8();
 }
 
 static ehs::Str_8 ResolveMethodOwner(Compiler *compiler, ehs::Vector<TemplateDef> &defs,
@@ -1598,7 +2621,22 @@ static bool UnifyParamType(const ehs::Str_8 &paramName, const ehs::Vector<ehs::S
 	for (ehs::UInt_64 i = 0; i < prefix.Size(); ++i)
 		if (argBase[i] != prefix[i])
 			return false;
-	ehs::Str_8 rest(&argBase[prefix.Size()], argBase.Size() - prefix.Size());
+	ehs::Str_8 mangled(&argBase[prefix.Size()], argBase.Size() - prefix.Size());
+	/* Only the first "$$" belongs to this argument. The others are inside its own arguments. */
+	ehs::Str_8 rest;
+	bool inArgs = false;
+	for (ehs::UInt_64 i = 0; i < mangled.Size(); ++i)
+	{
+		if (!inArgs && mangled[i] == '$' && i + 1 < mangled.Size() && mangled[i + 1] == '$')
+		{
+			rest += "::";
+			++i;
+			continue;
+		}
+		if (mangled[i] == '$')
+			inArgs = true;
+		rest.Push(mangled[i]);
+	}
 	if (paramArgs.Size() != 1)
 		return false;
 	if (IsTplParamName(tplParams, paramArgs[0]))
@@ -1764,10 +2802,18 @@ static bool CollectImplicitOperatorUses(ehs::Vector<TemplateDef> &defs, const eh
 	return true;
 }
 
+/* A library stores the values of an enum, and each value names its enum. */
+static bool IsEnumValue(const Symbol &sym)
+{
+	return sym.GetType() == SymbolType::VARIABLE && sym.GetAddress() == 18446744073709551615ull &&
+		sym.GetParentName().Size();
+}
+
 bool ExpandTemplates(Compiler *compiler, const Language *lang, const ehs::Vector<ehs::Array<Token>> &lines,
-	ehs::Vector<ehs::Array<Token>> &out)
+	ehs::Vector<ehs::Array<Token>> &out, ehs::Vector<EnumType> &enums)
 {
 	out.Clear();
+	enums.Clear();
 	if (compiler)
 		compiler->SetTemplateSource({});
 
@@ -1780,10 +2826,8 @@ bool ExpandTemplates(Compiler *compiler, const Language *lang, const ehs::Vector
 	for (ehs::UInt_64 i = 0; i < work.Size(); ++i)
 		blank.Push(0);
 
-	if (!CollectTemplatesFromLines(compiler, work, defs, blank, false))
-		return false;
-
 	ehs::Vector<ehs::Vector<ehs::Array<Token>>> libraryLines;
+	ehs::Vector<ehs::Vector<TemplateLine>> libraryMaps;
 	if (compiler)
 	{
 		const ehs::Array<ArctyxLib> *libs = compiler->GetLibraries();
@@ -1796,12 +2840,68 @@ bool ExpandTemplates(Compiler *compiler, const Language *lang, const ehs::Vector
 				ClearErrorLine();
 				ehs::Vector<Token> tokens = TokenizeArctyx(lang, src);
 				libLines = SplitArctyxLines(tokens);
-				ehs::Vector<ehs::UInt_8> ignored;
-				if (!CollectTemplatesFromLines(compiler, libLines, defs, ignored, true))
-					return false;
 			}
+			libraryMaps.Push(src.Size() ? ReadLineMarks(compiler, src) : ehs::Vector<TemplateLine>());
 			libraryLines.Push((ehs::Vector<ehs::Array<Token>> &&)libLines);
 		}
+	}
+
+	if (!RejectNestedTypes(work))
+		return false;
+
+	ScopedNames names;
+	CollectScopedNames(work, names);
+	for (ehs::UInt_64 li = 0; li < libraryLines.Size(); ++li)
+		CollectScopedNames(libraryLines[li], names);
+	const ehs::Array<Symbol> *imported = compiler ? compiler->GetSymbols() : nullptr;
+	for (ehs::UInt_64 i = 0; imported && i < imported->Size(); ++i)
+	{
+		const Symbol &sym = (*imported)[i];
+		const bool type = sym.GetType() == SymbolType::CLASS || sym.GetType() == SymbolType::STRUCTURE;
+		ehs::Str_8 ns, name;
+		if (type && !sym.GetName().Contains("."))
+		{
+			SplitScope(sym.GetName(), ns, name);
+			names.Add(ns, name, ScopedNameKind::TYPE);
+			std::vector<ScopedParent> &parents = names.parents[StdStr(sym.GetName())];
+			if (sym.GetParentName().Size())
+				parents.push_back({ehs::Str_8(), sym.GetParentName()});
+			for (ehs::UInt_64 p = 0; p < sym.GetParams().Size(); ++p)
+				parents.push_back({ehs::Str_8(), sym.GetParams()[p].typeName});
+		}
+	}
+	/* The classes are known now, so an enum of a class is told apart from one of a namespace. */
+	for (ehs::UInt_64 i = 0; imported && i < imported->Size(); ++i)
+	{
+		const Symbol &sym = (*imported)[i];
+		if (!IsEnumValue(sym))
+			continue;
+		ehs::Str_8 owner, name;
+		SplitScope(sym.GetParentName(), owner, name);
+		names.enumBases.emplace(StdStr(sym.GetParentName()), sym.GetValueType());
+		if (owner.Size() && names.parents.count(StdStr(owner)))
+			names.AddTypeEnum(owner, name, sym.IsPrivate() ? EnumAccess::PRIVATE :
+				sym.IsProtected() ? EnumAccess::PROTECTED : EnumAccess::PUBLIC);
+		else
+			names.Add(owner, name, ScopedNameKind::ENUM);
+	}
+	for (const auto &entry : names.names)
+		if (entry.second == ScopedNameKind::ENUM)
+			enums.Push({ehs::Str_8(entry.first.c_str(), entry.first.size()), names.enumBases[entry.first]});
+	if (!QualifyNames(names, work, true))
+		return false;
+	for (ehs::UInt_64 li = 0; li < libraryLines.Size(); ++li)
+		QualifyNames(names, libraryLines[li], false);
+
+	if (!CollectTemplatesFromLines(compiler, work, defs, blank, false))
+		return false;
+	KeepTemplateEnums(work, blank);
+	for (ehs::UInt_64 li = 0; li < libraryLines.Size(); ++li)
+	{
+		ehs::Vector<ehs::UInt_8> ignored;
+		if (!CollectTemplatesFromLines(compiler, libraryLines[li], defs, ignored, true,
+			libraryMaps[li].Size() == libraryLines[li].Size() ? &libraryMaps[li] : nullptr))
+			return false;
 	}
 
 	ehs::Vector<TypeAlias> aliases;
@@ -1873,6 +2973,8 @@ bool ExpandTemplates(Compiler *compiler, const Language *lang, const ehs::Vector
 
 			done.Push(key);
 			progressed = true;
+			if (!def->isMethod)
+				AppendNamespaceLines(compiler, out, *def, def->ns, true);
 			for (ehs::UInt_64 b = 0; b < def->body.Size(); ++b)
 			{
 				ehs::Array<Token> line = def->body[b];
@@ -1904,6 +3006,8 @@ bool ExpandTemplates(Compiler *compiler, const Language *lang, const ehs::Vector
 					MapAppendedLine(compiler, *def, b);
 				}
 			}
+			if (!def->isMethod)
+				AppendNamespaceLines(compiler, out, *def, def->ns, false);
 		}
 
 		const ehs::UInt_64 before = defs.Size();

@@ -1,0 +1,7 @@
+UInt_8 Main(Const Char_8 *args)
+{
+	Char_8 buf[4]
+	Char_8 *p = &buf[0]
+	p *= 2
+	Return 0
+}

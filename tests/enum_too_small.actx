@@ -1,0 +1,10 @@
+/* An unsigned enum starts at 0. */
+Enum State : UInt_16
+{
+	OPEN = -1
+}
+
+UInt_8 Main(Const Char_8 *args)
+{
+	Return 0
+}

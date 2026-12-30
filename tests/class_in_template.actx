@@ -1,0 +1,17 @@
+/* The rule covers a class template, with or without an instance. */
+Namespace Lib
+{
+	Class Box<T>
+	{
+		T value
+
+		Priv Class Node<U> {
+			U item
+		}
+	}
+}
+
+UInt_8 Main(Const Char_8 *args)
+{
+	Return 0
+}

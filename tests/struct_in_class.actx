@@ -1,0 +1,15 @@
+/* A struct is declared outside of classes. */
+Class Door
+{
+	Struct Inner
+	{
+		UInt_64 v
+	}
+
+	Inner i
+}
+
+UInt_8 Main(Const Char_8 *args)
+{
+	Return 0
+}

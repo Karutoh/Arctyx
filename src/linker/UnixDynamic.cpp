@@ -91,16 +91,6 @@ static ehs::UInt_64 AlignUp64(ehs::UInt_64 value, ehs::UInt_64 align)
 	return (value + align - 1) & ~(align - 1);
 }
 
-static bool NameEndsWith(const ehs::Str_8 &full, const ehs::Str_8 &suffix)
-{
-	if (suffix.Size() > full.Size())
-		return false;
-	for (ehs::UInt_64 i = 0; i < suffix.Size(); ++i)
-		if (full[full.Size() - suffix.Size() + i] != suffix[i])
-			return false;
-	return true;
-}
-
 static bool FindLinkedSymbol(const ehs::Array<Symbol> &syms, const ehs::Str_8 &name, Symbol &out)
 {
 	bool found = false;
@@ -111,12 +101,12 @@ static bool FindLinkedSymbol(const ehs::Array<Symbol> &syms, const ehs::Str_8 &n
 			sym.GetType() != SymbolType::DESTRUCTOR &&
 			sym.GetType() != SymbolType::VARIABLE && sym.GetType() != SymbolType::METHOD)
 			continue;
-		ehs::Str_8 full = sym.GetName();
-		if (full == name || NameEndsWith(full, "::" + name) || NameEndsWith(full, "." + name))
+		/* Relocations carry full names. A library and a program can both hold one template instance, and the
+		   last one is used. */
+		if (sym.GetName() == name)
 		{
 			out = sym;
 			found = true;
-			/* keep scanning — last match wins (same short name in later namespaces) */
 		}
 	}
 	return found;
@@ -2025,6 +2015,11 @@ bool Linker::LinkElf64Shared(const Compiler &compiler, const ehs::Str_8 &path)
 	CollectSharedMetadata(compiler, meta);
 	ehs::Serializer<ehs::UInt_64> metaBytes = meta.Serialize();
 
+	DwarfSections dwarf;
+	const bool haveDwarf = compiler.IsDebugEnabled() && !compiler.GetDebugInfo().Empty();
+	if (haveDwarf)
+		dwarf = compiler.GetDebugInfo().EmitDwarf4(textVA + mainTextBase, aarch64);
+
 	ehs::Vector<ehs::Byte> shstr;
 	shstr.Push(0);
 	auto shName = [&](const char *s) -> ehs::UInt_32
@@ -2045,6 +2040,10 @@ bool Linker::LinkElf64Shared(const Compiler &compiler, const ehs::Str_8 &path)
 	ehs::UInt_32 nDynamic = shName(".dynamic");
 	ehs::UInt_32 nMeta = shName(".arctyx");
 	ehs::UInt_32 nShstr = shName(".shstrtab");
+	ehs::UInt_32 nAbbrev = haveDwarf ? shName(".debug_abbrev") : 0;
+	ehs::UInt_32 nInfo = haveDwarf ? shName(".debug_info") : 0;
+	ehs::UInt_32 nDstr = haveDwarf ? shName(".debug_str") : 0;
+	ehs::UInt_32 nLine = haveDwarf ? shName(".debug_line") : 0;
 
 	const ehs::UInt_64 relaDynReserve = relaDyn.Size() + (importSyms.Size() ? 24 : 0);
 	const ehs::UInt_64 dynamicSize = (needed.Size() + 24) * 16;
@@ -2065,9 +2064,14 @@ bool Linker::LinkElf64Shared(const Compiler &compiler, const ehs::Str_8 &path)
 	ehs::UInt_64 relaPltFile = place(relaPlt.Size(), 8);
 	ehs::UInt_64 dynamicFile = place(dynamicSize, 8);
 	ehs::UInt_64 metaFile = place(metaBytes.Size(), 8);
+	/* Debug sections stay outside the load segments. */
+	ehs::UInt_64 abbrevFile = place(dwarf.abbrev.Size(), 1);
+	ehs::UInt_64 infoFile = place(dwarf.info.Size(), 1);
+	ehs::UInt_64 dstrFile = place(dwarf.str.Size(), 1);
+	ehs::UInt_64 lineFile = place(dwarf.line.Size(), 1);
 	ehs::UInt_64 shstrFile = place(shstr.Size(), 1);
 	ehs::UInt_64 shdrFile = AlignUp64(cursor, 8);
-	const ehs::UInt_16 shnum = 11;
+	const ehs::UInt_16 shnum = haveDwarf ? 15 : 11;
 
 	auto vaOf = [&](ehs::UInt_64 fileOff) -> ehs::UInt_64
 	{
@@ -2196,8 +2200,16 @@ bool Linker::LinkElf64Shared(const Compiler &compiler, const ehs::Str_8 &path)
 		out[dynamicFile + i] = dynamic[i];
 	for (ehs::UInt_64 i = 0; i < metaBytes.Size(); ++i)
 		out[metaFile + i] = metaBytes[i];
-	for (ehs::UInt_64 i = 0; i < shstr.Size(); ++i)
-		out[shstrFile + i] = shstr[i];
+	auto copySection = [&](ehs::UInt_64 at, const ehs::Vector<ehs::Byte> &bytes)
+	{
+		for (ehs::UInt_64 i = 0; i < bytes.Size(); ++i)
+			out[at + i] = bytes[i];
+	};
+	copySection(abbrevFile, dwarf.abbrev);
+	copySection(infoFile, dwarf.info);
+	copySection(dstrFile, dwarf.str);
+	copySection(lineFile, dwarf.line);
+	copySection(shstrFile, shstr);
 
 	auto shdr = [&](ehs::UInt_16 idx, ehs::UInt_32 name, ehs::UInt_32 type, ehs::UInt_64 flags,
 		ehs::UInt_64 addr, ehs::UInt_64 off, ehs::UInt_64 size, ehs::UInt_32 link, ehs::UInt_32 info,
@@ -2225,6 +2237,13 @@ bool Linker::LinkElf64Shared(const Compiler &compiler, const ehs::Str_8 &path)
 	shdr(8, nDynamic, 6, 3, dynamicVA, dynamicFile, dynamic.Size(), 5, 0, 8, 16);
 	shdr(9, nMeta, 1, 0, 0, metaFile, metaBytes.Size(), 0, 0, 8, 0);
 	shdr(10, nShstr, 3, 0, 0, shstrFile, shstr.Size(), 0, 0, 1, 0);
+	if (haveDwarf)
+	{
+		shdr(11, nAbbrev, 1, 0, 0, abbrevFile, dwarf.abbrev.Size(), 0, 0, 1, 0);
+		shdr(12, nInfo, 1, 0, 0, infoFile, dwarf.info.Size(), 0, 0, 1, 0);
+		shdr(13, nDstr, 1, 0, 0, dstrFile, dwarf.str.Size(), 0, 0, 1, 0);
+		shdr(14, nLine, 1, 0, 0, lineFile, dwarf.line.Size(), 0, 0, 1, 0);
+	}
 
 	ehs::File sharedFile(path, ehs::Mode::WRITE, ehs::Disposition::CREATE_PERSISTENT);
 	sharedFile.Write(out.Size() ? &out[0] : nullptr, out.Size());

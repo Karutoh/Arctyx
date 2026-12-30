@@ -1,0 +1,73 @@
+Class Box
+{
+	Public:
+	UInt_64 v
+	Box(UInt_64 n)
+	{
+		v = n
+	}
+}
+Class Cup
+{
+	Public:
+	UInt_64 v
+	Cup(UInt_64 n)
+	{
+		v = n
+	}
+}
+Box +(Const Box &a, Const Box &b)
+{
+	Box r(a.v + b.v)
+	Return r
+}
+Cup +(Const Cup &a, Const Cup &b)
+{
+	Return Cup(a.v * b.v)
+}
+Bool ==(Const Box &a, Const Box &b)
+{
+	Return a.v == b.v
+}
+Namespace Lib
+{
+	Class Pt
+	{
+		Public:
+		UInt_64 x
+		Pt(UInt_64 n)
+		{
+			x = n
+		}
+	}
+	Pt -(Const Pt &a, Const Pt &b)
+	{
+		Return Pt(a.x - b.x)
+	}
+}
+UInt_8 Main(Const Char_8 *args)
+{
+	Box a(1)
+	Box b(2)
+	Box m = a + b + a
+	If (m.v != 4)
+		Return 1
+	Cup c(3)
+	Cup d(4)
+	Cup e = c + d
+	If (e.v != 12)
+		Return 2
+	If (a == b)
+		Return 3
+	Box f(1)
+	If (!(a == f))
+		Return 4
+	Lib::Pt p(9)
+	Lib::Pt q(4)
+	Lib::Pt r = p - q
+	If (r.x != 5)
+		Return 5
+	If ((a + b).v != 3)
+		Return 6
+	Return 0
+}

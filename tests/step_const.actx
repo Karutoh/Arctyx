@@ -1,0 +1,6 @@
+UInt_8 Main(Const Char_8 *args)
+{
+	Const UInt_64 count = 1
+	UInt_64 value = count++
+	Return 0
+}

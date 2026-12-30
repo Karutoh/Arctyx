@@ -1,0 +1,12 @@
+/* The value of a variable is unknown when compiling. */
+UInt_64 g_start = 4
+
+Enum State
+{
+	OPEN = g_start
+}
+
+UInt_8 Main(Const Char_8 *args)
+{
+	Return 0
+}

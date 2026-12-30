@@ -1,0 +1,45 @@
+Class Item
+{
+	Public:
+	UInt_64 v
+	Item()
+	{
+		v = 7
+	}
+	UInt_64 Twice()
+	{
+		Return v * 2
+	}
+}
+Class Box
+{
+	Public:
+	Item item
+	Item many[2]
+	Item *link
+	UInt_64 Get()
+	{
+		Return item.v
+	}
+	Void Set(UInt_64 n)
+	{
+		item.v = n
+		many[1].v = n + 1
+	}
+	UInt_64 Call()
+	{
+		Return item.Twice()
+	}
+}
+UInt_8 Main(Const Char_8 *args)
+{
+	Box b
+	If (b.Get() != 7)
+		Return 1
+	b.Set(9)
+	If (b.Get() != 9 || b.many[1].v != 10)
+		Return 2
+	If (b.Call() != 18)
+		Return 3
+	Return 0
+}

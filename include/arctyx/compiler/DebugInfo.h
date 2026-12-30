@@ -55,6 +55,14 @@ struct DebugType
 	ehs::Array<DebugMember> members;
 };
 
+/// An enum, which debuggers show as the integer that stores it.
+struct DebugEnum
+{
+	ehs::Str_8 name;
+	ehs::UInt_8 size;
+	bool isSigned;
+};
+
 /// Emitted DWARF section payloads (absolute VAs already applied).
 struct DwarfSections
 {
@@ -73,6 +81,13 @@ private:
 	ehs::Array<DebugFunction> functions;
 	ehs::Array<DebugSourceMapEntry> sourceMap;
 	ehs::Array<DebugType> types;
+	ehs::Array<DebugEnum> enums;
+
+	const DebugEnum *FindEnum(const ehs::Str_8 &name) const;
+
+	ehs::UInt_16 BaseTypeSize(const ehs::Str_8 &typeName, ehs::UInt_32 fallback) const;
+
+	ehs::UInt_8 BaseTypeEncoding(const ehs::Str_8 &typeName) const;
 
 public:
 	DebugInfo();
@@ -105,6 +120,8 @@ public:
 	void ClearTypes();
 
 	void AddType(DebugType type);
+
+	void AddEnum(ehs::Str_8 name, ehs::UInt_8 size, bool isSigned);
 
 	const ehs::Array<DebugLineEntry> &GetLines() const;
 

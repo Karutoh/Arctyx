@@ -1,0 +1,24 @@
+/* A Priv enum is known only to its class. */
+Class Door
+{
+	Enum State
+	{
+		OPEN
+	}
+
+	Priv Enum Secret
+	{
+		CODE
+	}
+
+	Prot Enum Shared
+	{
+		TAG
+	}
+}
+
+UInt_8 Main(Const Char_8 *args)
+{
+	UInt_64 v = Door::Secret::CODE
+	Return 0
+}
