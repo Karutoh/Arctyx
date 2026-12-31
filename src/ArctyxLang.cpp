@@ -9,17 +9,14 @@
 #include "arctyx/compiler/Compiler.h"
 
 #include "arctyxLang/ArctyxCompiler.h"
-#include "arctyx/PluginApi.h"
 
-ARCTYX_PLUGIN_API ehs::Version GetPluginVersion();
-
-ARCTYX_PLUGIN_API bool InitializePlugin()
+bool RegisterArctyxLanguage()
 {
-    // Language plugin requires at least one architecture plugin to be loaded first.
+    // The language emits code for a loaded architecture.
     if (!Architecture::Names().Size())
         return false;
 
-    Language arctyx("Arctyx", GetPluginVersion());
+    Language arctyx("Arctyx", {1, 0, 0});
 
     arctyx.AddEOL('\n');
     arctyx.AddEOL(';');
@@ -107,20 +104,5 @@ ARCTYX_PLUGIN_API bool InitializePlugin()
 
     Language::Add((Language &&)arctyx);
 
-    return true;
-}
-
-ARCTYX_PLUGIN_API ehs::Str_8 GetPluginName()
-{
-    return "Arctyx Language";
-}
-
-ARCTYX_PLUGIN_API ehs::Version GetPluginVersion()
-{
-    return {1, 0, 0};
-}
-
-ARCTYX_PLUGIN_API bool ShutdownPlugin()
-{
     return true;
 }

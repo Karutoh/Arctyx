@@ -110,6 +110,10 @@ add_library(Arctyx SHARED
 		src/compiler/Scope.cpp
 		include/arctyx/compiler/Section.h
 		src/compiler/Section.cpp
+        include/arctyxLang/ArctyxCompiler.h src/ArctyxCompiler.cpp
+        include/arctyxLang/EmitArch.h src/EmitArch.cpp
+        src/ArctyxLang.cpp
+        src/Templates.cpp
         ${EHS_SOURCES}
 )
 
@@ -144,20 +148,6 @@ set_target_properties(aarch64Arch PROPERTIES
         BUILD_RPATH "${ARCTYX_PLUGIN_RPATH}"
 )
 
-add_library(ArctyxLang SHARED
-        include/arctyxLang/ArctyxCompiler.h src/ArctyxCompiler.cpp
-        include/arctyxLang/EmitArch.h src/EmitArch.cpp
-        src/ArctyxLang.cpp
-        src/Templates.cpp
-)
-
-set_target_properties(ArctyxLang PROPERTIES
-        LIBRARY_OUTPUT_DIRECTORY "${ARCTYX_TOOL_DIR}/plugins/languages"
-        RUNTIME_OUTPUT_DIRECTORY "${ARCTYX_TOOL_DIR}/plugins/languages"
-        INSTALL_RPATH "${ARCTYX_PLUGIN_RPATH}"
-        BUILD_RPATH "${ARCTYX_PLUGIN_RPATH}"
-)
-
 add_executable(ArctyxTools
         src/main.cpp
 )
@@ -174,12 +164,10 @@ elseif (IS_OS_WINDOWS)
     target_compile_definitions(ArctyxTools PRIVATE EHS_LIB_IMPORT)
     target_compile_definitions(x64Arch PRIVATE EHS_LIB_IMPORT)
     target_compile_definitions(aarch64Arch PRIVATE EHS_LIB_IMPORT)
-    target_compile_definitions(ArctyxLang PRIVATE EHS_LIB_IMPORT)
 endif()
 
 target_link_libraries(x64Arch PRIVATE Arctyx)
 target_link_libraries(aarch64Arch PRIVATE Arctyx)
-target_link_libraries(ArctyxLang PRIVATE Arctyx)
 target_link_libraries(ArctyxTools PRIVATE Arctyx)
 
 file(GLOB ARCTYX_HEAP_UNITS CONFIGURE_DEPENDS "${PROJECT_SOURCE_DIR}/Heap*.actx")
@@ -225,7 +213,7 @@ if (ARCTYX_RUN_TESTS AND NOT CMAKE_CROSSCOMPILING)
                         "-DSTAMP=${ARCTYX_TEST_STAMP}"
                         -P "${PROJECT_SOURCE_DIR}/cmake/RunTests.cmake"
                 DEPENDS
-                        Arctyx ArctyxTools ArctyxLang x64Arch aarch64Arch
+                        Arctyx ArctyxTools x64Arch aarch64Arch
                         ${ARCTYX_HEAP_COPIES}
                         ${ARCTYX_TEST_FILES}
                         "${PROJECT_SOURCE_DIR}/scripts/run-tests.sh"

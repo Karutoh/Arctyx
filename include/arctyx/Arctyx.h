@@ -11,8 +11,6 @@ private:
 
 	static void LoadArchitecturePlugins();
 
-	static void LoadLanguagePlugins();
-
 public:
 	static void Initialize();
 

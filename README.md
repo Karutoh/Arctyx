@@ -29,7 +29,7 @@ Extract the archive, then run the tool from that directory. Plugins load from th
 ./ArctyxTools path/to/Main.actx Main
 ```
 
-A tag named `v*` or `alpha-v*` publishes the packages. An `alpha-v*` release is marked as a prerelease. Pushes and pull requests to `main` build and test the same packages.
+A tag named `v*`, `alpha-v*`, or `beta-v*` publishes the packages. Pushes and pull requests to `main` build and test the same packages.
 
 ## Build
 
@@ -51,12 +51,11 @@ build/ArctyxTools
 build/libArctyx.so
 build/plugins/architectures/libx64Arch.so
 build/plugins/architectures/libaarch64Arch.so
-build/plugins/languages/libArctyxLang.so
 ```
 
-Windows uses `ArctyxTools.exe`, `Arctyx.dll`, and `.dll` plugins. A Visual Studio generator writes those files under `build/Release` or `build/Debug`. CLion Ninja builds write them into the CLion build directory, with plugins in `<build>/plugins`. macOS uses `libArctyx.dylib` and `.dylib` plugins.
+Windows uses `ArctyxTools.exe`, `Arctyx.dll`, and `.dll` architecture plugins. A Visual Studio generator writes those files under `build/Release` or `build/Debug`. CLion Ninja builds write them into the CLion build directory, with architecture plugins in `<build>/plugins`. macOS uses `libArctyx.dylib` and `.dylib` plugins.
 
-Plugins are loaded from the directory that contains `ArctyxTools`. Linux and macOS builds look for the compiler library next to that executable.
+The Arctyx language is part of the compiler library. Architecture plugins are loaded from the directory that contains `ArctyxTools`. Linux and macOS builds look for the compiler library next to that executable.
 
 To assemble the same layout as a release package:
 
@@ -450,7 +449,7 @@ The target must be a number or a pointer. A class `++` or `--` operator is a sta
 
 ```text
 include/     Public headers
-src/         Compiler, linker, architecture plugins, language plugin
+src/         Compiler, linker, and architecture plugins
 Heap_*.actx   Heap units copied into the build directory and loaded when `--heap` is omitted
 tests/       Language tests
 Main.actx     Sample program

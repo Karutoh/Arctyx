@@ -2,6 +2,9 @@
 
 #include "arctyx/compiler/Compiler.h"
 
+/* Registers the Arctyx language. An architecture must already be loaded. */
+bool RegisterArctyxLanguage();
+
 void SetErrorCompiler(Compiler *compiler);
 void SetErrorLine(ehs::UInt_64 lineIndex);
 void ClearErrorLine();

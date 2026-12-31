@@ -11,7 +11,7 @@ stage_dir=$2
 source_dir=$(cd "$3" && pwd)
 
 rm -rf "$stage_dir"
-mkdir -p "$stage_dir/plugins/architectures" "$stage_dir/plugins/languages"
+mkdir -p "$stage_dir/plugins/architectures"
 
 copy_if_exists() {
 	local src=$1
@@ -39,23 +39,18 @@ fi
 
 shopt -s nullglob
 arch_plugins=0
-lang_plugins=0
-for plugin in "$build_dir"/plugins/architectures/* "$build_dir"/plugins/languages/*; do
+for plugin in "$build_dir"/plugins/architectures/*; do
 	case $plugin in
 		*.dll|*.so|*.dylib)
-			dest_dir=$stage_dir/plugins/$(basename "$(dirname "$plugin")")
-			cp -a "$plugin" "$dest_dir/"
-			case $plugin in
-				*/plugins/architectures/*) arch_plugins=$((arch_plugins + 1)) ;;
-				*/plugins/languages/*) lang_plugins=$((lang_plugins + 1)) ;;
-			esac
+			cp -a "$plugin" "$stage_dir/plugins/architectures/"
+			arch_plugins=$((arch_plugins + 1))
 			;;
 	esac
 done
 shopt -u nullglob
 
-if [[ $arch_plugins -eq 0 || $lang_plugins -eq 0 ]]; then
-	echo "Architecture or language plugins were not found in $build_dir/plugins." >&2
+if [[ $arch_plugins -eq 0 ]]; then
+	echo "Architecture plugins were not found in $build_dir/plugins." >&2
 	exit 1
 fi
 

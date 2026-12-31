@@ -3,7 +3,7 @@ name: Build and release
 on:
   push:
     branches: [main]
-    tags: ["v*", "alpha-v*"]
+    tags: ["v*", "alpha-v*", "beta-v*"]
   pull_request:
   workflow_dispatch:
 
@@ -99,7 +99,7 @@ jobs:
 
   release:
     name: Publish GitHub Release
-    if: startsWith(github.ref, 'refs/tags/v') || startsWith(github.ref, 'refs/tags/alpha-v')
+    if: startsWith(github.ref, 'refs/tags/v') || startsWith(github.ref, 'refs/tags/alpha-v') || startsWith(github.ref, 'refs/tags/beta-v')
     needs: build
     runs-on: ubuntu-24.04
     permissions:
@@ -114,12 +114,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          prerelease=()
-          if [[ "${GITHUB_REF_NAME}" == alpha-v* ]]; then
-            prerelease=(--prerelease)
-          fi
           gh release create "${GITHUB_REF_NAME}" artifacts/* \
             --repo "${GITHUB_REPOSITORY}" \
             --title "${GITHUB_REF_NAME}" \
-            --generate-notes \
-            "${prerelease[@]}"
+            --generate-notes

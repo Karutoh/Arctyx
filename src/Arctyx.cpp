@@ -9,6 +9,7 @@
 #include "arctyx/compiler/Architecture.h"
 #include "arctyx/compiler/Language.h"
 #include "arctyx/compiler/Token.h"
+#include "arctyxLang/ArctyxCompiler.h"
 
 #if defined(EHS_OS_MACOS)
 #include <mach-o/dyld.h>
@@ -140,17 +141,13 @@ void Arctyx::LoadArchitecturePlugins()
 	LoadPluginsFromDir(plugins, PluginsRoot() + "/architectures", "architecture");
 }
 
-void Arctyx::LoadLanguagePlugins()
-{
-	LoadPluginsFromDir(plugins, PluginsRoot() + "/languages", "language");
-}
-
 void Arctyx::Initialize()
 {
 	ehs::Console::Write_8("Loading plugins...");
 
 	LoadArchitecturePlugins();
-	LoadLanguagePlugins();
+	if (!RegisterArctyxLanguage())
+		ehs::Console::Write_8("Failed to register the Arctyx language.");
 
 	ehs::Console::Write_8("");
 }
