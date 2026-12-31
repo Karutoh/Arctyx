@@ -29,7 +29,7 @@ Extract the archive, then run the tool from that directory. Plugins load from th
 ./ArctyxTools path/to/Main.actx Main
 ```
 
-A tag named `v*` publishes the packages. Pushes and pull requests to `main` build and test the same packages.
+A tag named `v*` or `alpha-v*` publishes the packages. An `alpha-v*` release is marked as a prerelease. Pushes and pull requests to `main` build and test the same packages.
 
 ## Build
 
